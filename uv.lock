@@ -359,7 +359,7 @@ requires-dist = [
     { name = "python-docx", specifier = ">=1.1.2" },
     { name = "report", git = "https://github.com/dell4valt/report.git?rev=main" },
     { name = "scipy", specifier = ">=1.15.2" },
-    { name = "streamlit", specifier = ">=1.45.0" },
+    { name = "streamlit", specifier = ">=1.66.0" },
 ]
 
 [[package]]

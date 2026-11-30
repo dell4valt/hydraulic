@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import matplotlib
 import matplotlib.figure
@@ -28,10 +28,18 @@ class Graph:
     _ax_title_text = ""
 
     morfostvor: object
-    fig: plt.Figure = plt.figure(figsize=_fig_size)
-    ax: plt.subplot = fig.add_subplot(111)
+    # Фигура и оси принадлежат экземпляру графика, а не всему классу.
+    # Иначе расчёт следующего створа очищает графики уже сохранённых створов.
+    fig: plt.Figure = field(init=False, repr=False)
+    ax: plt.subplot = field(init=False, repr=False)
+
+    def _initialize_axes(self):
+        """Создаёт независимую фигуру для конкретного экземпляра графика."""
+        self.fig = plt.figure(figsize=self._fig_size)
+        self.ax = self.fig.add_subplot(111)
 
     def __post_init__(self):
+        self._initialize_axes()
         self.clean()
         morfostvor = self.morfostvor
 
@@ -325,7 +333,6 @@ class GraphQWVH(GraphCurve):
     vertical_offset = [0, -0.08, -0.08]
 
     def __init__(self, morfostvor):
-        self.clean()
         self.morfostvor = morfostvor
         self._initialize_colors()
         self._initialize_figure()
@@ -711,15 +718,15 @@ class GraphQHV(GraphCurve):
     # Номер рисунка
     _fig_num = 2
     _fig_size = (16.5, 9)
-    fig: plt.figure = plt.figure(_fig_num, figsize=_fig_size)
-    ax: plt.subplot = fig.add_subplot(111)
-    ax_secondary = ax.twinx()
-
     # Подписи осей
     _x_label_text = "Q, м³/с"
     _y_label_text = f"H, м {config.ALTITUDE_SYSTEM}"
     _y2_label_text = "V, м/с"
     _ax_title_text = "Гидравлическая кривая Q=f(H) с наложением Q=f(V)"
+
+    def _initialize_axes(self):
+        super()._initialize_axes()
+        self.ax_secondary = self.ax.twinx()
 
     def draw_curve(self, morfostvor, ax: plt.subplot, ax_secondary, x="Q", y="УВ", yy="V"):
         """Отрисовка кривой на графике по заданным из морфоствора параметрам.
@@ -872,9 +879,6 @@ class GraphQH(GraphCurve):
     # Номер рисунка
     _fig_num = 3
     _fig_size = (16.5, 9)
-    fig: plt.figure = plt.figure(_fig_num, figsize=_fig_size)
-    ax: plt.subplot = fig.add_subplot(111)
-
     # Подписи осей
     _x_label_text = "Q, м³/с"
     _y_label_text = f"H, м {config.ALTITUDE_SYSTEM}"
@@ -892,9 +896,6 @@ class GraphQV(GraphCurve):
     # Номер рисунка
     _fig_num = 4
     _fig_size = (16.5, 9)
-    fig: plt.figure = plt.figure(_fig_num, figsize=_fig_size)
-    ax: plt.subplot = fig.add_subplot(111)
-
     # Подписи осей
     _x_label_text = "Q, м³/с"
     _y_label_text = "V, м/c"
@@ -911,9 +912,6 @@ class GraphVH(GraphCurve):
     # Номер рисунка
     _fig_num = 6
     _fig_size = (16.5, 9)
-    fig: plt.figure = plt.figure(_fig_num, figsize=_fig_size)
-    ax: plt.subplot = fig.add_subplot(111)
-
     # Подписи осей
     _x_label_text = "V, м/c"
     _y_label_text = f"H, м {config.ALTITUDE_SYSTEM}"
@@ -931,9 +929,6 @@ class GraphFH(GraphCurve):
     # Номер рисунка
     _fig_num = 7
     _fig_size = (16.5, 9)
-    fig: plt.figure = plt.figure(_fig_num, figsize=_fig_size)
-    ax: plt.subplot = fig.add_subplot(111)
-
     # Подписи осей
     _x_label_text = "F, м²"
     _y_label_text = f"H, м {config.ALTITUDE_SYSTEM}"
@@ -950,9 +945,6 @@ class GraphQF(GraphCurve):
     # Номер рисунка
     _fig_num = 5
     _fig_size = (16.5, 9)
-    fig: plt.figure = plt.figure(_fig_num, figsize=_fig_size)
-    ax: plt.subplot = fig.add_subplot(111)
-
     # Подписи осей
     _x_label_text = "Q, м³/с"
     _y_label_text = "F, м²"
@@ -968,19 +960,20 @@ class GraphQF(GraphCurve):
 class GraphProfile(Graph):
     _fig_size = config.PROFILE_SIZE
 
-    fig: plt.figure = plt.figure(figsize=_fig_size)
-
-    __gs = gridspec.GridSpec(80, 3)
-
-    ax_top: plt.subplot = fig.add_subplot(__gs[0, :], frame_on=False)
-    ax: plt.subplot = fig.add_subplot(__gs[1:57, :])
-    ax_bottom: plt.subplot = fig.add_subplot(__gs[57:, :])
-    ax_bottom_overlay: plt.subplot = fig.add_subplot(__gs[57:, :], frame_on=False)
-
     footers_num: int = 0
     _footer_y: int = 0
 
+    def _initialize_axes(self):
+        # Профиль состоит из нескольких осей, поэтому создаём их отдельно для каждого створа.
+        self.fig = plt.figure(figsize=self._fig_size)
+        grid = gridspec.GridSpec(80, 3, figure=self.fig)
+        self.ax_top = self.fig.add_subplot(grid[0, :], frame_on=False)
+        self.ax = self.fig.add_subplot(grid[1:57, :])
+        self.ax_bottom = self.fig.add_subplot(grid[57:, :])
+        self.ax_bottom_overlay = self.fig.add_subplot(grid[57:, :], frame_on=False)
+
     def __post_init__(self):
+        self._initialize_axes()
         self.clean()
 
         # Добавляем в список границ максимальную и минимальную отметки

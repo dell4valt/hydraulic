@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import hashlib
 import tempfile
+import time
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -14,7 +15,27 @@ from openpyxl import load_workbook
 
 import hydraulic.config as config
 from hydraulic import profile
+from hydraulic.graph import GraphFH, GraphProfile, GraphQF, GraphQH, GraphQHV, GraphQV, GraphQWVH, GraphVH
 from hydraulic.report import generate_morfostvor_report
+
+
+PARAMETER_WIDGET_KEYS = (
+    "sidebar_calc_type",
+    "sidebar_shezi_type",
+    "sidebar_overflow",
+    "sidebar_use_depth",
+    "sidebar_smooth_curve",
+    "sidebar_smoothing_tolerance",
+    "sidebar_smoothing_points",
+    "sidebar_smoothing_preserve",
+    "sidebar_smoothing_window",
+    "sidebar_smoothing_strength",
+)
+
+
+def parameter_signature() -> tuple[object, ...]:
+    """Возвращает значения параметров, которые могут запустить новый расчёт."""
+    return tuple(st.session_state.get(key) for key in PARAMETER_WIDGET_KEYS)
 
 
 @st.cache_data(show_spinner=False)
@@ -59,6 +80,45 @@ def render_profile(data: pd.DataFrame) -> None:
     plt.close(fig)
 
 
+def rebuild_saved_graphs(calculated) -> None:
+    """Восстанавливает фигуры кэшированных расчётов после перехода на независимые графики."""
+    calculated.fig_profile = GraphProfile(calculated)
+    calculated.fig_qh = GraphQH(calculated)
+    calculated.fig_qhv = GraphQHV(calculated)
+    calculated.fig_qv = GraphQV(calculated)
+    calculated.fig_vh = GraphVH(calculated)
+    calculated.fig_qf = GraphQF(calculated)
+    calculated.fig_fh = GraphFH(calculated)
+    calculated.fig_qwvh = GraphQWVH(calculated)
+
+    profile_graph = calculated.fig_profile
+    if config.PROFILE_WET_PERIMETER:
+        profile_graph.draw_wet_perimeter()
+    if calculated.top_limit:
+        profile_graph.draw_top_limit(calculated.top_limit, text=calculated.top_limit_description)
+    if calculated.erosion_limit and len(calculated.erosion_limit_coord) == 2:
+        profile_graph.draw_erosion_limit(
+            calculated.erosion_limit,
+            calculated.erosion_limit_coord[0],
+            calculated.erosion_limit_coord[1],
+        )
+    elif calculated.erosion_limit and len(calculated.erosion_limit_coord) == 4:
+        profile_graph.draw_erosion_limit(
+            calculated.erosion_limit,
+            calculated.erosion_limit_coord[0],
+            calculated.erosion_limit_coord[1],
+            calculated.erosion_limit_coord[2],
+            calculated.erosion_limit_coord[3],
+        )
+    elif calculated.erosion_limit:
+        profile_graph.draw_erosion_limit(calculated.erosion_limit)
+
+    profile_graph.draw_levels_on_profile(calculated.levels_result, calculated.waterline)
+    profile_graph._update_limit()
+    if calculated.waterline and not isinstance(calculated.waterline, str):
+        profile_graph.draw_waterline(round(calculated.waterline, 2), color="blue", linestyle="-")
+
+
 sidebar_defaults = {
     "sidebar_calc_type": {1: "Вода", 2: "Водокаменный селевой поток", 3: "Грязекаменный селевой поток"}.get(
         config.CALC_TYPE, "Вода"
@@ -97,24 +157,40 @@ with st.sidebar:
     st.header("Расчёт")
     previous_sheet = st.session_state.get("selected_sheet_name")
     sheet_index = sheet_names.index(previous_sheet) if previous_sheet in sheet_names else 0
-    sheet_name = st.selectbox("Расчётный створ", sheet_names, index=sheet_index, key="calculation_sheet_select")
+    sheet_name = st.selectbox(
+        "Расчётный створ",
+        sheet_names,
+        index=sheet_index,
+        key="calculation_sheet_select",
+    )
     st.session_state["selected_sheet_name"] = sheet_name
     calc_type_label = st.selectbox(
         "Тип потока",
         ["Вода", "Водокаменный селевой поток", "Грязекаменный селевой поток"],
         key="sidebar_calc_type",
+        on_change="ignore",
     )
     shezi_type = st.selectbox(
         "Формула коэффициента Шези",
         config.SHEZI_TYPE_DEFAULTS,
         key="sidebar_shezi_type",
+        on_change="ignore",
     )
-    overflow = st.checkbox("Учитывать перелив через бровку", key="sidebar_overflow")
+    overflow = st.checkbox(
+        "Учитывать перелив через бровку",
+        key="sidebar_overflow",
+        on_change="ignore",
+    )
     use_depth = st.checkbox(
         "Использовать среднюю глубину вместо гидравлического радиуса",
         key="sidebar_use_depth",
+        on_change="ignore",
     )
-    smooth_curve = st.checkbox("Сглаживать расчётные кривые", key="sidebar_smooth_curve")
+    smooth_curve = st.checkbox(
+        "Сглаживать расчётные кривые",
+        key="sidebar_smooth_curve",
+        on_change="ignore",
+    )
     with st.expander("Параметры сглаживания", expanded=False):
         smoothing_tolerance = st.slider(
             "Порог обнаружения скачка",
@@ -123,24 +199,28 @@ with st.sidebar:
             step=0.001,
             help="Минимальное отклонение от локального тренда как доля диапазона кривой.",
             key="sidebar_smoothing_tolerance",
+            on_change="ignore",
         )
         smoothing_points = st.slider(
             "Точек отрисовки на интервал",
             min_value=1,
             max_value=20,
             key="sidebar_smoothing_points",
+            on_change="ignore",
         )
         smoothing_preserve = st.slider(
             "Закрепить начальные точки",
             min_value=0,
             max_value=10,
             key="sidebar_smoothing_preserve",
+            on_change="ignore",
         )
         smoothing_window = st.slider(
             "Ширина окна вокруг скачка",
             min_value=0,
             max_value=10,
             key="sidebar_smoothing_window",
+            on_change="ignore",
         )
         smoothing_strength = st.slider(
             "Сила сглаживания",
@@ -148,6 +228,7 @@ with st.sidebar:
             max_value=1.0,
             step=0.05,
             key="sidebar_smoothing_strength",
+            on_change="ignore",
         )
 
 calc_type = ["Вода", "Водокаменный селевой поток", "Грязекаменный селевой поток"].index(calc_type_label) + 1
@@ -189,9 +270,28 @@ if st.session_state.get("calculated_profile") is not None and legacy_source_key:
         },
     )
 
+# Старые экземпляры хранили общие Matplotlib-фигуры; пересоздаём их один раз,
+# чтобы уже сохранённые результаты тоже стали независимыми.
+if st.session_state.get("calculation_graphs_version") != 2:
+    for saved_result in results_by_source.values():
+        saved_calculation = saved_result.get("calculated")
+        if saved_calculation is not None:
+            rebuild_saved_graphs(saved_calculation)
+    st.session_state["calculation_graphs_version"] = 2
+
 current_result = results_by_source.get(source_key, {})
-if st.session_state.pop("profile_calc_completed_notice", False):
-    st.toast("Расчёт текущего профиля выполнен.", icon="✅")
+automatic_recalculation_enabled = st.session_state.get("automatic_recalculation_enabled", False)
+settings_parameters_changed = st.session_state.pop("settings_parameters_changed", False)
+if (
+    automatic_recalculation_enabled
+    and settings_parameters_changed
+    and current_result.get("calculation_key") != calculation_key
+    and st.session_state.get("automatic_recalculation_failed_key") != calculation_key
+    and "calculation_recalc_pending_since" not in st.session_state
+):
+    # Применённые на странице настроек параметры обновляют текущий профиль.
+    st.session_state["calculation_recalc_pending_since"] = time.monotonic()
+
 try:
     preview = read_sheet_preview(file_bytes, sheet_name)
 except Exception as exc:
@@ -208,7 +308,17 @@ with st.sidebar:
     all_profiles_clicked = st.button("Рассчитать все профили и создать отчёт", use_container_width=True)
     st.divider()
 
+automatic_recalculation_requested = st.session_state.pop("automatic_recalculation_requested", False)
 if calculate_clicked:
+    st.session_state.pop("calculation_recalc_pending_since", None)
+    st.session_state.pop("calculation_recalc_toast_shown", None)
+if automatic_recalculation_requested:
+    calculate_clicked = True
+
+if calculate_clicked:
+    st.session_state.pop("calculation_recalc_pending_since", None)
+    st.session_state.pop("calculation_recalc_toast_shown", None)
+    st.session_state.pop("automatic_recalculation_failed_key", None)
     with st.spinner("Выполняется расчёт текущего профиля…"):
         try:
             with tempfile.TemporaryDirectory(prefix="hydraulic_") as temp_dir:
@@ -244,10 +354,44 @@ if calculate_clicked:
                     "shezi_type": shezi_type,
                 },
             }
-            st.session_state["profile_calc_completed_notice"] = True
-            st.rerun()
+            st.session_state["automatic_recalculation_enabled"] = True
+            st.toast("Расчёт профиля обновлён.", icon="✅")
         except Exception as exc:
+            st.session_state["automatic_recalculation_failed_key"] = calculation_key
+            st.session_state.pop("calculation_recalc_toast_shown", None)
             st.error(f"Не удалось выполнить расчёт: {exc}")
+    current_result = results_by_source.get(source_key, current_result)
+
+
+@st.fragment(run_every=0.4)
+def monitor_calculation_parameters() -> None:
+    """Отслеживает параметры в фоне и обновляет расчёт после паузы во вводе."""
+    signature = parameter_signature()
+    previous_signature = st.session_state.get("observed_calculation_parameters")
+    if previous_signature is None:
+        st.session_state["observed_calculation_parameters"] = signature
+    elif signature != previous_signature:
+        st.session_state["observed_calculation_parameters"] = signature
+        if st.session_state.get("automatic_recalculation_enabled", False):
+            st.session_state["calculation_recalc_pending_since"] = time.monotonic()
+            st.session_state.pop("calculation_recalc_toast_shown", None)
+
+    pending_since = st.session_state.get("calculation_recalc_pending_since")
+    if pending_since is None or not st.session_state.get("automatic_recalculation_enabled", False):
+        return
+
+    if not st.session_state.get("calculation_recalc_toast_shown"):
+        st.toast("Параметры изменены. Профиль пересчитается после завершения ввода…", icon="⏳")
+        st.session_state["calculation_recalc_toast_shown"] = True
+
+    if time.monotonic() - pending_since >= 0.8:
+        st.session_state.pop("calculation_recalc_pending_since", None)
+        st.session_state.pop("calculation_recalc_toast_shown", None)
+        st.session_state["automatic_recalculation_requested"] = True
+        st.rerun()
+
+
+monitor_calculation_parameters()
 
 if report_clicked:
     report_name = f"{Path(uploaded_name).stem}_профиль.docx"
@@ -330,7 +474,12 @@ has_calculation = calculated is not None
 has_current_calculation = has_calculation and current_result.get("calculation_key") == calculation_key
 has_same_source = has_calculation and current_result.get("source_key") == source_key
 calculated_context = current_result.get("context", {})
-if has_calculation and not has_current_calculation:
+has_selected_calculation = (
+    has_calculation
+    and has_same_source
+    and calculated_context.get("sheet_name") == sheet_name
+)
+if has_selected_calculation and not has_current_calculation:
     previous_workbook = calculated_context.get("workbook_name", "предыдущего файла")
     previous_sheet = calculated_context.get("sheet_name", "предыдущего створа")
     st.warning(
@@ -344,7 +493,7 @@ with st.container(horizontal=True, vertical_alignment="center", gap="small"):
         with st.container(gap=None):
             st.markdown(f"**🌊 Hydraulic**")
 
-            if has_calculation:
+            if has_selected_calculation:
                 st.caption(
                     f"Створ: {calculated_context.get('sheet_name', '—')}  ·  "
                     f"Тип расчёта: {calculated_context.get('calc_type_label', '—')}  ·  "
@@ -381,12 +530,12 @@ overview_tab, charts_tab, tables_tab, source_tab = st.tabs(
 
 if overview_tab.open:
     with overview_tab:
-        if has_calculation:
+        if has_selected_calculation:
             levels = calculated.levels_result
 
             main_charts = st.columns([1.6, 1])
             with main_charts[0]:
-                with st.container(border=True):
+                with st.container(border=True, key=f"overview_profile_{source_key[:16]}"):
                     # st.markdown("#### Поперечный профиль")
                     st.pyplot(calculated.fig_profile.fig, use_container_width=True)
             with main_charts[1]:
@@ -416,33 +565,34 @@ if overview_tab.open:
             st.caption(f"Расчётных участков: {len(calculated.sectors_result)}")
         else:
             st.info("Настройте расчёт слева и нажмите «Рассчитать текущий профиль», чтобы построить dashboard.")
-            with st.container(border=True):
+            with st.container(border=True, key=f"overview_profile_{source_key[:16]}"):
                 st.markdown("#### Поперечный профиль")
-                if has_current_calculation:
-                    st.pyplot(calculated.fig_profile.fig, use_container_width=True)
-                else:
-                    render_profile(preview)
+                render_profile(preview)
 
 if charts_tab.open:
     with charts_tab:
-        if has_calculation:
-            chart_rows = [st.columns(2), st.columns(2)]
-            for col, graph, title in [
-                (chart_rows[0][0], calculated.fig_profile, "Поперечный профиль"),
-                (chart_rows[0][1], calculated.fig_qh, "Гидравлическая кривая Q(H)"),
-                (chart_rows[1][0], calculated.fig_qv, "Расход и скорость Q(V)"),
-                (chart_rows[1][1], calculated.fig_qwvh, "Расход, площадь и скорость от уровня"),
-            ]:
-                with col:
-                    with st.container(border=True):
-                        st.markdown(f"#### {title}")
-                        st.pyplot(graph.fig, use_container_width=True)
-        else:
-            st.info("Графики появятся после расчёта профиля.")
+        with st.container(key=f"selected_profile_charts_{source_key[:16]}"):
+            if has_selected_calculation:
+                chart_rows = [st.columns(2), st.columns(2)]
+                for col, graph, title in [
+                    (chart_rows[0][0], calculated.fig_profile, "Поперечный профиль"),
+                    (chart_rows[0][1], calculated.fig_qh, "Гидравлическая кривая Q(H)"),
+                    (chart_rows[1][0], calculated.fig_qv, "Расход и скорость Q(V)"),
+                    (chart_rows[1][1], calculated.fig_qwvh, "Расход, площадь и скорость от уровня"),
+                ]:
+                    with col:
+                        with st.container(border=True):
+                            st.markdown(f"#### {title}")
+                            st.pyplot(graph.fig, use_container_width=True)
+            else:
+                st.info("Расчётные графики появятся после расчёта профиля.")
+                with st.container(border=True):
+                    st.markdown(f"#### Поперечный профиль выбранного створа: {sheet_name}")
+                    render_profile(preview)
 
 if tables_tab.open:
     with tables_tab:
-        if has_calculation:
+        if has_selected_calculation:
             st.markdown("#### Расчётные уровни по обеспеченности")
             st.dataframe(calculated.levels_result, use_container_width=True, hide_index=True)
 
@@ -472,7 +622,7 @@ if source_tab.open:
         with st.container(border=True):
             # st.markdown("#### Исходный профиль")
             # render_profile(preview)
-            if has_same_source:
+            if has_selected_calculation:
                 st.pyplot(calculated.fig_profile.fig, use_container_width=True)
             else:
                 render_profile(preview)

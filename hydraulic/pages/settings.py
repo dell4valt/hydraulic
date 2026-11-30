@@ -320,7 +320,8 @@ def render_settings_page() -> None:
         st.session_state["sidebar_smoothing_preserve"] = int(preserve_initial)
         st.session_state["sidebar_smoothing_window"] = int(smoothing_window)
         st.session_state["sidebar_smoothing_strength"] = smoothing_strength
-        st.toast("Настройки сохранены. Выполните расчёт на странице «Расчёт», чтобы обновить результаты.", icon="✅")
+        st.session_state["settings_parameters_changed"] = True
+        st.toast("Настройки сохранены. Расчёт обновится при возврате на страницу расчёта.", icon="✅")
         st.rerun()
 
 

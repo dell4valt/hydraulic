@@ -20,7 +20,7 @@ dependencies = [
     "python-docx>=1.1.2",
     "report",
     "scipy>=1.15.2",
-    "streamlit>=1.55.0",
+    "streamlit>=1.66.0",
 ]
 
 [tool.uv.sources]
