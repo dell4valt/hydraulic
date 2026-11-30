@@ -135,7 +135,6 @@ with st.sidebar:
             value=float(config.HYDRAULIC_CURVE_SMOOTHING_STRENGTH),
             step=0.05,
         )
-    report_name = st.text_input("Имя отчёта", value=f"{Path(uploaded.name).stem}_расчёт.docx")
 
 calc_type = ["Вода", "Водокаменный селевой поток", "Грязекаменный селевой поток"].index(calc_type_label) + 1
 calculation_key = hashlib.sha256(
@@ -227,7 +226,7 @@ if calculate_clicked:
             st.error(f"Не удалось выполнить расчёт: {exc}")
 
 if report_clicked:
-    report_name = report_name if report_name.lower().endswith(".docx") else f"{report_name}.docx"
+    report_name = f"{Path(uploaded.name).stem}_профиль.docx"
     calculated = st.session_state["calculated_profile"]
     try:
         with tempfile.TemporaryDirectory(prefix="hydraulic_report_") as temp_dir:
