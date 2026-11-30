@@ -70,6 +70,7 @@ class ComputeCVQ:
 
     def __post_init__(self):
         """Инициализация расчетов после создания объекта."""
+        # Подменяем гидравлический радиус на среднюю глубину, если включена соответствующая настройка
         if config.USE_H_INSTEAD_R:
             self.r = self.h
 
@@ -134,6 +135,7 @@ class ComputeCVQ:
         """
         # Словарь формул расчета коэффициента Шези
         shezi_formulas = {
+            "Маннинга (СП 529.1325800.2023)": self.__shezi_manning,
             "Маннинга": self.__shezi_manning,
             "Железнякова": self.__shezi_zheleznjakov,
             "Павловского": self.__shezi_pavlovskij,
@@ -142,7 +144,7 @@ class ComputeCVQ:
             "СП": self.__shezi_pavlovskij,
             "Агроскина": self.__shezi_agroskina,
             "Гидрорасчеты": (
-                lambda: self.__shezi_pavlovskij() if 0 <= self.r <= 3 else self.__shezi_pavlovskij_zheleznjakov()
+                lambda: self.__shezi_pavlovskij() if 0 <= self.h <= 3 else self.__shezi_pavlovskij_zheleznjakov()
             ),
         }
 
@@ -200,7 +202,7 @@ class ComputeCVQ:
     def __shezi_manning(self):
         """Коэффициент шези по формуле Маннинга."""
         shezi = (1 / self.n) * self.r ** (1 / 6)
-        self.type__ = "Коэффициент Шези определён по формуле Маннинга"
+        self.type__ = "Коэффициент Шези определён по формуле Маннинга (СП 529.1325800.2023)"
         return shezi
 
     def __shezi_pavlovskij(self):
