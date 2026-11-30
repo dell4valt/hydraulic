@@ -75,6 +75,25 @@ def test_water_section_combines_disconnected_pools():
     assert section.average_depth == pytest.approx(0.5)
 
 
+def test_water_section_average_depth_is_total_area_over_total_width_for_unequal_pools():
+    section = WaterSection(
+        [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 8.0, 9.0],
+        [2.0, 0.0, 2.0, 2.0, 2.0, -1.0, -1.0, 2.0],
+        water_level=1.0,
+    )
+
+    assert len(section.segments) == 2
+    assert section.average_depth == pytest.approx(round(section.area / section.width, 3))
+
+    # The former unweighted average of each pool's mean depth differs when
+    # the pools have different widths and depths.
+    pool_depths = [
+        section._calculate_parameters(segment)[0]["average_depth"]
+        for segment in section.segments
+    ]
+    assert section.average_depth != pytest.approx(np.average(pool_depths))
+
+
 def test_water_section_filters_segments_by_start_point():
     section = WaterSection(
         [0.0, 1.0, 2.0, 3.0, 4.0],

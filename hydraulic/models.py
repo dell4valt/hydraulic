@@ -230,7 +230,8 @@ class WaterSection:
         # Комбинируем результаты по всем сечениям
         self.width = float(round(sum(widths), 3))
         self.area = float(round(sum(areas), 3))
-        self.average_depth = float(round(np.average(avg_depths), 3)) if avg_depths else 0
+        total_width = sum(widths)
+        self.average_depth = float(round(sum(areas) / total_width, 3)) if total_width > 0 else 0.0
         self.max_depth = float(round(max(max_depths), 3)) if max_depths else 0
         self.wet_perimeter = float(round(sum(perimeters), 3))
         self.r_hydraulic = float(round(sum(r_hydraulics), 3))

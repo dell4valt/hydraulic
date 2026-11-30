@@ -17,6 +17,8 @@ class TestComputeCVQ:
 
     def setup_method(self):
         """Создание базового объекта для тестов"""
+        # Keep these tests independent of local config overrides.
+        config.USE_H_INSTEAD_R = True
         # Создаем базовый объект для тестов с типичными параметрами
         self.default_compute = ComputeCVQ(
             n=0.035,  # Коэффициент шероховатости
@@ -171,7 +173,7 @@ class TestComputeCVQ:
 
         # Тест для r > 3 (должна использоваться формула Павловского-Железнякова)
         with patch.object(config, "SHEZI_TYPE", "Гидрорасчеты"):
-            compute = ComputeCVQ(n=0.035, i=3.0, h=1.5, a=10.0, p=9.0, r=3.5)
+            compute = ComputeCVQ(n=0.035, i=3.0, h=3.5, a=10.0, p=9.0, r=3.5)
             sqrt_g = np.sqrt(9.80665)
             log_r = np.log10(3.5)
 
