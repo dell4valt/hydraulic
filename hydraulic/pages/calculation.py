@@ -165,7 +165,7 @@ with st.sidebar:
     )
     st.session_state["selected_sheet_name"] = sheet_name
     calc_type_label = st.selectbox(
-        "Тип потока",
+        "Тип расчёта",
         ["Вода", "Водокаменный селевой поток", "Грязекаменный селевой поток"],
         key="sidebar_calc_type",
         on_change="ignore",
@@ -177,7 +177,7 @@ with st.sidebar:
         on_change="ignore",
     )
     overflow = st.checkbox(
-        "Учитывать перелив через бровку",
+        "Расчёт с переливом через бровку",
         key="sidebar_overflow",
         on_change="ignore",
     )
@@ -194,9 +194,10 @@ with st.sidebar:
     with st.expander("Параметры сглаживания", expanded=False):
         smoothing_tolerance = st.slider(
             "Порог обнаружения скачка",
-            min_value=0.0,
-            max_value=0.1,
+            min_value=0.00,
+            max_value=0.08,
             step=0.001,
+            format="%0.3f",
             help="Минимальное отклонение от локального тренда как доля диапазона кривой.",
             key="sidebar_smoothing_tolerance",
             on_change="ignore",
@@ -474,11 +475,7 @@ has_calculation = calculated is not None
 has_current_calculation = has_calculation and current_result.get("calculation_key") == calculation_key
 has_same_source = has_calculation and current_result.get("source_key") == source_key
 calculated_context = current_result.get("context", {})
-has_selected_calculation = (
-    has_calculation
-    and has_same_source
-    and calculated_context.get("sheet_name") == sheet_name
-)
+has_selected_calculation = has_calculation and has_same_source and calculated_context.get("sheet_name") == sheet_name
 if has_selected_calculation and not has_current_calculation:
     previous_workbook = calculated_context.get("workbook_name", "предыдущего файла")
     previous_sheet = calculated_context.get("sheet_name", "предыдущего створа")
@@ -543,11 +540,13 @@ if overview_tab.open:
                     # st.markdown("#### Гидравлическая кривая Q(H)")
                     # st.pyplot(calculated.fig_qh.fig, use_container_width=True)
                     st.markdown(f"#### Краткий бриф")
-                    st.markdown(f"Створ: **{calculated_context.get('sheet_name', '—')}**")
-                    st.markdown(f"Тип расчёта: **{calculated_context.get('calc_type_label', '—')}**")
-                    st.markdown(f"Формула Шези: **{calculated_context.get('shezi_type', '—')}**")
-                    st.markdown(f"Расчётных участков: **{len(calculated.sectors_result) - 1}**")
-                    st.markdown(f"Расчётные уровни: **{len(levels)}**")
+                    st.markdown(
+                        f"Створ: **{calculated_context.get('sheet_name', '—')}**  \n "
+                        f"Тип расчёта: **{calculated_context.get('calc_type_label', '—')}**  \n "
+                        f"Формула Шези: **{calculated_context.get('shezi_type', '—')}**  \n "
+                        f"Расчётных участков: **{len(calculated.sectors_result) - 1}**  \n "
+                        f"Расчётных обеспеченностей: **{len(levels)}**  {', '.join(f' \n - **P{p}**: *{q}* м³/с, **H{p}:** *{h}* м, **V{p}:** *{v}* м/с' for p, q, h, v in zip(levels['P'], levels['Q'], levels['H'].round(2), levels['V'].round(2)))}",
+                    )
 
             with st.container(border=True):
                 st.pyplot(calculated.fig_qwvh.fig, use_container_width=True)
@@ -593,10 +592,10 @@ if charts_tab.open:
 if tables_tab.open:
     with tables_tab:
         if has_selected_calculation:
-            st.markdown("#### Расчётные уровни по обеспеченности")
+            st.markdown("#### Результаты расчётов")
             st.dataframe(calculated.levels_result, use_container_width=True, hide_index=True)
 
-            st.markdown("#### Параметры расчётных участков")
+            st.markdown("#### Результаты расчётов по участкам (для РУВВ)")
             sector_results = calculated.sectors_result.rename(
                 columns={
                     "name": "Участок",
