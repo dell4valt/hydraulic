@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import io
 import hashlib
+import json
 import tempfile
 import time
 from pathlib import Path
@@ -11,62 +11,27 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
-from openpyxl import load_workbook
+from pathvalidate import sanitize_filename
 
-import hydraulic.config as config
-from hydraulic import profile
-from hydraulic.graph import GraphFH, GraphProfile, GraphQF, GraphQH, GraphQHV, GraphQV, GraphQWVH, GraphVH
+from hydraulic import config
+from hydraulic.profile_data import make_morfostvor
+from hydraulic.project import SETTING_RANGES
+from hydraulic.project_ui import CALC_LABELS, SIDEBAR_SETTINGS, sync_sidebar_settings
 from hydraulic.report import generate_morfostvor_report
-
-
-PARAMETER_WIDGET_KEYS = (
-    "sidebar_calc_type",
-    "sidebar_shezi_type",
-    "sidebar_overflow",
-    "sidebar_use_depth",
-    "sidebar_smooth_curve",
-    "sidebar_smoothing_tolerance",
-    "sidebar_smoothing_points",
-    "sidebar_smoothing_preserve",
-    "sidebar_smoothing_window",
-    "sidebar_smoothing_strength",
-)
+from hydraulic.report_lib import insert_summary_QV_tables
 
 
 def parameter_signature() -> tuple[object, ...]:
     """Возвращает значения параметров, которые могут запустить новый расчёт."""
-    return tuple(st.session_state.get(key) for key in PARAMETER_WIDGET_KEYS)
+    return tuple(st.session_state.get(key) for key in SIDEBAR_SETTINGS)
 
 
-@st.cache_data(show_spinner=False)
-def read_sheet_names(file_bytes: bytes) -> list[str]:
-    workbook = load_workbook(io.BytesIO(file_bytes), read_only=True, data_only=True)
-    try:
-        return workbook.sheetnames
-    finally:
-        workbook.close()
+def calculation_signature(data) -> str:
+    return hashlib.sha256(json.dumps(data, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
-@st.cache_data(show_spinner=False)
-def read_sheet_preview(file_bytes: bytes, sheet_name: str) -> pd.DataFrame:
-    return pd.read_excel(io.BytesIO(file_bytes), sheet_name=sheet_name, header=None, engine="openpyxl")
-
-
-def render_profile(data: pd.DataFrame) -> None:
-    """Рисует координаты сечения, которые расчётное ядро читает из A:B начиная со 2 строки."""
-    if data.shape[1] < 2:
-        st.info("На листе не найдены две первые колонки координат профиля.")
-        return
-
-    points = data.iloc[1:, :2].copy()
-    points.columns = ["Пикетаж", "Отметка"]
-    points["Пикетаж"] = pd.to_numeric(points["Пикетаж"], errors="coerce")
-    points["Отметка"] = pd.to_numeric(points["Отметка"], errors="coerce")
-    points = points.dropna()
-    if len(points) < 2:
-        st.info("Не удалось определить точки профиля в колонках A и B.")
-        return
-
+def render_profile(points: pd.DataFrame) -> None:
+    """Рисует поперечный профиль по исходным координатам."""
     fig, ax = plt.subplots(figsize=(10, 4.2))
     ax.fill_between(points["Пикетаж"], points["Отметка"], points["Отметка"].min(), color="#b9e5f5", alpha=0.55)
     ax.plot(points["Пикетаж"], points["Отметка"], color="#126782", linewidth=2)
@@ -80,93 +45,22 @@ def render_profile(data: pd.DataFrame) -> None:
     plt.close(fig)
 
 
-def rebuild_saved_graphs(calculated) -> None:
-    """Восстанавливает фигуры кэшированных расчётов после перехода на независимые графики."""
-    calculated.fig_profile = GraphProfile(calculated)
-    calculated.fig_qh = GraphQH(calculated)
-    calculated.fig_qhv = GraphQHV(calculated)
-    calculated.fig_qv = GraphQV(calculated)
-    calculated.fig_vh = GraphVH(calculated)
-    calculated.fig_qf = GraphQF(calculated)
-    calculated.fig_fh = GraphFH(calculated)
-    calculated.fig_qwvh = GraphQWVH(calculated)
-
-    profile_graph = calculated.fig_profile
-    if config.PROFILE_WET_PERIMETER:
-        profile_graph.draw_wet_perimeter()
-    if calculated.top_limit:
-        profile_graph.draw_top_limit(calculated.top_limit, text=calculated.top_limit_description)
-    if calculated.erosion_limit and len(calculated.erosion_limit_coord) == 2:
-        profile_graph.draw_erosion_limit(
-            calculated.erosion_limit,
-            calculated.erosion_limit_coord[0],
-            calculated.erosion_limit_coord[1],
-        )
-    elif calculated.erosion_limit and len(calculated.erosion_limit_coord) == 4:
-        profile_graph.draw_erosion_limit(
-            calculated.erosion_limit,
-            calculated.erosion_limit_coord[0],
-            calculated.erosion_limit_coord[1],
-            calculated.erosion_limit_coord[2],
-            calculated.erosion_limit_coord[3],
-        )
-    elif calculated.erosion_limit:
-        profile_graph.draw_erosion_limit(calculated.erosion_limit)
-
-    profile_graph.draw_levels_on_profile(calculated.levels_result, calculated.waterline)
-    profile_graph._update_limit()
-    if calculated.waterline and not isinstance(calculated.waterline, str):
-        profile_graph.draw_waterline(round(calculated.waterline, 2), color="blue", linestyle="-")
-
-
-sidebar_defaults = {
-    "sidebar_calc_type": {1: "Вода", 2: "Водокаменный селевой поток", 3: "Грязекаменный селевой поток"}.get(
-        config.CALC_TYPE, "Вода"
-    ),
-    "sidebar_shezi_type": config.SHEZI_TYPE,
-    "sidebar_overflow": config.OVERFLOW,
-    "sidebar_use_depth": config.USE_H_INSTEAD_R,
-    "sidebar_smooth_curve": config.HYDRAULIC_CURVE_SMOOTHED,
-    "sidebar_smoothing_tolerance": float(config.HYDRAULIC_CURVE_SMOOTHING_TOLERANCE),
-    "sidebar_smoothing_points": int(config.HYDRAULIC_CURVE_SMOOTHING_POINTS_PER_INTERVAL),
-    "sidebar_smoothing_preserve": int(config.HYDRAULIC_CURVE_SMOOTHING_PRESERVE_INITIAL_POINTS),
-    "sidebar_smoothing_window": int(config.HYDRAULIC_CURVE_SMOOTHING_WINDOW),
-    "sidebar_smoothing_strength": float(config.HYDRAULIC_CURVE_SMOOTHING_STRENGTH),
-}
-for setting_name, default_value in sidebar_defaults.items():
-    st.session_state.setdefault(setting_name, default_value)
-
-
-file_bytes = st.session_state.get("uploaded_workbook_bytes")
-uploaded_name = st.session_state.get("uploaded_workbook_name")
-if file_bytes is None or uploaded_name is None:
-    st.info("Загрузите Excel-файл через боковую панель, чтобы просмотреть поперечный профиль и настроить расчёт.")
+profiles = st.session_state["project_profiles"]
+source_key = st.session_state["active_profile_id"]
+if source_key is None:
+    st.info("Создайте створ на странице «Створы» или импортируйте данные через «Проект» → «Настройки проекта».")
     st.stop()
 
-try:
-    sheet_names = read_sheet_names(file_bytes)
-except Exception as exc:
-    st.error(f"Не удалось открыть Excel-файл: {exc}")
-    st.stop()
-
-if not sheet_names:
-    st.error("В книге нет листов для расчёта.")
-    st.stop()
+source = profiles[source_key]
+profile_name = source["title"]
+points = pd.DataFrame(source["points"], columns=["Пикетаж", "Отметка"])
 
 with st.sidebar:
+    sync_sidebar_settings(st.session_state["project_settings"])
     st.header("Расчёт")
-    previous_sheet = st.session_state.get("selected_sheet_name")
-    sheet_index = sheet_names.index(previous_sheet) if previous_sheet in sheet_names else 0
-    sheet_name = st.selectbox(
-        "Расчётный створ",
-        sheet_names,
-        index=sheet_index,
-        key="calculation_sheet_select",
-    )
-    st.session_state["selected_sheet_name"] = sheet_name
     calc_type_label = st.selectbox(
         "Тип расчёта",
-        ["Вода", "Водокаменный селевой поток", "Грязекаменный селевой поток"],
+        CALC_LABELS,
         key="sidebar_calc_type",
         on_change="ignore",
     )
@@ -176,23 +70,23 @@ with st.sidebar:
         key="sidebar_shezi_type",
         on_change="ignore",
     )
-    overflow = st.checkbox(
+    st.checkbox(
         "Расчёт с переливом через бровку",
         key="sidebar_overflow",
         on_change="ignore",
     )
-    use_depth = st.checkbox(
+    st.checkbox(
         "Использовать среднюю глубину вместо гидравлического радиуса",
         key="sidebar_use_depth",
         on_change="ignore",
     )
-    smooth_curve = st.checkbox(
+    st.checkbox(
         "Сглаживать расчётные кривые",
         key="sidebar_smooth_curve",
         on_change="ignore",
     )
     with st.expander("Параметры сглаживания", expanded=False):
-        smoothing_tolerance = st.slider(
+        st.slider(
             "Порог обнаружения скачка",
             min_value=0.00,
             max_value=0.08,
@@ -202,28 +96,28 @@ with st.sidebar:
             key="sidebar_smoothing_tolerance",
             on_change="ignore",
         )
-        smoothing_points = st.slider(
+        st.slider(
             "Точек отрисовки на интервал",
             min_value=1,
             max_value=20,
             key="sidebar_smoothing_points",
             on_change="ignore",
         )
-        smoothing_preserve = st.slider(
+        st.slider(
             "Закрепить начальные точки",
             min_value=0,
-            max_value=10,
+            max_value=SETTING_RANGES["HYDRAULIC_CURVE_SMOOTHING_PRESERVE_INITIAL_POINTS"][1],
             key="sidebar_smoothing_preserve",
             on_change="ignore",
         )
-        smoothing_window = st.slider(
+        st.slider(
             "Ширина окна вокруг скачка",
             min_value=0,
-            max_value=10,
+            max_value=SETTING_RANGES["HYDRAULIC_CURVE_SMOOTHING_WINDOW"][1],
             key="sidebar_smoothing_window",
             on_change="ignore",
         )
-        smoothing_strength = st.slider(
+        st.slider(
             "Сила сглаживания",
             min_value=0.0,
             max_value=1.0,
@@ -232,53 +126,9 @@ with st.sidebar:
             on_change="ignore",
         )
 
-calc_type = ["Вода", "Водокаменный селевой поток", "Грязекаменный селевой поток"].index(calc_type_label) + 1
-calculation_key = hashlib.sha256(
-    file_bytes
-    + (
-        f"{sheet_name}|{calc_type}|{shezi_type}|{overflow}|{use_depth}|{smooth_curve}|"
-        f"{smoothing_tolerance}|{smoothing_points}|{smoothing_preserve}|"
-        f"{smoothing_window}|{smoothing_strength}|{config.PRC_CALCS_AFTER_MAX_Q}|"
-        f"{config.PROFILE_LEVELS_TABLE}|{config.PROFILE_LEVELS_TABLE_LINES}|{config.PROFILE_WATER_LEVEL_NOTE}|"
-        f"{config.PROFILE_LEVELS_TITLE}|{config.PROFILE_SECTOR_LABEL}|{config.PROFILE_SECTOR_FILL}|"
-        f"{config.PROFILE_SECTOR_BOTTOM_LINE}|{config.PROFILE_WATER_FILL}|{config.PROFILE_WET_PERIMETER}|"
-        f"{config.PROFILE_WET_PERIMETER_NUM}|{config.PROFILE_EROSION_LIMIT}|{config.PROFILE_EROSION_LIMIT_FULL}|"
-        f"{config.PROFILE_SIMPLIFY_POINTS}|{config.PROFILE_TOP_LIMIT}|{config.HYDRAULIC_CURVE}|"
-        f"{config.HYDRAULIC_CURVE_RAW_POINTS_ALPHA}|{config.HYDRAULIC_CURVE_LEVELS}|"
-        f"{config.HYDRAULIC_AND_SPEED_CURVE}|{config.SPEED_CURVE}|{config.SPEED_CURVE_LEVELS}|"
-        f"{config.SPEED_VH_CURVE}|{config.AREA_CURVE}|{config.AREA_FH_CURVE}|{config.QWVH_CURVE}|"
-        f"{config.CURVE_HIDE_GRID}|{config.GRAPHICS_TITLES}|{config.GRAPHICS_TITLES_TEXT}|"
-        f"{config.DOC_TABLE_SHORT}|"
-        f"{config.SITUATION_COLORS}|{config.REWRITE_DOC_FILE}|"
-        f"{config.ALTITUDE_SYSTEM}|{config.COLOR}|{config.FONT_SIZE}|{config.LINE_WIDTH}|"
-        f"{config.TRANSPARENCY}|{config.PADDING}|{config.STRING}"
-    ).encode()
-).hexdigest()
-# Последний расчёт сохраняем, чтобы показать его как устаревший до пересчёта.
-source_key = hashlib.sha256(file_bytes + sheet_name.encode()).hexdigest()
+settings = st.session_state["project_settings"]
+calculation_key = calculation_signature([source, settings])
 results_by_source = st.session_state.setdefault("calculation_results_by_source", {})
-
-# Переносим ранее сохранённый единичный расчёт в хранилище по створу.
-legacy_source_key = st.session_state.get("calculated_source_key")
-if st.session_state.get("calculated_profile") is not None and legacy_source_key:
-    results_by_source.setdefault(
-        legacy_source_key,
-        {
-            "calculated": st.session_state["calculated_profile"],
-            "calculation_key": st.session_state.get("calculation_key"),
-            "source_key": legacy_source_key,
-            "context": st.session_state.get("calculated_context", {}),
-        },
-    )
-
-# Старые экземпляры хранили общие Matplotlib-фигуры; пересоздаём их один раз,
-# чтобы уже сохранённые результаты тоже стали независимыми.
-if st.session_state.get("calculation_graphs_version") != 2:
-    for saved_result in results_by_source.values():
-        saved_calculation = saved_result.get("calculated")
-        if saved_calculation is not None:
-            rebuild_saved_graphs(saved_calculation)
-    st.session_state["calculation_graphs_version"] = 2
 
 current_result = results_by_source.get(source_key, {})
 automatic_recalculation_enabled = st.session_state.get("automatic_recalculation_enabled", False)
@@ -293,21 +143,9 @@ if (
     # Применённые на странице настроек параметры обновляют текущий профиль.
     st.session_state["calculation_recalc_pending_since"] = time.monotonic()
 
-try:
-    preview = read_sheet_preview(file_bytes, sheet_name)
-except Exception as exc:
-    st.error(f"Не удалось прочитать лист «{sheet_name}»: {exc}")
-    st.stop()
 with st.sidebar:
     st.divider()
-    calculate_clicked = st.button("Рассчитать текущий профиль", type="primary", use_container_width=True)
-    report_clicked = st.button(
-        "Создать отчёт по текущему профилю",
-        use_container_width=True,
-        disabled=current_result.get("calculation_key") != calculation_key,
-    )
-    all_profiles_clicked = st.button("Рассчитать все профили и создать отчёт", use_container_width=True)
-    st.divider()
+    calculate_clicked = st.button("Рассчитать текущий профиль", type="primary", width="stretch")
 
 automatic_recalculation_requested = st.session_state.pop("automatic_recalculation_requested", False)
 if calculate_clicked:
@@ -322,35 +160,15 @@ if calculate_clicked:
     st.session_state.pop("automatic_recalculation_failed_key", None)
     with st.spinner("Выполняется расчёт текущего профиля…"):
         try:
-            with tempfile.TemporaryDirectory(prefix="hydraulic_") as temp_dir:
-                input_path = Path(temp_dir) / Path(uploaded_name).name
-                input_path.write_bytes(file_bytes)
-
-                config.CALC_TYPE = calc_type
-                config.SHEZI_TYPE = shezi_type
-                config.OVERFLOW = overflow
-                config.USE_H_INSTEAD_R = use_depth
-                config.HYDRAULIC_CURVE_SMOOTHED = smooth_curve
-                config.HYDRAULIC_CURVE_SMOOTHING_TOLERANCE = smoothing_tolerance
-                config.HYDRAULIC_CURVE_SMOOTHING_POINTS_PER_INTERVAL = smoothing_points
-                config.HYDRAULIC_CURVE_SMOOTHING_PRESERVE_INITIAL_POINTS = smoothing_preserve
-                config.HYDRAULIC_CURVE_SMOOTHING_WINDOW = smoothing_window
-                config.HYDRAULIC_CURVE_SMOOTHING_STRENGTH = smoothing_strength
-                config.SAVE_REPORT = False
-                config.PROFILE_SAVE_PICTURES = False
-                config.CURVE_SAVE_PICTURES = False
-
-                calculated = profile.Morfostvor()
-                calculated.read_xls(str(input_path), sheet_names.index(sheet_name))
-                calculated.calculate()
+            calculated = make_morfostvor(source)
+            calculated.calculate()
 
             results_by_source[source_key] = {
                 "calculated": calculated,
                 "calculation_key": calculation_key,
                 "source_key": source_key,
                 "context": {
-                    "workbook_name": uploaded_name,
-                    "sheet_name": sheet_name,
+                    "profile_name": profile_name,
                     "calc_type_label": calc_type_label,
                     "shezi_type": shezi_type,
                 },
@@ -394,12 +212,22 @@ def monitor_calculation_parameters() -> None:
 
 monitor_calculation_parameters()
 
+with st.sidebar:
+    report_clicked = st.button(
+        "Создать отчёт по текущему профилю",
+        width="stretch",
+        disabled=current_result.get("calculation_key") != calculation_key,
+    )
+    all_profiles_clicked = st.button("Рассчитать все профили и создать отчёт", width="stretch")
+    st.divider()
+
 if report_clicked:
-    report_name = f"{Path(uploaded_name).stem}_профиль.docx"
+    report_name = f"{sanitize_filename(profile_name) or 'profile'}_профиль.docx"
     calculated = current_result["calculated"]
     try:
         with tempfile.TemporaryDirectory(prefix="hydraulic_report_") as temp_dir:
-            output_path = Path(temp_dir) / Path(report_name).name
+            output_path = Path(temp_dir) / "report.docx"
+            config.TEMP_DIR_NAME = str(Path(temp_dir) / "images")
             generate_morfostvor_report(calculated, str(output_path))
             report_bytes = output_path.read_bytes()
         current_result["report"] = report_bytes
@@ -421,36 +249,30 @@ if current_result.get("report"):
             key=f"download_single_profile_report_{source_key[:12]}",
         )
 
+if all_profiles_clicked or st.session_state.get("all_profiles_report"):
+    all_calculation_key = calculation_signature([list(profiles.items()), settings])
+
 if all_profiles_clicked:
-    all_report_name = f"{Path(uploaded_name).stem}_все_профили.docx"
+    project_name = sanitize_filename(st.session_state["project_name"]) or "project"
+    all_report_name = f"{project_name}_все_профили.docx"
     start_notice = st.toast("Расчёт всех профилей запущен, пожалуйста подождите…", icon="⏳", duration="infinite")
     with st.spinner("Выполняется расчёт всех профилей и формируется общий отчёт, пожалуйста подождите…"):
         try:
             with tempfile.TemporaryDirectory(prefix="hydraulic_all_profiles_") as temp_dir:
-                input_path = Path(temp_dir) / Path(uploaded_name).name
-                output_path = Path(temp_dir) / all_report_name
-                input_path.write_bytes(file_bytes)
-
-                config.CALC_TYPE = calc_type
-                config.SHEZI_TYPE = shezi_type
-                config.OVERFLOW = overflow
-                config.USE_H_INSTEAD_R = use_depth
-                config.HYDRAULIC_CURVE_SMOOTHED = smooth_curve
-                config.HYDRAULIC_CURVE_SMOOTHING_TOLERANCE = smoothing_tolerance
-                config.HYDRAULIC_CURVE_SMOOTHING_POINTS_PER_INTERVAL = smoothing_points
-                config.HYDRAULIC_CURVE_SMOOTHING_PRESERVE_INITIAL_POINTS = smoothing_preserve
-                config.HYDRAULIC_CURVE_SMOOTHING_WINDOW = smoothing_window
-                config.HYDRAULIC_CURVE_SMOOTHING_STRENGTH = smoothing_strength
-                config.SAVE_REPORT = True
-                config.PROFILE_SAVE_PICTURES = False
-                config.CURVE_SAVE_PICTURES = False
-
-                profile.xls_calculate_hydraulic(str(input_path), str(output_path))
+                output_path = Path(temp_dir) / "report.docx"
+                config.TEMP_DIR_NAME = str(Path(temp_dir) / "images")
+                calculated_profiles = []
+                for data in profiles.values():
+                    morfostvor = make_morfostvor(data)
+                    morfostvor.calculate()
+                    generate_morfostvor_report(morfostvor, str(output_path))
+                    calculated_profiles.append(morfostvor)
+                insert_summary_QV_tables(calculated_profiles, str(output_path))
                 all_report_bytes = output_path.read_bytes()
 
             st.session_state["all_profiles_report"] = all_report_bytes
             st.session_state["all_profiles_report_name"] = all_report_name
-            st.session_state["all_profiles_calculation_key"] = calculation_key
+            st.session_state["all_profiles_calculation_key"] = all_calculation_key
             start_notice.toast("Расчёт всех профилей завершён. Отчёт готов.", icon="✅", duration="short")
         except Exception as exc:
             start_notice.toast(f"Не удалось рассчитать все профили: {exc}", icon="❌", duration="long")
@@ -458,7 +280,7 @@ if all_profiles_clicked:
 
 if st.session_state.get("all_profiles_report"):
     with st.sidebar:
-        if st.session_state.get("all_profiles_calculation_key") != calculation_key:
+        if st.session_state.get("all_profiles_calculation_key") != all_calculation_key:
             st.caption("Отчёт сформирован по предыдущим результатам расчёта.")
         st.download_button(
             "Скачать отчёт по всем профилям",
@@ -475,13 +297,11 @@ has_calculation = calculated is not None
 has_current_calculation = has_calculation and current_result.get("calculation_key") == calculation_key
 has_same_source = has_calculation and current_result.get("source_key") == source_key
 calculated_context = current_result.get("context", {})
-has_selected_calculation = has_calculation and has_same_source and calculated_context.get("sheet_name") == sheet_name
+has_selected_calculation = has_calculation and has_same_source
 if has_selected_calculation and not has_current_calculation:
-    previous_workbook = calculated_context.get("workbook_name", "предыдущего файла")
-    previous_sheet = calculated_context.get("sheet_name", "предыдущего створа")
     st.warning(
-        "Параметры или исходные данные изменились. Ниже сохранены результаты последнего расчёта "
-        f"для файла «{previous_workbook}», листа «{previous_sheet}». Пересчитайте профиль, чтобы обновить их."
+        f"Параметры или исходные данные створа «{profile_name}» изменились. "
+        "Пересчитайте профиль, чтобы обновить результаты."
     )
 
 # Заголовок приложения
@@ -492,7 +312,7 @@ with st.container(horizontal=True, vertical_alignment="center", gap="small"):
 
             if has_selected_calculation:
                 st.caption(
-                    f"Створ: {calculated_context.get('sheet_name', '—')}  ·  "
+                    f"Створ: {calculated_context.get('profile_name', '—')}  ·  "
                     f"Тип расчёта: {calculated_context.get('calc_type_label', '—')}  ·  "
                     f"Формула Шези: {calculated_context.get('shezi_type', '—')}"
                 )
@@ -541,7 +361,7 @@ if overview_tab.open:
                     # st.pyplot(calculated.fig_qh.fig, use_container_width=True)
                     st.markdown(f"#### Краткий бриф")
                     st.markdown(
-                        f"Створ: **{calculated_context.get('sheet_name', '—')}**  \n "
+                        f"Створ: **{calculated_context.get('profile_name', '—')}**  \n "
                         f"Тип расчёта: **{calculated_context.get('calc_type_label', '—')}**  \n "
                         f"Формула Шези: **{calculated_context.get('shezi_type', '—')}**  \n "
                         f"Расчётных участков: **{len(calculated.sectors_result) - 1}**  \n "
@@ -566,7 +386,7 @@ if overview_tab.open:
             st.info("Настройте расчёт слева и нажмите «Рассчитать текущий профиль», чтобы построить dashboard.")
             with st.container(border=True, key=f"overview_profile_{source_key[:16]}"):
                 st.markdown("#### Поперечный профиль")
-                render_profile(preview)
+                render_profile(points)
 
 if charts_tab.open:
     with charts_tab:
@@ -586,8 +406,8 @@ if charts_tab.open:
             else:
                 st.info("Расчётные графики появятся после расчёта профиля.")
                 with st.container(border=True):
-                    st.markdown(f"#### Поперечный профиль выбранного створа: {sheet_name}")
-                    render_profile(preview)
+                    st.markdown(f"#### Поперечный профиль выбранного створа: {profile_name}")
+                    render_profile(points)
 
 if tables_tab.open:
     with tables_tab:
@@ -617,13 +437,19 @@ if tables_tab.open:
 
 if source_tab.open:
     with source_tab:
-        st.caption(f"Файл: {uploaded_name}  ·  Лист: {sheet_name}")
+        st.caption(f"Створ: {profile_name}")
         with st.container(border=True):
-            # st.markdown("#### Исходный профиль")
-            # render_profile(preview)
-            if has_selected_calculation:
-                st.pyplot(calculated.fig_profile.fig, use_container_width=True)
-            else:
-                render_profile(preview)
-        with st.expander("Предварительный просмотр листа Excel", expanded=False):
-            st.dataframe(preview, use_container_width=True, hide_index=True)
+            render_profile(points)
+        st.markdown("#### Координаты профиля")
+        st.dataframe(points, hide_index=True)
+        st.markdown("#### Расчётные участки")
+        st.dataframe(pd.DataFrame(source["sectors"]).rename(columns={
+            "name": "Участок", "start_point": "Первая точка", "end_point": "Последняя точка",
+            "roughness": "Шероховатость n", "slope": "Уклон, ‰",
+        }), hide_index=True)
+        st.markdown("#### Обеспеченности")
+        probabilities = pd.DataFrame(
+            [(str(label), flow) for label, flow in source["probability"]],
+            columns=["Обеспеченность", "Расход, м³/с"],
+        )
+        st.dataframe(probabilities, hide_index=True)

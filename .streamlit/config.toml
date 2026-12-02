@@ -1,0 +1,8 @@
+[client]
+toolbarMode = "minimal"
+
+[theme]
+paddingTop = "0.5rem"
+
+[theme.sidebar]
+paddingTop = "0"

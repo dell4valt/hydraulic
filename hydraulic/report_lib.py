@@ -30,96 +30,33 @@ def insert_summary_QV_tables(stvors: list, out_filename: str) -> None:
         2. Таблица расчетных скоростей течения с разной обеспеченностью для всех створов
         3. Сводная таблица параметров РУВВ по поперечным профилям
 
-        Для корректной работы функции необходимо, чтобы обеспеченности на всех профилях были одинаковые.
+        В таблицах используются обеспеченности всех створов. Пропуски отмечаются прочерком.
     """
     print(
         "Формируем и вставляем сводные таблицы уровней, скоростей и таблиц параметров при РУВВ... ",
         end="",
     )
-    # Подготовка данных для записи результирующей таблицы
-    levels_table = []
-    speed_table = []
-    i = 1
+    probabilities = list(dict.fromkeys(label for stvor in stvors for label, _ in stvor.probability))
+    base_headings = ("№", "Описание", "Мин. отм", "УВ")
+    column_count = len(base_headings) + len(probabilities)
     report = Report(out_filename)
     report.insert_page_break()
 
     report.add_paragraph("Сводные таблицы", style="З-приложение-подзаголовок")
 
-    param_levels = (
-        ["№", "Описание", "Мин. отм", "УВ"],
-        [0.85, 7, 1.25, 1.25],
-        ["", "", ":.2f", ":.2f"],
-    )
-
-    param_speed = (
-        [
-            "№",
-            "Описание",
-        ],
-        [
-            0.85,
-            8.5,
-        ],
-        [
-            "",
-            "",
-        ],
-    )
-
-    title_check = False
-    title2_check = False
-
-    for stvor in stvors:
-        levels_table.append([i, stvor.title, stvor.ele_min, stvor.waterline])
-        speed_table.append(
-            [
-                i,
-                stvor.title,
-            ]
-        )
-
-        for obsp in stvor.levels_result.values.tolist():
-            levels_table[i - 1].append(round(obsp[2], 2))
-
-            if title_check is False:
-                try:
-                    param_levels[0].append("P{obsp[0]:g}%")
-                except ValueError:
-                    param_levels[0].append("{obsp[0]}")
-                param_levels[1].append(1.25)
-                param_levels[2].append(":.2f")
-
-        for obsp in stvor.levels_result.values.tolist():
-            speed_table[i - 1].append(round(obsp[3], 3))
-
-            if title2_check is False:
-                try:
-                    param_speed[0].append(f"V{obsp[0]:g}%")
-                except ValueError:
-                    param_speed[0].append(f"{obsp[0]}")
-
-                param_speed[1].append(1.25)
-                param_speed[2].append(":.2f")
-
-        title_check = True
-        title2_check = True
-        i += 1
-
-    cols = len(levels_table[0])
-
     #############################################
     # Таблицы расчётных уровней и скоростей воды
     report.add_paragraph(
-        f"Таблица — Расчётные уровни {stvor.strings['type']}",
+        f"Таблица — Расчётные уровни {stvors[0].strings['type']}",
         style="Т-название",
     )
-    lev_table = report.doc.add_table(2, cols, style="Table Grid")
+    lev_table = report.doc.add_table(2, column_count, style="Table Grid")
 
     report.add_paragraph(
-        f"Таблица — Расчётные скорости {stvor.strings['type']}",
+        f"Таблица — Расчётные скорости {stvors[0].strings['type']}",
         style="Т-название",
     )
-    spd_table = report.doc.add_table(2, cols, style="Table Grid")
+    spd_table = report.doc.add_table(2, column_count, style="Table Grid")
 
     report.add_paragraph(
         "Таблица — Сводная таблица параметров РУВВ по поперечным профилям",
@@ -139,37 +76,25 @@ def insert_summary_QV_tables(stvors: list, out_filename: str) -> None:
     ruvv_table.cell(0, 10).text = "B при РУВВ, м"
     ruvv_table.cell(0, 11).text = "F при РУВВ, м²"
 
-    lev_table.cell(0, 0).merge(lev_table.cell(1, 0)).text = param_levels[0][0]
-    lev_table.cell(0, 1).merge(lev_table.cell(1, 1)).text = param_levels[0][1]
-    lev_table.cell(0, 2).merge(lev_table.cell(1, 2)).text = param_levels[0][2]
-    lev_table.cell(0, 3).merge(lev_table.cell(1, 3)).text = param_levels[0][3]
-    lev_table.cell(0, 4).merge(
-        lev_table.cell(0, len(param_levels[0]) - 1)
-    ).text = "Уровни воды (м БС), обеспеченностью Р%"
-
-    spd_table.cell(0, 0).merge(spd_table.cell(1, 0)).text = param_levels[0][0]
-    spd_table.cell(0, 1).merge(spd_table.cell(1, 1)).text = param_levels[0][1]
-    spd_table.cell(0, 2).merge(spd_table.cell(1, 2)).text = param_levels[0][2]
-    spd_table.cell(0, 3).merge(spd_table.cell(1, 3)).text = param_levels[0][3]
-    spd_table.cell(0, 4).merge(
-        spd_table.cell(0, len(param_levels[0]) - 1)
-    ).text = "Скорости воды (м/с), обеспеченностью Р%"
+    for table, heading in (
+        (lev_table, "Уровни воды (м БС), обеспеченностью Р%"),
+        (spd_table, "Скорости воды (м/с), обеспеченностью Р%"),
+    ):
+        for column, text in enumerate(base_headings):
+            table.cell(0, column).merge(table.cell(1, column)).text = text
+        first_probability = len(base_headings)
+        table.cell(0, first_probability).merge(table.cell(0, column_count - 1)).text = heading
+        for column, label in enumerate(probabilities, first_probability):
+            table.cell(1, column).text = f"{label:g}" if isinstance(label, (int, float)) else str(label)
 
     stvor_num = 1
-    # Подписываем вероятности
-    for i in range(len(stvors[0].probability)):
-        try:
-            lev_table.cell(1, i + 4).text = f"{stvors[0].probability[i][0]:g}"
-            spd_table.cell(1, i + 4).text = f"{stvors[0].probability[i][0]:g}"
-        except ValueError:
-            lev_table.cell(1, i + 4).text = f"{stvors[0].probability[i][0]}"
-            spd_table.cell(1, i + 4).text = f"{stvors[0].probability[i][0]}"
-
     # Заполняем сводные таблицы данными
     ruvv_n = 1
     for stvor in stvors:
-        levels = stvor.levels_result[["P", "H", "Q"]].values.tolist()
-        speed = stvor.levels_result[["P", "H", "V"]].values.tolist()
+        results = {
+            label: (level, speed)
+            for label, level, speed in stvor.levels_result[["P", "H", "V"]].itertuples(index=False, name=None)
+        }
 
         lev_cell = lev_table.add_row().cells
         lev_cell[0].text = str(stvor_num)
@@ -189,18 +114,14 @@ def insert_summary_QV_tables(stvors: list, out_filename: str) -> None:
             lev_cell[3].text = "-"
             spd_cell[3].text = "-"
 
-        for i in range(4, len(levels) + 4):
-            try:
-                lev_cell[i].text = f"{levels[i - 4][1]:.2f}"
-                spd_cell[i].text = f"{speed[i - 4][2]:.2f}"
-            except:
-                print(
-                    "\n\nОшибка соответствия обеспеченностей в профилях.\
-                     Обеспеченности на всех профилях должны быть одинаковые."
-                )
-                print("Сводные таблицы не будут записаны в файл.")
+        for column, label in enumerate(probabilities, len(base_headings)):
+            if label in results:
+                level, speed = results[label]
+                lev_cell[column].text = f"{level:.2f}"
+                spd_cell[column].text = f"{speed:.2f}"
+            else:
+                lev_cell[column].text = spd_cell[column].text = "—"
 
-        sector_num = 1
         ruvv_cell = ruvv_table.add_row().cells
 
         for i in range(stvor.sectors_result.index.max() + 1):
@@ -213,7 +134,6 @@ def insert_summary_QV_tables(stvors: list, out_filename: str) -> None:
             ruvv_cell[9].text = f"{stvor.sectors_result.loc[i]['speed']:.2f}".replace("nan", "-")
             ruvv_cell[10].text = f"{stvor.sectors_result.loc[i]['width']:.2f}".replace("nan", "-")
             ruvv_cell[11].text = f"{stvor.sectors_result.loc[i]['area']:.2f}".replace("nan", "-")
-            sector_num += 1
             ruvv_cell = ruvv_table.add_row().cells
             ruvv_n += 1
 
@@ -234,57 +154,13 @@ def insert_summary_QV_tables(stvors: list, out_filename: str) -> None:
         ).text = f"{prob_text}"
         stvor_num += 1
 
-        report._set_table_style(lev_table)
-        report._set_table_columns_width(
-            lev_table,
-            (
-                0.85,
-                7,
-                1.25,
-                1.25,
-                1.25,
-                1.25,
-                1.25,
-                1.25,
-                1.25,
-            ),
-        )
-
-        report._set_table_style(spd_table)
-        report._set_table_columns_width(
-            spd_table,
-            (
-                0.85,
-                7,
-                1.25,
-                1.25,
-                1.25,
-                1.25,
-                1.25,
-                1.25,
-                1.25,
-            ),
-        )
-
-        report._set_table_style(ruvv_table)
-        report._set_table_columns_width(
-            ruvv_table,
-            (
-                0.85,
-                0.85,
-                3,
-                1,
-                2,
-                2,
-                2,
-                2,
-                2,
-                2,
-                2,
-                2,
-            ),
-        )
-        set_table_font_size(ruvv_table, 8)
+    widths = (0.85, 7, 1.25, 1.25) + (1.25,) * len(probabilities)
+    for table in (lev_table, spd_table):
+        report._set_table_style(table)
+        report._set_table_columns_width(table, widths)
+    report._set_table_style(ruvv_table)
+    report._set_table_columns_width(ruvv_table, (0.85, 0.85, 3, 1, 2, 2, 2, 2, 2, 2, 2, 2))
+    set_table_font_size(ruvv_table, 8)
 
     print("успешно!")
     report.save(out_filename)

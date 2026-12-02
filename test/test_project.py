@@ -1,0 +1,166 @@
+import io
+import json
+from base64 import b64encode
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+from docx import Document
+from streamlit.testing.v1 import AppTest
+
+from hydraulic import config
+from hydraulic.profile_data import read_excel_profiles
+from hydraulic.project import DEFAULT_SETTINGS, load_project
+
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKBOOK_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def click(app, label):
+    next(button for button in app.button if button.label == label).click().run()
+    assert not app.exception
+
+
+def project_action(app, action, **fields):
+    # AppTest exercises the request dispatcher. The browser component emits the same request.
+    app.session_state["project_menu_request"] = {"action": action, **fields}
+    app.run()
+    assert not app.exception
+
+
+def save_project(app):
+    with patch("hydraulic.project_files.render_file_menu") as menu:
+        project_action(app, "save", id="test-save")
+    export = menu.call_args.args[0]["export"]
+    assert export["id"] == "test-save"
+    assert export["filename"].endswith(".hydraulic.json")
+    assert "project_dialog" not in app.session_state
+    return export["text"].encode("utf-8")
+
+
+def test_project_restores_native_profiles_and_settings_without_excel():
+    workbook = (ROOT / "example/example_profile.xlsx").read_bytes()
+    app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
+    assert not app.exception
+    assert not app.file_uploader
+    assert app.sidebar.caption[0].value == "Новый проект"
+    project_action(app, "create")
+    assert app.session_state["project_name"] == "Новый проект"
+    assert "project_dialog" not in app.session_state
+    assert app.title[0].value == "Проект"
+    assert app.tabs[1].label == "Настройки расчёта и оформления"
+    assert app.sidebar.caption[0].value == "Новый проект"
+    assert app.file_uploader(key="project_page_excel_import_1")
+    assert app.file_uploader(key="project_page_profile_json_upload_1")
+    app.text_input(key="project_page_name_input").set_value("Проект реки").run()
+
+    app.switch_page("hydraulic/pages/profiles.py").run()
+    click(app, "Новый створ")
+    manual = json.loads(app.text_area(key="profile_json_None").value)
+    manual["title"] = "Ручной створ"
+    manual["probability"] = [[0.123, 2.0]]
+    app.text_area(key="profile_json_None").set_value(json.dumps(manual))
+    click(app, "Сохранить створ")
+    manual_id = app.session_state["active_profile_id"]
+    manual["points"][0][1] = 2.5
+    app.text_area(key=f"profile_json_{manual_id}").set_value(json.dumps(manual))
+    click(app, "Сохранить створ")
+
+    assert not app.file_uploader
+    project_action(app, "settings")
+    app.file_uploader(key="excel_import_1").upload("Створы.xlsx", workbook, WORKBOOK_MIME).run()
+    click(app, "Добавить створы из Excel")
+    assert not app.error
+    assert len(app.session_state["project_profiles"]) == 3
+
+    app.text_input(key="project_cfg_ALTITUDE_SYSTEM").set_value("БС77")
+    app.color_picker(key="project_cfg_COLOR_water_line").set_value("#123456")
+    click(app, "Сохранить настройки")
+    app.button(key="project_settings_close").click().run()
+
+    app.switch_page("hydraulic/pages/calculation.py").run()
+    app.selectbox(key="profile_select").set_value(manual_id)
+    app.slider(key="sidebar_smoothing_window").set_value(35).run()
+    data = save_project(app)
+    project = load_project(data)
+    document = json.loads(data)
+    assert document["version"] == 2
+    assert "workbook" not in document
+    assert project.name == "Проект реки"
+    assert project.selected_profile == manual_id
+    assert project.profiles[manual_id]["points"] == manual["points"]
+    assert [profile["points"] for profile in list(project.profiles.values())[1:]] == [
+        profile["points"] for _, profile in read_excel_profiles(workbook)
+    ]
+    assert project.settings["HYDRAULIC_CURVE_SMOOTHING_WINDOW"] == 35
+    assert project.settings["COLOR"]["water_line"] == "#123456"
+
+    reopened = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
+    project_action(reopened, "open", text=data.decode("utf-8"))
+    assert not reopened.error
+    assert not reopened.file_uploader
+    assert "project_dialog" not in reopened.session_state
+    reopened.switch_page("hydraulic/pages/calculation.py").run()
+    assert reopened.selectbox(key="profile_select").value == manual_id
+    assert reopened.slider(key="sidebar_smoothing_window").value == 35
+
+    click(reopened, "Рассчитать текущий профиль")
+    assert not reopened.error
+    assert not next(button for button in reopened.button if button.label == "Создать отчёт по текущему профилю").disabled
+    click(reopened, "Рассчитать все профили и создать отчёт")
+    assert not reopened.error, [error.value for error in reopened.error]
+    report = Document(io.BytesIO(reopened.session_state["all_profiles_report"]))
+    summary = report.tables[-3]
+    assert summary.rows[1].cells[4].text == "0.123"
+    assert summary.rows[2].cells[5].text == "—"
+    assert summary.rows[3].cells[4].text == "—"
+
+    reopened.switch_page("hydraulic/pages/settings.py").run()
+    assert not reopened.exception
+    assert reopened.sidebar.selectbox(key="profile_select").value == manual_id
+    assert reopened.text_input(key="cfg_ALTITUDE_SYSTEM").value == "БС77"
+    assert reopened.color_picker(key="cfg_COLOR_water_line").value == "#123456"
+    assert config.ALTITUDE_SYSTEM != "БС77"
+
+    document["version"] = 99
+    project_action(reopened, "open", text=json.dumps(document))
+    assert reopened.error[0].value == "Эта версия формата проекта не поддерживается."
+    assert reopened.session_state["project_settings"]["ALTITUDE_SYSTEM"] == "БС77"
+    assert reopened.session_state["project_profiles"] == project.profiles
+
+    project_action(reopened, "create")
+    assert "project_dialog" not in reopened.session_state
+    assert reopened.session_state["project_settings"]["ALTITUDE_SYSTEM"] == DEFAULT_SETTINGS["ALTITUDE_SYSTEM"]
+    assert not reopened.session_state["project_profiles"]
+    assert reopened.title[0].value == "Проект"
+    reopened.switch_page("hydraulic/pages/project.py").run()
+    assert load_project(save_project(reopened)).profiles == {}
+
+    assert reopened.title[0].value == "Проект"
+    reopened.file_uploader(key="project_page_profile_json_upload_2").upload(
+        "Створ.json", json.dumps(manual).encode(), "application/json"
+    ).run()
+    click(reopened, "Добавить створы из JSON")
+    assert not reopened.error
+    assert len(reopened.session_state["project_profiles"]) == 1
+    assert reopened.session_state["project_profiles"][reopened.session_state["active_profile_id"]]["points"] == manual["points"]
+
+
+def test_legacy_excel_project_migrates_to_native_profiles():
+    workbook = (ROOT / "example/example_profile.xlsx").read_bytes()
+    document = {
+        "format": "hydraulic-project", "version": 1, "settings": DEFAULT_SETTINGS,
+        "workbook": {"name": "Старая книга.xlsx", "data": b64encode(workbook).decode()},
+        "selected_sheet": "2",
+    }
+    project = load_project(json.dumps(document).encode())
+    assert project.name == "Старая книга"
+    assert project.profiles[project.selected_profile]["title"] == "Пример поперечного профиля №2"
+    assert len(project.profiles) == 2
+
+
+@pytest.mark.parametrize("data", [b"\xff", b"[1, 2]", b'{"format":"hydraulic-project","version":true}'])
+def test_load_project_rejects_invalid_documents(data):
+    with pytest.raises(ValueError):
+        load_project(data)

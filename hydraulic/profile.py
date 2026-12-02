@@ -2,6 +2,7 @@ import os
 import sys
 import time
 import warnings
+from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 from pandas import Index
@@ -294,15 +295,18 @@ class Morfostvor:
             print(f"Ошибка! Файл {file_path} не найден. Программа будет завершена.")
             sys.exit(33)
 
-        try:
-            # Открываем лист по заданному номеру
-            sheet = data_file.worksheets[page]
-        except IndexError:
-            print("Неверно указан индекс листа .xls файла. Проверьте параметры запуска расчёта.")
-            sys.exit(34)
+        with closing(data_file):
+            try:
+                sheet = data_file.worksheets[page]
+            except IndexError:
+                print("Неверно указан индекс листа .xls файла. Проверьте параметры запуска расчёта.")
+                sys.exit(34)
 
-        print(f"\n----- Считываем исходные данные из .xls файла: {file_path}, страница {page} ({sheet.title}) -----\n")
+            print(f"\n----- Считываем исходные данные из .xls файла: {file_path}, страница {page} ({sheet.title}) -----\n")
+            self.read_sheet(sheet, interactive=True)
 
+    def read_sheet(self, sheet, *, interactive=False):
+        """Считывает исходные параметры из открытого листа Excel."""
         __raw_data = []  # Сырые строки xls файла
         i = 0
 
@@ -439,7 +443,7 @@ class Morfostvor:
                     print("Программа будет завершена.\n")
                     sys.exit()
 
-                if sector.roughness < 0.015 or sector.roughness > 0.2:
+                if interactive and (sector.roughness < 0.015 or sector.roughness > 0.2):
                     print()
                     print("-----------------------------------------------------------")
                     print(
@@ -448,7 +452,7 @@ class Morfostvor:
                     )
                     question_continue_app()
 
-                if sector.slope <= 0 or sector.slope > 900:
+                if interactive and (sector.slope <= 0 or sector.slope > 900):
                     print()
                     print("-----------------------------------------------------------")
                     print(f"Обнаружен подозрительный уклон на участке №{sector.id} «{sector.name}» — {sector.slope}‰.")
@@ -474,6 +478,8 @@ class Morfostvor:
                     # Максимальная отметка участка справа
                     self.max_r = max(split_list_by_min_value(last_sector.coord[1])[1])
             except Exception as exc:
+                if not interactive:
+                    raise ValueError("Ошибка в определении участков.") from exc
                 print("\n\nОшибка в определении участков. Список участков:\n")
                 for sector in sectors:
                     print(sector)
@@ -536,6 +542,8 @@ class Morfostvor:
         for i in range(6, len(__raw_data[0])):
             prob_ind = __raw_data[0][i]
             prob_val = __raw_data[1][i]
+            if prob_ind == prob_val == "":
+                continue
 
             # Определяем РУВВ
             if str(prob_ind).endswith("*"):
@@ -544,12 +552,11 @@ class Morfostvor:
                 except ValueError:
                     self.probability.append([prob_ind[:-1], prob_val])
                 # Устанавливаем индекс РУВВ из таблицы обеспеченностей
-                self.design_water_level_index = i - 6
+                self.design_water_level_index = len(self.probability) - 1
             else:
                 self.probability.append([prob_ind, prob_val])
 
         # Удаляем пустые обеспеченности из списка обеспеченностей и проверяем их корректность
-        self.probability = [x for x in self.probability if x != ["", ""]]
         self.__check_probability()
 
         print(f"успешно, найдено {len(self.probability)} обеспеченностей.")
