@@ -6,15 +6,15 @@ import streamlit as st
 from pathvalidate import sanitize_filename
 
 from hydraulic.project import DEFAULT_SETTINGS, Project, dump_project, load_project
-from hydraulic.project_menu import render_file_menu
-from hydraulic.project_ui import effective_settings, replace_project, use_project_settings
+from hydraulic.ui.project_menu import render_file_menu
+from hydraulic.ui.project_ui import effective_settings, replace_project, use_project_settings
 
 
 def _create_project() -> None:
     replace_project(Project("Новый проект", deepcopy(DEFAULT_SETTINGS), {}))
     st.session_state.pop("project_dialog", None)
     st.toast("Проект создан.")
-    st.switch_page("hydraulic/pages/project.py")
+    st.switch_page("hydraulic/ui/app_pages/project.py")
 
 
 def _receive_menu_request() -> None:

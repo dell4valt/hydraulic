@@ -4,7 +4,7 @@ import streamlit as st
 from matplotlib.colors import to_hex
 
 import hydraulic.config as config
-from hydraulic.project_ui import CALC_LABELS, save_applied_settings
+from hydraulic.ui.project_ui import CALC_LABELS, save_applied_settings
 
 
 def render_settings_form(key_prefix: str = "cfg_") -> bool:

@@ -2,13 +2,13 @@
 
 import streamlit as st
 
-from hydraulic.project_ui import (
+from hydraulic.ui.project_ui import (
     effective_settings,
     render_profile_selector,
     render_project_imports,
     use_project_settings,
 )
-from hydraulic.settings_ui import render_settings_form
+from hydraulic.ui.settings_ui import render_settings_form
 
 
 def _close_dialog() -> None:

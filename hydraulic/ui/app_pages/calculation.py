@@ -16,7 +16,7 @@ from pathvalidate import sanitize_filename
 from hydraulic import config
 from hydraulic.profile_data import make_morfostvor
 from hydraulic.project import SETTING_RANGES
-from hydraulic.project_ui import CALC_LABELS, SIDEBAR_SETTINGS, sync_sidebar_settings
+from hydraulic.ui.project_ui import CALC_LABELS, SIDEBAR_SETTINGS, sync_sidebar_settings
 from hydraulic.report import generate_morfostvor_report
 from hydraulic.report_lib import insert_summary_QV_tables
 

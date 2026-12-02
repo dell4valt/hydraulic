@@ -2,7 +2,7 @@
 
 import streamlit as st
 
-from hydraulic.project_dialogs import render_project_settings
+from hydraulic.ui.project_dialogs import render_project_settings
 
 
 st.title("Проект")

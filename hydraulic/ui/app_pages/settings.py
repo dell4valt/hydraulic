@@ -2,7 +2,7 @@
 
 import streamlit as st
 
-from hydraulic.settings_ui import render_settings_form
+from hydraulic.ui.settings_ui import render_settings_form
 
 
 if render_settings_form():

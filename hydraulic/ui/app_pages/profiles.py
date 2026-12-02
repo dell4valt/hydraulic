@@ -6,7 +6,7 @@ import streamlit as st
 from pathvalidate import sanitize_filename
 
 from hydraulic.profile_data import validate_profile_data
-from hydraulic.project_ui import add_project_profiles
+from hydraulic.ui.project_ui import add_project_profiles
 
 
 def render_profiles() -> None:

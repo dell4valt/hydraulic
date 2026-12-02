@@ -27,7 +27,7 @@ dependencies = [
 report = { git = "https://github.com/dell4valt/report.git", rev = "main" }
 
 [tool.setuptools.packages.find]
-include = ["hydraulic"]
+include = ["hydraulic", "hydraulic.ui", "hydraulic.ui.*"]
 
 [project.urls]
 "Homepage" = "https://github.com/dell4valt/hydraulic"

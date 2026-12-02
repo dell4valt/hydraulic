@@ -30,7 +30,7 @@ def project_action(app, action, **fields):
 
 
 def save_project(app):
-    with patch("hydraulic.project_files.render_file_menu") as menu:
+    with patch("hydraulic.ui.project_files.render_file_menu") as menu:
         project_action(app, "save", id="test-save")
     export = menu.call_args.args[0]["export"]
     assert export["id"] == "test-save"
@@ -55,7 +55,7 @@ def test_project_restores_native_profiles_and_settings_without_excel():
     assert app.file_uploader(key="project_page_profile_json_upload_1")
     app.text_input(key="project_page_name_input").set_value("Проект реки").run()
 
-    app.switch_page("hydraulic/pages/profiles.py").run()
+    app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
     click(app, "Новый створ")
     manual = json.loads(app.text_area(key="profile_json_None").value)
     manual["title"] = "Ручной створ"
@@ -79,7 +79,7 @@ def test_project_restores_native_profiles_and_settings_without_excel():
     click(app, "Сохранить настройки")
     app.button(key="project_settings_close").click().run()
 
-    app.switch_page("hydraulic/pages/calculation.py").run()
+    app.switch_page("hydraulic/ui/app_pages/calculation.py").run()
     app.selectbox(key="profile_select").set_value(manual_id)
     app.slider(key="sidebar_smoothing_window").set_value(35).run()
     data = save_project(app)
@@ -101,7 +101,7 @@ def test_project_restores_native_profiles_and_settings_without_excel():
     assert not reopened.error
     assert not reopened.file_uploader
     assert "project_dialog" not in reopened.session_state
-    reopened.switch_page("hydraulic/pages/calculation.py").run()
+    reopened.switch_page("hydraulic/ui/app_pages/calculation.py").run()
     assert reopened.selectbox(key="profile_select").value == manual_id
     assert reopened.slider(key="sidebar_smoothing_window").value == 35
 
@@ -116,7 +116,7 @@ def test_project_restores_native_profiles_and_settings_without_excel():
     assert summary.rows[2].cells[5].text == "—"
     assert summary.rows[3].cells[4].text == "—"
 
-    reopened.switch_page("hydraulic/pages/settings.py").run()
+    reopened.switch_page("hydraulic/ui/app_pages/settings.py").run()
     assert not reopened.exception
     assert reopened.sidebar.selectbox(key="profile_select").value == manual_id
     assert reopened.text_input(key="cfg_ALTITUDE_SYSTEM").value == "БС77"
@@ -134,7 +134,7 @@ def test_project_restores_native_profiles_and_settings_without_excel():
     assert reopened.session_state["project_settings"]["ALTITUDE_SYSTEM"] == DEFAULT_SETTINGS["ALTITUDE_SYSTEM"]
     assert not reopened.session_state["project_profiles"]
     assert reopened.title[0].value == "Проект"
-    reopened.switch_page("hydraulic/pages/project.py").run()
+    reopened.switch_page("hydraulic/ui/app_pages/project.py").run()
     assert load_project(save_project(reopened)).profiles == {}
 
     assert reopened.title[0].value == "Проект"
