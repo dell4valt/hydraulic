@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import pytest
 from docx import Document
+from pyarrow.ipc import open_stream
 from streamlit.testing.v1 import AppTest
 
 from hydraulic import config
@@ -79,6 +80,60 @@ def test_profile_selects_one_design_water_level_in_probability_table():
     assert app.session_state["project_profiles"][profile_id]["design_water_level_index"] == 0
     edit_profile_table(app, "probability", edited_rows={0: {"ruvv": False}}, save=True)
     assert "Отметьте строку РУВВ" in app.error[0].value
+
+
+def test_profile_preview_updates_before_saving():
+    app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
+    app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
+    click(app, "Новый створ")
+
+    edit_profile_table(
+        app, "points", edited_rows={1: {"y": -1}}, deleted_rows=[0],
+        added_rows=[{"x": 12, "y": 3}, {"x": 13}],
+    )
+    chart = app.get("vega_lite_chart")[0]
+    spec = json.loads(chart.proto.spec)
+    assert not chart.proto.HasField("data")
+    dataset = next(dataset for dataset in chart.proto.datasets if dataset.name == spec["data"]["name"])
+    points = open_stream(dataset.data.data).read_all().to_pylist()
+    assert points == [
+        {"index": 0, "x": 5, "y": -1},
+        {"index": 1, "x": 10, "y": 2},
+        {"index": 2, "x": 12, "y": 3},
+    ]
+    assert not app.session_state["project_profiles"]
+
+
+def test_profile_preview_shows_edited_sector_boundaries():
+    app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
+    app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
+    click(app, "Новый створ")
+
+    edit_profile_table(
+        app, "sectors", edited_rows={0: {"end_point": 1}},
+        added_rows=[{"name": "Пойма", "start_point": 1, "end_point": 2, "roughness": 0.05, "slope": 2}],
+    )
+    chart = app.get("vega_lite_chart")[0]
+    spec = json.loads(chart.proto.spec)
+    assert "params" not in spec
+    zoom_layer, = [layer for layer in spec["layer"] if "params" in layer]
+    assert zoom_layer["mark"]["type"] == "line"
+    assert not zoom_layer["mark"].get("point")
+    background = spec["layer"][0]
+    assert background["mark"]["type"] == "area"
+    assert background["encoding"]["order"] == {"value": None}
+    assert background["encoding"]["y2"] == {"value": 0}
+    assert spec["encoding"]["y"]["stack"] is None
+    colored = spec["layer"][-1]
+    assert colored["encoding"]["color"]["field"] == "sector"
+    assert background["data"] == colored["data"]
+    assert spec["data"]["name"] != colored["data"]["name"]
+    dataset = next(dataset for dataset in chart.proto.datasets if dataset.name == colored["data"]["name"])
+    points = open_stream(dataset.data.data).read_all().to_pylist()
+    assert [(point["sector"], point["index"]) for point in points] == [
+        ("1. Русло", 0), ("1. Русло", 1), ("2. Пойма", 1), ("2. Пойма", 2),
+    ]
+    assert not app.session_state["project_profiles"]
 
 
 def test_project_restores_native_profiles_and_settings_without_excel():

@@ -97,6 +97,75 @@ def _edit_probabilities(data: dict, key: str) -> tuple[list, int | None]:
     return probabilities, selected[0] if selected else None
 
 
+def _render_profile_preview(points: list[dict], sectors: list[dict]) -> None:
+    st.subheader("Поперечный профиль")
+    plot_points = [
+        {"index": index, **point}
+        for index, point in enumerate(points)
+        if all(value is not None and isfinite(value) for value in (point["x"], point["y"]))
+    ]
+    if not plot_points:
+        st.info("Укажите пикетаж и отметку хотя бы одной точки, чтобы построить профиль.")
+        return
+
+    points_by_index = {point["index"]: point for point in plot_points}
+    sector_points = []
+    for number, sector in enumerate(sectors, 1):
+        start, end = sector["start_point"], sector["end_point"]
+        if start is None or end is None or not 0 <= start < end < len(points):
+            continue
+        name = sector["name"] or "Без названия"
+        sector_points.extend(
+            {**points_by_index[index], "sector": f"{number}. {name}"}
+            for index in range(start, end + 1) if index in points_by_index
+        )
+
+    profile_color = {"color": "#8794A2"} if sector_points else {}
+    coordinates = [
+        {"field": "index", "type": "ordinal", "title": "Точка"},
+        {"field": "x", "type": "quantitative", "title": "Пикетаж, м"},
+        {"field": "y", "type": "quantitative", "title": "Отметка, м"},
+    ]
+    layers = [
+        {
+            "mark": {"type": "line", "clip": True, **profile_color},
+            "params": [{"name": "profile_zoom", "select": {"type": "interval"}, "bind": "scales"}],
+        },
+        {
+            "mark": {"type": "point", "filled": True, "clip": True, **profile_color},
+            "encoding": {"tooltip": coordinates},
+        },
+    ]
+    if sector_points:
+        sector_label = {"field": "sector", "type": "nominal", "title": "Расчётный участок"}
+        sector_color = {**sector_label, "sort": None, "legend": {"orient": "bottom", "symbolOpacity": 1}}
+        layers.insert(0, {
+            "data": {"name": "sector_points"},
+            "mark": {"type": "area", "opacity": 0.12, "clip": True},
+            # Используем порядок точек из таблицы, чтобы участок остался одной областью.
+            "encoding": {"color": sector_color, "order": {"value": None}, "y2": {"value": 0}},
+        })
+        layers.append({
+            "data": {"name": "sector_points"},
+            "mark": {"type": "line", "point": True, "clip": True},
+            "encoding": {
+                "color": sector_color,
+                "tooltip": [sector_label, *coordinates],
+            },
+        })
+    st.vega_lite_chart(spec={
+        "height": 300,
+        "data": {"name": "profile_points"},
+        "datasets": {"profile_points": plot_points, "sector_points": sector_points},
+        "encoding": {
+            "x": {"field": "x", "type": "quantitative", "title": "Пикетаж, м", "scale": {"zero": False}},
+            "y": {"field": "y", "type": "quantitative", "title": "Отметка, м", "scale": {"zero": False}, "stack": None},
+            "order": {"field": "index", "type": "quantitative"},
+        },
+        "layer": layers,
+    }, width="stretch")
+
+
 def _edit_profile(data: dict, key: str) -> dict:
     st.subheader("Общие данные")
     title = st.text_input("Название створа", data["title"])
@@ -118,6 +187,7 @@ def _edit_profile(data: dict, key: str) -> dict:
         if saved_step != whole_step:
             st.caption(f"В исходных данных шаг {saved_step:g} см. При сохранении применяется целое значение из поля.")
 
+    preview = st.container()
     st.subheader("Точки и расчётные участки")
     st.caption("Индексы точек начинаются с 0. При добавлении или удалении точек проверьте индексы в участках и ситуации.")
     left, right = st.columns([2, 3])
@@ -136,6 +206,9 @@ def _edit_profile(data: dict, key: str) -> dict:
             "roughness": ("Шероховатость n", "Float64"),
             "slope": ("Уклон, ‰", "Float64"),
         })
+
+    with preview:
+        _render_profile_preview(points, sectors)
 
     probability_section = st.container()
 
