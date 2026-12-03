@@ -110,7 +110,11 @@ def test_profile_preview_shows_situation_below_profile():
     app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
     app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
     click(app, "Новый створ")
-    edit_profile_table(app, "situation", added_rows=[{"type": "лес", "start_point": 0, "end_point": 1}])
+    edit_profile_table(app, "situation", added_rows=[
+        {"type": "лес", "start_point": 0, "end_point": 1},
+        {"type": "УВ", "start_point": 0, "end_point": 2},
+        {"type": " вода ", "start_point": 1, "end_point": 2},
+    ])
     edit_profile_table(app, "borders", added_rows=[{"type": "бровка правая", "point": 1}])
 
     chart = app.get("vega_lite_chart")[0]
@@ -118,9 +122,84 @@ def test_profile_preview_shows_situation_below_profile():
     fill = next(layer for layer in spec["layer"] if layer.get("data", {}).get("name") == "situation_areas")
     assert fill["encoding"]["y2"] == {"value": "height"}
     datasets = {dataset.name: open_stream(dataset.data.data).read_all().to_pylist() for dataset in chart.proto.datasets}
-    assert [(point["x"], point["fill"]) for point in datasets["situation_areas"]] == [(0, "limegreen"), (5, "limegreen")]
+    assert [(point["x"], point["fill"]) for point in datasets["situation_areas"] if point["type"] == "лес"] == [
+        (0, "limegreen"), (5, "limegreen"),
+    ]
+    assert [(row["x"], row["y"], row["x2"], row["y2"]) for row in datasets["situation_waterlines"]] == [
+        (0, 2, 10, 2), (5, 0, 10, 2),
+    ]
+    assert spec["layer"][-1]["mark"]["color"] == "#1e90ff"
     assert {marker["direction"] for marker in datasets["situation_markers"]} == {"left"}
     assert not app.session_state["project_profiles"]
+
+
+def test_profile_edits_situation_on_chart():
+    app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
+    app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
+    click(app, "Новый створ")
+    click(app, "Сохранить створ")
+    profile_id = app.session_state["active_profile_id"]
+
+    def mode(label):
+        next(widget for widget in app.segmented_control if widget.label == "Ситуация на графике").set_value(label).run()
+        assert not app.exception
+
+    def select(selection):
+        chart = app.get("vega_lite_chart")[0]
+        widgets = app._tree.get_widget_states()
+        widget = widgets.widgets.add(id=chart.proto.id)
+        widget.string_value = json.dumps({"selection": selection})
+        app._run(widgets)
+        assert not app.exception
+
+    def apply(label):
+        next(widget for widget in app.segmented_control if widget.label == "Применение изменений ситуации").set_value(label).run()
+        assert not app.exception
+
+    mode("Добавить участок ситуации")
+    select({"sector_point": [{"index": 0}, {"index": 1}]})
+    new_type = next(widget for widget in app.selectbox if widget.label == "Тип нового участка ситуации")
+    assert "лес" in new_type.options
+    assert new_type.proto.accept_new_options
+    custom = "Каменная наброска"
+    widgets = app._tree.get_widget_states()
+    selected_type = next((widget for widget in widgets.widgets if widget.id == new_type.id), None)
+    if selected_type is None:
+        selected_type = widgets.widgets.add(id=new_type.id)
+    selected_type.string_value = custom
+    app._run(widgets)
+    new_type = next(widget for widget in app.selectbox if widget.label == "Тип нового участка ситуации")
+    assert new_type.value == custom
+    # AppTest serializes only declared options, while the browser also tracks the entered type.
+    new_type.options.append(custom)
+    apply("Добавить участок ситуации")
+    mode("Перенести границы ситуации")
+    layers = json.loads(app.get("vega_lite_chart")[0].proto.spec)["layer"]
+    assert any(layer.get("data", {}).get("name") == "situation_edges" for layer in layers)
+    assert all(layer.get("name") != "sector_boundary_line" for layer in layers)
+    assert next(layer for layer in layers if layer.get("name") == "sector_boundary_handle")["mark"]["strokeOpacity"] == 0
+    select({"sector_boundary_grab": [{"index": 1}], "sector_boundary_drag": {"x": [5, 9.8]}})
+
+    mode("Изменить тип ситуации")
+    select({"situation_section": [{"section": 1}]})
+    edit_type = next(widget for widget in app.selectbox if widget.label == "Тип выбранного участка ситуации")
+    assert edit_type.value == custom
+    assert custom in edit_type.options
+    edit_type.set_value("луг").run()
+    apply("Сохранить тип ситуации")
+    assert app.session_state["project_profiles"][profile_id]["situation"] == []
+    click(app, "Сохранить створ")
+    assert not app.error
+    assert app.session_state["project_profiles"][profile_id]["situation"] == [
+        {"type": "луг", "start_point": 0, "end_point": 2},
+    ]
+
+    mode("Удалить участок ситуации")
+    select({"situation_section": [{"section": 1}]})
+    apply("Удалить участок ситуации")
+    click(app, "Сохранить створ")
+    assert not app.error
+    assert app.session_state["project_profiles"][profile_id]["situation"] == []
 
 
 def test_profile_edit_sectors_on_chart():
@@ -291,10 +370,15 @@ def test_profile_preview_shows_edited_sector_boundaries():
         "sector", "roughness", "slope",
     ]
     assert spec["encoding"]["y"]["stack"] is None
-    colored = spec["layer"][-2]
+    colored = next(layer for layer in spec["layer"] if layer["mark"]["type"] == "line" and "color" in layer.get("encoding", {}))
     assert colored["encoding"]["color"]["field"] == "sector"
+    assert colored["encoding"]["color"]["legend"] is None
     assert background["data"] == colored["data"]
-    highlight = spec["layer"][-1]
+    labels = next(layer for layer in spec["layer"] if layer.get("data", {}).get("name") == "sector_labels")
+    assert labels["encoding"]["text"]["field"] == "name"
+    assert labels["encoding"]["color"] == colored["encoding"]["color"]
+    assert labels["encoding"]["y"] == {"value": 13}
+    highlight = next(layer for layer in spec["layer"] if layer["mark"]["type"] == "rule")
     assert highlight["mark"]["type"] == "rule"
     assert highlight["encoding"]["color"] == colored["encoding"]["color"]
     assert "y" not in highlight["encoding"]
@@ -303,6 +387,10 @@ def test_profile_preview_shows_edited_sector_boundaries():
     assert spec["data"]["name"] != colored["data"]["name"]
     dataset = next(dataset for dataset in chart.proto.datasets if dataset.name == colored["data"]["name"])
     points = open_stream(dataset.data.data).read_all().to_pylist()
+    label_data = next(dataset for dataset in chart.proto.datasets if dataset.name == "sector_labels")
+    assert [(row["name"], row["x"]) for row in open_stream(label_data.data.data).read_all().to_pylist()] == [
+        ("Русло", 2.5), ("Пойма", 7.5),
+    ]
     assert [(point["sector"], point["index"]) for point in points] == [
         ("1. Русло", 0), ("1. Русло", 1), ("2. Пойма", 1), ("2. Пойма", 2),
     ]

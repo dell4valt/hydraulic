@@ -6,12 +6,15 @@ from hydraulic import config
 from hydraulic.models import SituationBorder, SituationSector
 
 
-def situation_layers(points: dict[int, dict], sections: list[dict], borders: list[dict]) -> tuple[dict, list]:
+def situation_layers(
+    points: dict[int, dict], sections: list[dict], borders: list[dict], *, select_section: bool = False,
+) -> tuple[dict, list, list]:
     datasets = {}
     layers = []
     area_points = []
     boundaries = []
     labels = []
+    waterlines = []
     tooltip = [{"field": "type", "type": "nominal", "title": "Ситуация"}]
     for number, row in enumerate(sections, 1):
         start, end, kind = row["start_point"], row["end_point"], row["type"]
@@ -23,7 +26,11 @@ def situation_layers(points: dict[int, dict], sections: list[dict], borders: lis
             for index, point in points.items() if start <= index <= end
         )
         boundaries.extend({**points[index], "type": kind} for index in (start, end))
-        labels.append({"x": (points[start]["x"] + points[end]["x"]) / 2, "type": kind})
+        labels.append({"x": (points[start]["x"] + points[end]["x"]) / 2, "type": kind, "section": number})
+        if kind.strip().lower() in SituationSector.CATEGORIES["water"]:
+            waterlines.append({
+                **points[start], "x2": points[end]["x"], "y2": points[end]["y"], "type": kind,
+            })
 
     bottom = {"value": "height"}
     border_color = to_hex(config.COLOR["border"])
@@ -39,6 +46,20 @@ def situation_layers(points: dict[int, dict], sections: list[dict], borders: lis
                 "tooltip": tooltip,
             },
         })
+        if select_section:
+            area = layers[-1]
+            area["name"] = "situation_fill"
+            area["mark"].update(cursor="pointer")
+            area["params"] = [{
+                "name": "situation_section",
+                "select": {
+                    "type": "point", "fields": ["section"], "toggle": False, "on": "@situation_fill_marks:click",
+                },
+            }]
+            area["encoding"]["opacity"] = {
+                "condition": {"param": "situation_section", "empty": False, "value": 0.48},
+                "value": 0.24 if config.SITUATION_COLORS else 1,
+            }
         layers.append({
             "data": {"name": "situation_edges"},
             "mark": {
@@ -97,4 +118,15 @@ def situation_layers(points: dict[int, dict], sections: list[dict], borders: lis
                 },
             },
         ])
-    return datasets, layers
+    overlays = []
+    if waterlines:
+        datasets["situation_waterlines"] = waterlines
+        overlays.append({
+            "data": {"name": "situation_waterlines"},
+            "mark": {
+                "type": "rule", "clip": True, "color": to_hex(config.COLOR["water_line"]),
+                "strokeWidth": config.LINE_WIDTH["water_line"],
+            },
+            "encoding": {"x2": {"field": "x2"}, "y2": {"field": "y2"}, "tooltip": tooltip},
+        })
+    return datasets, layers, overlays
