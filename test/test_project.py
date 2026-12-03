@@ -22,6 +22,19 @@ def click(app, label):
     assert not app.exception
 
 
+def save_profile_with_table_edits(app, table, *, edited_rows=None, added_rows=None):
+    # AppTest does not expose data editor inputs. Submit the same widget state as the browser.
+    next(button for button in app.button if button.label == "Сохранить створ").click()
+    widgets = app._tree.get_widget_states()
+    editor = next(frame for frame in app.dataframe if frame.proto.id.endswith(f"_{table}"))
+    widget = widgets.widgets.add(id=editor.proto.id)
+    widget.string_value = json.dumps({
+        "edited_rows": edited_rows or {}, "added_rows": added_rows or [], "deleted_rows": [],
+    })
+    app._run(widgets)
+    assert not app.exception
+
+
 def project_action(app, action, **fields):
     # AppTest exercises the request dispatcher. The browser component emits the same request.
     app.session_state["project_menu_request"] = {"action": action, **fields}
@@ -57,15 +70,17 @@ def test_project_restores_native_profiles_and_settings_without_excel():
 
     app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
     click(app, "Новый створ")
-    manual = json.loads(app.text_area(key="profile_json_None").value)
-    manual["title"] = "Ручной створ"
-    manual["probability"] = [[0.123, 2.0]]
-    app.text_area(key="profile_json_None").set_value(json.dumps(manual))
-    click(app, "Сохранить створ")
+    next(field for field in app.text_input if field.label == "Название створа").set_value("Ручной створ")
+    save_profile_with_table_edits(app, "probability", edited_rows={0: {"label": "0.123"}})
+    assert not app.error
     manual_id = app.session_state["active_profile_id"]
-    manual["points"][0][1] = 2.5
-    app.text_area(key=f"profile_json_{manual_id}").set_value(json.dumps(manual))
-    click(app, "Сохранить створ")
+    save_profile_with_table_edits(app, "points", edited_rows={0: {"y": 2.5}})
+    assert not app.error
+    save_profile_with_table_edits(app, "situation", added_rows=[{"type": "луг", "start_point": 0, "end_point": 1}])
+    assert not app.error
+    save_profile_with_table_edits(app, "sectors", edited_rows={0: {"end_point": 9}})
+    assert app.error
+    assert app.session_state["project_profiles"][manual_id]["sectors"][0]["end_point"] == 2
 
     assert not app.file_uploader
     project_action(app, "settings")
@@ -89,7 +104,10 @@ def test_project_restores_native_profiles_and_settings_without_excel():
     assert "workbook" not in document
     assert project.name == "Проект реки"
     assert project.selected_profile == manual_id
-    assert project.profiles[manual_id]["points"] == manual["points"]
+    manual = project.profiles[manual_id]
+    assert manual["title"] == "Ручной створ"
+    assert manual["points"] == [[0, 2.5], [5, 0], [10, 2]]
+    assert manual["situation"] == [{"type": "луг", "start_point": 0, "end_point": 1}]
     assert [profile["points"] for profile in list(project.profiles.values())[1:]] == [
         profile["points"] for _, profile in read_excel_profiles(workbook)
     ]
