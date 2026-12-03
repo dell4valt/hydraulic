@@ -157,6 +157,10 @@ def test_profile_edit_sectors_on_chart():
 
     send_chart_selection({"profile_zoom": zoom})
     app.segmented_control[0].set_value("Добавить участок").run()
+    assert [(option.content, option.content_icon) for option in app.segmented_control[0].proto.options] == [
+        ("Просмотр", ":material/visibility:"), ("Добавить участок", ":material/add:"),
+    ]
+    assert app.segmented_control[1].proto.options[0].content_icon == ":material/check:"
     assert_zoom_restored()
     select_point(1, apply=False)
     app.segmented_control[0].set_value("Просмотр").run()
@@ -169,7 +173,17 @@ def test_profile_edit_sectors_on_chart():
     select_point(1)
     app.segmented_control[0].set_value("Перенести границу").run()
     assert_zoom_restored()
-    select_point(2)
+    chart = app.get("vega_lite_chart")[0]
+    assert "sector_boundary_drag" in chart.proto.selection_mode
+    layers = {layer.get("name"): layer for layer in json.loads(chart.proto.spec)["layer"]}
+    assert layers["sector_boundary_line"]["mark"]["strokeWidth"] == layers["sector_boundary_preview"]["mark"]["strokeWidth"]
+    assert layers["sector_boundary_handle"]["mark"]["strokeOpacity"] == 0
+    grip = {"sector_boundary_grab": [{"index": 1}], "profile_zoom": zoom}
+    send_chart_selection({**grip, "sector_boundary_drag": {"x": [5, 5.2]}})
+    assert len(app.segmented_control) == 1
+    send_chart_selection({**grip, "sector_boundary_drag": {"x": [5, 9.7]}})
+    assert app.segmented_control[0].value == "Перенести границу"
+    assert_zoom_restored()
     assert len(app.session_state["project_profiles"][profile_id]["sectors"]) == 1
     table = next(frame for frame in app.dataframe if frame.proto.id.endswith("_sectors"))
     assert list(zip(table.value["start_point"], table.value["end_point"])) == [(0, 2), (2, 3)]
@@ -188,6 +202,43 @@ def test_profile_edit_sectors_on_chart():
     assert app.session_state["project_profiles"][profile_id]["sectors"] == [
         {"name": "Русло (2)", "start_point": 0, "end_point": 3, "roughness": 0.04, "slope": 1.5},
     ]
+
+
+def test_profile_moves_any_shared_boundary_without_selectbox():
+    app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
+    app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
+    click(app, "Новый створ")
+    click(app, "Сохранить створ")
+    profile_id = app.session_state["active_profile_id"]
+    source = app.session_state["project_profiles"][profile_id]
+    original = source["sectors"][0]
+    source["points"] = [[0, 2], [5, 1], [10, 0], [15, 0], [20, 1], [25, 2]]
+    source["sectors"] = [
+        {**original, "name": f"Участок {number}", "start_point": start, "end_point": end}
+        for number, (start, end) in enumerate([(0, 2), (2, 3), (3, 5)], 1)
+    ]
+    app.session_state["profile_editor_revision"] += 1
+    app.run()
+    app.segmented_control[0].set_value("Перенести границу").run()
+    for origin, extent, target in [(2, [5.1, 10], 1), (3, [15, 19.9], 4)]:
+        assert all(widget.label != "Граница между участками" for widget in app.selectbox)
+        chart = app.get("vega_lite_chart")[0]
+        handle = next(layer for layer in json.loads(chart.proto.spec)["layer"] if layer.get("name") == "sector_boundary_handle")
+        assert len(handle["transform"][0]["filter"]["oneOf"]) == 2
+        widgets = app._tree.get_widget_states()
+        widget = widgets.widgets.add(id=chart.proto.id)
+        widget.string_value = json.dumps({"selection": {
+            "sector_boundary_grab": [{"index": origin}], "sector_boundary_drag": {"x": extent},
+        }})
+        app._run(widgets)
+        assert not app.exception
+        assert app.segmented_control[0].value == "Перенести границу"
+        table = next(frame for frame in app.dataframe if frame.proto.id.endswith("_sectors"))
+        assert target in table.value["end_point"].tolist()
+    click(app, "Сохранить створ")
+    assert not app.error
+    saved = app.session_state["project_profiles"][profile_id]["sectors"]
+    assert [(sector["start_point"], sector["end_point"]) for sector in saved] == [(0, 1), (1, 4), (4, 5)]
 
 
 def test_profile_preview_shows_edited_sector_boundaries():

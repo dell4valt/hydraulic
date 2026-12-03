@@ -15,6 +15,42 @@ from hydraulic.ui.profile_situation import situation_layers
 from hydraulic.ui.project_ui import add_project_profiles
 
 
+_SECTOR_MODE_ICONS = {
+    "Просмотр": "visibility",
+    "Добавить участок": "add",
+    "Перенести границу": "swap_horiz",
+    "Удалить участок": "delete",
+}
+_SECTOR_TOOLBAR_STYLE = """
+<style>
+.st-key-chart_sector_toolbar button[data-variant="segmented_control"] {
+    position: relative;
+    overflow: visible;
+}
+.st-key-chart_sector_toolbar button[data-variant="segmented_control"] [data-testid="stMarkdownContainer"] {
+    position: absolute;
+    top: calc(100% + 0.3rem);
+    left: 50%;
+    transform: translateX(-50%);
+    width: max-content;
+    max-width: none;
+    white-space: nowrap;
+    overflow: visible;
+    padding: 0.25rem 0.5rem;
+    border-radius: 0.3rem;
+    background: #303640;
+    color: white;
+    font-size: 0.8rem;
+    opacity: 0;
+    pointer-events: none;
+    z-index: 2;
+}
+.st-key-chart_sector_toolbar button[data-variant="segmented_control"]:is(:hover, :focus-visible)
+    [data-testid="stMarkdownContainer"] { opacity: 1; }
+</style>
+"""
+
+
 def _edit_rows(key, rows, columns, *, show_index=False):
     frame = pd.DataFrame(rows, columns=columns.keys()).astype({
         name: dtype for name, (_, dtype) in columns.items()
@@ -102,8 +138,8 @@ def _edit_probabilities(data: dict, key: str) -> tuple[list, int | None]:
 
 def _render_profile_preview(
     points: list[dict], sectors: list[dict], situation: list[dict], borders: list[dict], *,
-    key: str, view_key: str, targets=(), select_sector=False,
-) -> int | None:
+    key: str, view_key: str, targets=(), select_sector=False, drag_targets: dict[int, list[int]] | None = None,
+) -> int | tuple[int, int] | None:
     plot_points = [
         {"index": index, **point}
         for index, point in enumerate(points)
@@ -139,6 +175,11 @@ def _render_profile_preview(
         # Начальный масштаб фиксируем на время жизни графика, чтобы прокрутка не пересоздавала его.
         view.update(chart_key=key, initial_zoom=view["zoom"], last_selection={}, instance=view["instance"] + 1)
     zoom_parameter = {"name": "profile_zoom", "select": {"type": "interval"}, "bind": "scales"}
+    if drag_targets:
+        zoom_parameter["select"]["translate"] = (
+            "[pointerdown[!event.item || event.item.mark.name !== 'sector_boundary_handle_marks'], "
+            "window:pointerup] > window:pointermove!"
+        )
     if view["initial_zoom"]:
         zoom_parameter["value"] = view["initial_zoom"]
     coordinates = [
@@ -222,12 +263,84 @@ def _render_profile_preview(
                 "tooltip": coordinates,
             },
         })
+    drag_candidates = []
+    if drag_targets:
+        is_boundary = {"filter": {"field": "index", "oneOf": list(drag_targets)}}
+        drag_candidates = [
+            {**points_by_index[target], "index": origin, "target": target, "origin_x": points_by_index[origin]["x"]}
+            for origin, candidates in drag_targets.items() for target in candidates
+        ]
+        drag_end = (
+            "(abs(sector_boundary_drag.x[0] - datum.origin_x) >= abs(sector_boundary_drag.x[1] - datum.origin_x) "
+            "? sector_boundary_drag.x[0] : sector_boundary_drag.x[1])"
+        )
+        layers.extend([
+            {
+                "name": "sector_boundary_line",
+                "transform": [is_boundary],
+                "mark": {"type": "rule", "color": "#156da8", "strokeWidth": 2, "clip": True},
+                "encoding": {"y2": {"value": 0}},
+            },
+            {
+                "name": "sector_boundary_handle",
+                "transform": [is_boundary],
+                "mark": {
+                    "type": "rule", "color": "#156da8", "strokeWidth": 10, "strokeOpacity": 0,
+                    "clip": True, "cursor": "ew-resize",
+                },
+                "params": [
+                    {
+                        "name": "sector_boundary_grab",
+                        "select": {
+                            "type": "point", "fields": ["index"], "on": "@sector_boundary_handle_marks:pointerdown",
+                            "toggle": False, "clear": False,
+                        },
+                    },
+                    {
+                        "name": "sector_boundary_drag",
+                        "select": {
+                            "type": "interval", "encodings": ["x"],
+                            "on": "[@sector_boundary_handle_marks:pointerdown, window:pointerup] > window:pointermove!",
+                            "translate": False, "zoom": False, "clear": "window:pointercancel",
+                            "mark": {"fillOpacity": 0, "strokeOpacity": 0},
+                        },
+                    },
+                ],
+                "encoding": {"y2": {"value": 0}, "tooltip": coordinates},
+            },
+            {
+                "name": "sector_boundary_preview",
+                "data": {"name": "drag_candidates"},
+                "transform": [
+                    {"filter": {"param": "sector_boundary_grab", "empty": False}},
+                    {"filter": "isArray(sector_boundary_drag.x)"},
+                    {"calculate": f"abs(datum.x - {drag_end})", "as": "drag_distance"},
+                    {"calculate": "abs(datum.target - datum.index)", "as": "origin_distance"},
+                    {
+                        "window": [{"op": "row_number", "as": "drag_rank"}],
+                        "sort": [{"field": name} for name in ("drag_distance", "origin_distance", "target")],
+                    },
+                    {"filter": "datum.drag_rank === 1"},
+                ],
+                "mark": {"type": "rule", "color": "#da6200", "strokeWidth": 2, "clip": True},
+                "encoding": {"y2": {"value": 0}},
+            },
+        ])
     situation_data, situation_marks = situation_layers(points_by_index, situation, borders)
-    selection = "sector_to_delete" if sector_points and select_sector else "sector_point" if targets else None
+    selections = ["profile_zoom"]
+    if sector_points and select_sector:
+        selections.append("sector_to_delete")
+    elif drag_targets:
+        selections.extend(["sector_boundary_grab", "sector_boundary_drag"])
+    elif targets:
+        selections.append("sector_point")
     chart = st.vega_lite_chart(spec={
         "height": 450,
         "data": {"name": "profile_points"},
-        "datasets": {"profile_points": plot_points, "sector_points": sector_points, **situation_data},
+        "datasets": {
+            "profile_points": plot_points, "sector_points": sector_points,
+            **situation_data, **({"drag_candidates": drag_candidates} if drag_candidates else {}),
+        },
         "encoding": {
             "x": {"field": "x", "type": "quantitative", "title": "Пикетаж, м", "scale": {"zero": False}},
             "y": {
@@ -237,17 +350,28 @@ def _render_profile_preview(
             "order": {"field": "index", "type": "quantitative"},
         },
         "layer": [*situation_marks, *layers],
-    }, width="stretch", key=f"{key}_{view['instance']}", on_select="rerun",
-        selection_mode=["profile_zoom", selection] if selection else ["profile_zoom"])
+    }, width="stretch", key=f"{key}_{view['instance']}", on_select="rerun", selection_mode=selections)
     if "profile_zoom" in chart.selection:
         zoom = chart.selection["profile_zoom"]
         if zoom or view["last_selection"]:
             view["zoom"] = zoom
         view["last_selection"] = zoom
-    if selection:
-        selected = chart.selection.get(selection)
-        if selected:
-            return selected[0].get("sector_index" if select_sector else "index")
+    if drag_targets:
+        grabbed = chart.selection.get("sector_boundary_grab")
+        bounds = (chart.selection.get("sector_boundary_drag") or {}).get("x", [])
+        boundary = grabbed[0].get("index") if grabbed else None
+        if boundary in drag_targets and len(bounds) == 2:
+            origin = points_by_index[boundary]["x"]
+            destination = max(bounds, key=lambda value: abs(value - origin))
+            point = min(
+                drag_targets[boundary],
+                key=lambda index: (abs(points[index]["x"] - destination), abs(index - boundary), index),
+            )
+            return (boundary, point) if point != boundary else None
+        return None
+    selected = chart.selection.get("sector_to_delete" if select_sector else "sector_point")
+    if selected:
+        return selected[0].get("sector_index" if select_sector else "index")
     return None
 
 
@@ -266,14 +390,16 @@ def _edit_sectors_on_chart(
     options = ["Просмотр", "Добавить участок"]
     if len(sectors) > 1:
         options.extend(["Перенести границу", "Удалить участок"])
-    mode_key = f"{key}_mode"
-    with st.container(horizontal=True, vertical_alignment="bottom"):
+    mode_key = f"{view_key}_sector_mode"
+    st.html(_SECTOR_TOOLBAR_STYLE)
+    with st.container(key="chart_sector_toolbar", horizontal=True, vertical_alignment="bottom"):
         mode = st.segmented_control(
             "Расчётные участки на графике", options, default="Просмотр", required=True, key=mode_key,
+            format_func=lambda label: f":material/{_SECTOR_MODE_ICONS[label]}: {label}", wrap=True,
         )
-        if mode != "Просмотр":
+        if mode in ("Добавить участок", "Удалить участок"):
             actions = st.container(width="content")
-    if mode == "Просмотр":
+    if mode == "Просмотр" or mode not in options:
         preview(key=f"{key}_chart_view")
         return None
 
@@ -288,6 +414,7 @@ def _edit_sectors_on_chart(
         action = actions.segmented_control(
             "Подтверждение удаления участка", [label], disabled=selected is None,
             key=f"{key}_delete_{selected}", label_visibility="collapsed",
+            format_func=lambda label: f":material/delete_forever: {label}", wrap=True,
         )
         if action is None or selected is None:
             return None
@@ -299,28 +426,33 @@ def _edit_sectors_on_chart(
             updated[selected - 1]["end_point"] = removed["end_point"]
         return updated
 
-    boundary = None
+    valid_points = {
+        index for index, point in enumerate(points)
+        if all(value is not None and isfinite(value) for value in (point["x"], point["y"]))
+    }
     if mode == "Перенести границу":
-        boundary = st.selectbox(
-            "Граница между участками", range(len(sectors) - 1),
-            format_func=lambda index: (
-                f"{sectors[index]['name']} / {sectors[index + 1]['name']} "
-                f"(точка {sectors[index]['end_point']})"
-            ),
-            key=f"{key}_boundary",
-        )
-        left, right = sectors[boundary:boundary + 2]
-        targets = set(range(left["start_point"] + 1, right["end_point"])) - {left["end_point"]}
-        st.caption("Выберите на графике новую точку общей границы.")
-    else:
-        targets = {index for sector in sectors for index in range(sector["start_point"] + 1, sector["end_point"])}
-        st.caption("Выберите точку внутри участка. Она станет общей границей двух участков.")
+        drag_targets = {}
+        for left, right in zip(sectors, sectors[1:]):
+            origin = left["end_point"]
+            candidates = sorted(valid_points.intersection(range(left["start_point"] + 1, right["end_point"])))
+            if origin in valid_points and len(candidates) > 1:
+                drag_targets[origin] = candidates
+        st.caption("Перетащите любую синюю границу. При отпускании она привяжется к ближайшей допустимой точке.")
+        move = preview(drag_targets=drag_targets, key=f"{key}_chart_move")
+        if not drag_targets:
+            st.caption("Нет границ, которые можно перенести.")
+        if move is None:
+            return None
+        origin, point = move
+        boundary = next(index for index, sector in enumerate(sectors) if sector["end_point"] == origin)
+        updated = [sector.copy() for sector in sectors]
+        updated[boundary]["end_point"] = updated[boundary + 1]["start_point"] = point
+        return updated
 
-    targets = sorted(
-        index for index in targets
-        if all(value is not None and isfinite(value) for value in (points[index]["x"], points[index]["y"]))
-    )
-    point = preview(targets=targets, key=f"{key}_chart_{mode}_{boundary}")
+    targets = {index for sector in sectors for index in range(sector["start_point"] + 1, sector["end_point"])}
+    st.caption("Выберите точку внутри участка. Она станет общей границей двух участков.")
+    targets = sorted(targets & valid_points)
+    point = preview(targets=targets, key=f"{key}_chart_add")
     if point not in targets:
         point = None
     if not targets:
@@ -329,23 +461,21 @@ def _edit_sectors_on_chart(
     apply_label = f"Применить границу в точке {point}" if point is not None else "Применить"
     action = actions.segmented_control(
         "Подтверждение изменений участков", [apply_label], disabled=point is None,
-        key=f"{key}_sector_apply_{mode}_{boundary}_{point}", label_visibility="collapsed",
+        key=f"{key}_sector_split_{point}", label_visibility="collapsed",
+        format_func=lambda label: f":material/check: {label}", wrap=True,
     )
     if action is None or point is None:
         return None
 
     updated = [sector.copy() for sector in sectors]
-    if boundary is not None:
-        updated[boundary]["end_point"] = updated[boundary + 1]["start_point"] = point
-    else:
-        index = next(index for index, sector in enumerate(updated) if sector["start_point"] < point < sector["end_point"])
-        sector = updated[index]
-        names = {item["name"] for item in sectors}
-        number = 2
-        while f"{sector['name']} ({number})" in names:
-            number += 1
-        updated.insert(index + 1, {**sector, "name": f"{sector['name']} ({number})", "start_point": point})
-        sector["end_point"] = point
+    index = next(index for index, sector in enumerate(updated) if sector["start_point"] < point < sector["end_point"])
+    sector = updated[index]
+    names = {item["name"] for item in sectors}
+    number = 2
+    while f"{sector['name']} ({number})" in names:
+        number += 1
+    updated.insert(index + 1, {**sector, "name": f"{sector['name']} ({number})", "start_point": point})
+    sector["end_point"] = point
     return updated
 
 
