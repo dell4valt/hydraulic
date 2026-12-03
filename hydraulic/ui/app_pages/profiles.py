@@ -33,6 +33,52 @@ def _number_or_text(value: str) -> float | str:
         return value
 
 
+def _edit_probabilities(data: dict, key: str) -> tuple[list, int | None]:
+    st.subheader("Обеспеченности и расходы")
+    st.caption("Отметьте одну строку для расчётного уровня высоких вод (РУВВ).")
+    state = st.session_state
+    draft_key = "profile_probability_draft"
+    draft = state.get(draft_key)
+    if draft is None or draft["profile_key"] != key or (
+        draft["editor_key"] not in state and not draft.pop("pending", False)
+    ):
+        rows = [
+            {"label": str(label), "flow": flow, "text_label": isinstance(label, str),
+             "ruvv": index == data["design_water_level_index"]}
+            for index, (label, flow) in enumerate(data["probability"])
+        ]
+        draft = {"profile_key": key, "editor_key": f"{key}_probability", "rows": rows, "revision": 0}
+    state[draft_key] = draft
+
+    editor_key = draft["editor_key"]
+    rows = _edit_rows(editor_key, draft["rows"], {
+        "label": ("Обеспеченность, % или метка", "string"),
+        "flow": ("Расход, м³/с", "Float64"),
+        "text_label": ("Текстовая метка", "boolean"),
+        "ruvv": ("РУВВ", "boolean"),
+    }, show_index=True)
+    selected = [index for index, row in enumerate(rows) if row["ruvv"]]
+    if len(selected) > 1:
+        deleted = set(state[editor_key]["deleted_rows"])
+        remaining = [row for index, row in enumerate(draft["rows"]) if index not in deleted]
+        previous = next((index for index, row in enumerate(remaining) if row["ruvv"]), None)
+        chosen = next(index for index in reversed(selected) if index != previous)
+        for index, row in enumerate(rows):
+            row["ruvv"] = index == chosen
+        revision = draft["revision"] + 1
+        state[draft_key] = {
+            "profile_key": key, "editor_key": f"{key}_{revision}_probability", "rows": rows, "revision": revision,
+            "pending": True,
+        }
+        st.rerun()
+
+    probabilities = [
+        [row["label"] if row["text_label"] or row["label"] is None else _number_or_text(row["label"]), row["flow"]]
+        for row in rows
+    ]
+    return probabilities, selected[0] if selected else None
+
+
 def _edit_profile(data: dict, key: str) -> dict:
     st.subheader("Общие данные")
     left, right = st.columns(2)
@@ -62,19 +108,7 @@ def _edit_profile(data: dict, key: str) -> dict:
         "slope": ("Уклон, ‰", "Float64"),
     })
 
-    st.subheader("Обеспеченности и расходы")
-    probabilities = _edit_rows(f"{key}_probability", [
-        (str(label), flow, isinstance(label, str)) for label, flow in data["probability"]
-    ], {
-        "label": ("Обеспеченность, % или метка", "string"),
-        "flow": ("Расход, м³/с", "Float64"),
-        "text_label": ("Текстовая метка", "boolean"),
-    }, show_index=True)
-    design_index = st.number_input(
-        "Индекс строки расчётного уровня высоких вод (РУВВ)",
-        min_value=0, value=data["design_water_level_index"], step=1,
-        help="Нумерация строк обеспеченностей начинается с 0.",
-    )
+    probability_section = st.container()
 
     with st.expander("Границы и ситуация"):
         left, right = st.columns(2)
@@ -106,6 +140,9 @@ def _edit_profile(data: dict, key: str) -> dict:
             "point": ("Точка", "Int64"),
         })
 
+    with probability_section:
+        probabilities, design_index = _edit_probabilities(data, key)
+
     return {
         "title": title,
         "date": date,
@@ -114,10 +151,7 @@ def _edit_profile(data: dict, key: str) -> dict:
         "dh": dh,
         "points": [[row["x"], row["y"]] for row in points],
         "sectors": sectors,
-        "probability": [
-            [row["label"] if row["text_label"] or row["label"] is None else _number_or_text(row["label"]), row["flow"]]
-            for row in probabilities
-        ],
+        "probability": probabilities,
         "design_water_level_index": design_index,
         "erosion_limit": erosion_limit,
         "erosion_limit_coord": [row["x"] for row in limits],
@@ -160,22 +194,23 @@ def render_profiles() -> None:
 
     revision = state.get("profile_editor_revision", 0)
     key = f"profile_editor_{state.get('project_generation', 0)}_{profile_id}_{revision}"
-    with st.form(key):
-        payload = _edit_profile(data, key)
-        if st.form_submit_button("Сохранить створ", type="primary"):
-            try:
-                updated = validate_profile_data(payload)
-            except ValueError as exc:
-                st.error(f"Не удалось сохранить створ: {exc}")
+    payload = _edit_profile(data, key)
+    if st.button("Сохранить створ", type="primary"):
+        try:
+            if payload["design_water_level_index"] is None:
+                raise ValueError("Отметьте строку РУВВ в таблице обеспеченностей и расходов.")
+            updated = validate_profile_data(payload)
+        except ValueError as exc:
+            st.error(f"Не удалось сохранить створ: {exc}")
+        else:
+            if draft:
+                add_project_profiles([updated])
+                state.pop("new_profile_draft", None)
             else:
-                if draft:
-                    add_project_profiles([updated])
-                    state.pop("new_profile_draft", None)
-                else:
-                    state["project_profiles"][profile_id] = updated
-                state["profile_editor_revision"] = revision + 1
-                st.toast("Створ сохранён.")
-                st.rerun()
+                state["project_profiles"][profile_id] = updated
+            state["profile_editor_revision"] = revision + 1
+            st.toast("Створ сохранён.")
+            st.rerun()
 
     if not draft:
         st.download_button(

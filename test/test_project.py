@@ -22,14 +22,15 @@ def click(app, label):
     assert not app.exception
 
 
-def save_profile_with_table_edits(app, table, *, edited_rows=None, added_rows=None):
-    # AppTest does not expose data editor inputs. Submit the same widget state as the browser.
-    next(button for button in app.button if button.label == "Сохранить створ").click()
+def edit_profile_table(app, table, *, edited_rows=None, added_rows=None, deleted_rows=None, save=False):
+    # AppTest does not expose data editor inputs. Send the same widget state as the browser.
+    if save:
+        next(button for button in app.button if button.label == "Сохранить створ").click()
     widgets = app._tree.get_widget_states()
     editor = next(frame for frame in app.dataframe if frame.proto.id.endswith(f"_{table}"))
     widget = widgets.widgets.add(id=editor.proto.id)
     widget.string_value = json.dumps({
-        "edited_rows": edited_rows or {}, "added_rows": added_rows or [], "deleted_rows": [],
+        "edited_rows": edited_rows or {}, "added_rows": added_rows or [], "deleted_rows": deleted_rows or [],
     })
     app._run(widgets)
     assert not app.exception
@@ -52,6 +53,28 @@ def save_project(app):
     return export["text"].encode("utf-8")
 
 
+def test_profile_selects_one_design_water_level_in_probability_table():
+    app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
+    app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
+    click(app, "Новый створ")
+    edit_profile_table(app, "probability", added_rows=[{"label": "5", "flow": 1.5}], save=True)
+    assert not app.error
+    profile_id = app.session_state["active_profile_id"]
+    next(field for field in app.text_input if field.label == "Название створа").set_value("Другой створ")
+    edit_profile_table(app, "probability", edited_rows={1: {"ruvv": True}})
+    table = next(frame for frame in app.dataframe if frame.proto.id.endswith("_probability"))
+    assert table.value["ruvv"].tolist() == [False, True]
+    click(app, "Сохранить створ")
+    assert app.session_state["project_profiles"][profile_id]["design_water_level_index"] == 1
+    assert app.session_state["project_profiles"][profile_id]["title"] == "Другой створ"
+
+    edit_profile_table(app, "probability", deleted_rows=[0], save=True)
+    assert not app.error
+    assert app.session_state["project_profiles"][profile_id]["design_water_level_index"] == 0
+    edit_profile_table(app, "probability", edited_rows={0: {"ruvv": False}}, save=True)
+    assert "Отметьте строку РУВВ" in app.error[0].value
+
+
 def test_project_restores_native_profiles_and_settings_without_excel():
     workbook = (ROOT / "example/example_profile.xlsx").read_bytes()
     app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
@@ -71,14 +94,14 @@ def test_project_restores_native_profiles_and_settings_without_excel():
     app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
     click(app, "Новый створ")
     next(field for field in app.text_input if field.label == "Название створа").set_value("Ручной створ")
-    save_profile_with_table_edits(app, "probability", edited_rows={0: {"label": "0.123"}})
+    edit_profile_table(app, "probability", edited_rows={0: {"label": "0.123"}}, save=True)
     assert not app.error
     manual_id = app.session_state["active_profile_id"]
-    save_profile_with_table_edits(app, "points", edited_rows={0: {"y": 2.5}})
+    edit_profile_table(app, "points", edited_rows={0: {"y": 2.5}}, save=True)
     assert not app.error
-    save_profile_with_table_edits(app, "situation", added_rows=[{"type": "луг", "start_point": 0, "end_point": 1}])
+    edit_profile_table(app, "situation", added_rows=[{"type": "луг", "start_point": 0, "end_point": 1}], save=True)
     assert not app.error
-    save_profile_with_table_edits(app, "sectors", edited_rows={0: {"end_point": 9}})
+    edit_profile_table(app, "sectors", edited_rows={0: {"end_point": 9}}, save=True)
     assert app.error
     assert app.session_state["project_profiles"][manual_id]["sectors"][0]["end_point"] == 2
 
