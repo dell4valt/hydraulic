@@ -109,10 +109,31 @@ def test_profile_preview_shows_edited_sector_boundaries():
     app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
     click(app, "Новый створ")
 
+    edit_profile_table(app, "sectors", edited_rows={0: {"start_point": 1}})
+    assert "Первый участок должен начинаться с точки 0" in app.warning[0].value
+    edit_profile_table(app, "sectors", edited_rows={0: {"end_point": 1}})
+    assert "до последней точки профиля (2)" in app.warning[0].value
+    second_sector = {"name": "Пойма", "start_point": 1, "end_point": 2, "roughness": 0.05, "slope": 2}
+    edit_profile_table(app, "sectors", added_rows=[second_sector], save=True)
+    assert "Устраните перекрытие" in app.warning[0].value
+    assert "Устраните перекрытие" in app.error[0].value
+    assert not app.session_state["project_profiles"]
+
+    edit_profile_table(app, "sectors", edited_rows={0: {"roughness": None, "slope": None}}, save=True)
+    assert "Заполните коэффициент шероховатости n и уклон" in app.warning[0].value
+    assert "Заполните коэффициент шероховатости n и уклон" in app.error[0].value
+    assert not app.session_state["project_profiles"]
+
+    for invalid_roughness in (0, 0.009, 0.61):
+        edit_profile_table(app, "sectors", edited_rows={0: {"roughness": invalid_roughness}}, save=True)
+        assert "от 0,01 до 0,6 включительно" in app.error[0].value
+        assert not app.session_state["project_profiles"]
+
     edit_profile_table(
-        app, "sectors", edited_rows={0: {"end_point": 1}},
-        added_rows=[{"name": "Пойма", "start_point": 1, "end_point": 2, "roughness": 0.05, "slope": 2}],
+        app, "sectors", edited_rows={0: {"end_point": 1, "roughness": 0.01}},
+        added_rows=[{**second_sector, "roughness": 0.6}],
     )
+    assert not app.warning
     chart = app.get("vega_lite_chart")[0]
     spec = json.loads(chart.proto.spec)
     assert "params" not in spec
@@ -134,6 +155,11 @@ def test_profile_preview_shows_edited_sector_boundaries():
         ("1. Русло", 0), ("1. Русло", 1), ("2. Пойма", 1), ("2. Пойма", 2),
     ]
     assert not app.session_state["project_profiles"]
+    click(app, "Сохранить створ")
+    assert not app.error
+    profile_id = app.session_state["active_profile_id"]
+    sectors = app.session_state["project_profiles"][profile_id]["sectors"]
+    assert [sector["roughness"] for sector in sectors] == [0.01, 0.6]
 
 
 def test_project_restores_native_profiles_and_settings_without_excel():

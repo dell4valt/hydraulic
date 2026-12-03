@@ -4,13 +4,13 @@ import io
 from contextlib import closing
 from copy import deepcopy
 from datetime import date
-from sys import float_info
 
 from openpyxl import load_workbook
 
 from hydraulic.lib import split_list_by_min_value
 from hydraulic.models import ProfileSector, SituationBorder, SituationSector
 from hydraulic.profile import Morfostvor
+from hydraulic.profile_validation import is_number, is_index, validate_profile_sectors
 
 
 OPTIONAL_FIELDS = {
@@ -27,14 +27,6 @@ OPTIONAL_FIELDS = {
 REQUIRED_FIELDS = {"title", "points", "sectors", "probability", "design_water_level_index", "dh"}
 
 
-def _number(value) -> bool:
-    return type(value) in (int, float) and -float_info.max <= value <= float_info.max
-
-
-def _index(value, size: int) -> bool:
-    return type(value) is int and 0 <= value < size
-
-
 def validate_profile_data(data: object) -> dict:
     """Проверяет и дополняет необязательные исходные параметры створа."""
     if not isinstance(data, dict) or not REQUIRED_FIELDS <= data.keys():
@@ -49,63 +41,44 @@ def validate_profile_data(data: object) -> dict:
             raise ValueError(f"Поле «{key}» должно быть строкой.")
     if not data["title"].strip():
         raise ValueError("Укажите название створа.")
-    if not _number(data["dh"]) or data["dh"] < 1:
+    if not is_number(data["dh"]) or data["dh"] < 1:
         raise ValueError("Расчётный шаг dh должен быть не меньше 1 см.")
-    if not isinstance(data["waterline"], str) and not _number(data["waterline"]):
+    if not isinstance(data["waterline"], str) and not is_number(data["waterline"]):
         raise ValueError("Урез воды должен быть числом или строкой.")
     for key in ("erosion_limit", "top_limit"):
-        if data[key] is not None and not _number(data[key]):
+        if data[key] is not None and not is_number(data[key]):
             raise ValueError(f"Поле «{key}» должно быть числом или null.")
     limits = data["erosion_limit_coord"]
-    if not isinstance(limits, list) or len(limits) not in (0, 2, 4) or not all(map(_number, limits)):
+    if not isinstance(limits, list) or len(limits) not in (0, 2, 4) or not all(map(is_number, limits)):
         raise ValueError("Для границ размыва укажите 0, 2 или 4 координаты.")
 
     points = data["points"]
     if not isinstance(points, list) or len(points) < 2 or any(
-        not isinstance(point, list) or len(point) != 2 or not all(map(_number, point)) for point in points
+        not isinstance(point, list) or len(point) != 2 or not all(map(is_number, point)) for point in points
     ):
         raise ValueError("Укажите как минимум две точки в виде пар [пикетаж, отметка].")
     x = [point[0] for point in points]
     if x[0] == x[-1] or any(left > right for left, right in zip(x, x[1:])):
         raise ValueError("Пикетаж должен идти по возрастанию, а ширина створа должна быть положительной.")
 
-    sections = data["sectors"]
-    if not isinstance(sections, list) or not sections:
-        raise ValueError("Укажите хотя бы один расчётный участок.")
-    start = 0
-    for item in sections:
-        if not isinstance(item, dict) or item.keys() != {"name", "start_point", "end_point", "roughness", "slope"}:
-            raise ValueError("Для каждого участка укажите название, индексы точек, шероховатость и уклон.")
-        end = item["end_point"]
-        if (
-            not _index(item["start_point"], len(points)) or item["start_point"] != start
-            or not _index(end, len(points)) or end <= start
-        ):
-            raise ValueError("Участки должны последовательно покрывать профиль. Индексы точек начинаются с 0.")
-        if not isinstance(item["name"], str) or not item["name"].strip() or item["name"] == "Сумма":
-            raise ValueError("Укажите название участка. Название «Сумма» занято расчётной строкой.")
-        if any(not _number(item[key]) or item[key] <= 0 for key in ("roughness", "slope")):
-            raise ValueError("Коэффициент шероховатости и уклон должны быть положительными числами.")
-        start = end
-    if start != len(points) - 1:
-        raise ValueError("Последний участок должен заканчиваться на последней точке.")
+    validate_profile_sectors(data["sectors"], len(points))
 
     probabilities = data["probability"]
     if not isinstance(probabilities, list) or any(
         not isinstance(row, list) or len(row) != 2
-        or not (_number(row[0]) or isinstance(row[0], str) and row[0].strip())
-        or not _number(row[1]) or row[1] < 0
+        or not (is_number(row[0]) or isinstance(row[0], str) and row[0].strip())
+        or not is_number(row[1]) or row[1] < 0
         for row in probabilities
     ) or not any(row[1] > 0 for row in probabilities):
         raise ValueError("Укажите пары [обеспеченность, расход] с хотя бы одним положительным расходом.")
-    if not _index(data["design_water_level_index"], len(probabilities)):
+    if not is_index(data["design_water_level_index"], len(probabilities)):
         raise ValueError("Индекс РУВВ должен указывать на строку в списке обеспеченностей, начиная с 0.")
 
     for key, indexes in (("situation", ("start_point", "end_point")), ("situation_borders", ("point",))):
         if not isinstance(data[key], list) or any(
             not isinstance(item, dict) or item.keys() != {"type", *indexes}
             or not isinstance(item["type"], str)
-            or not all(_index(item[index], len(points)) for index in indexes)
+            or not all(is_index(item[index], len(points)) for index in indexes)
             or item[indexes[0]] > item[indexes[-1]]
             for item in data[key]
         ):

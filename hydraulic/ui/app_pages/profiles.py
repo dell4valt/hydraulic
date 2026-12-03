@@ -9,6 +9,7 @@ import streamlit as st
 from pathvalidate import sanitize_filename
 
 from hydraulic.profile_data import validate_profile_data
+from hydraulic.profile_validation import validate_profile_sectors
 from hydraulic.ui.project_ui import add_project_profiles
 
 
@@ -154,12 +155,15 @@ def _render_profile_preview(points: list[dict], sectors: list[dict]) -> None:
             },
         })
     st.vega_lite_chart(spec={
-        "height": 300,
+        "height": 450,
         "data": {"name": "profile_points"},
         "datasets": {"profile_points": plot_points, "sector_points": sector_points},
         "encoding": {
             "x": {"field": "x", "type": "quantitative", "title": "Пикетаж, м", "scale": {"zero": False}},
-            "y": {"field": "y", "type": "quantitative", "title": "Отметка, м", "scale": {"zero": False}, "stack": None},
+            "y": {
+                "field": "y", "type": "quantitative", "title": "Отметка, м",
+                "scale": {"zero": False, "padding": 55}, "stack": None,
+            },
             "order": {"field": "index", "type": "quantitative"},
         },
         "layer": layers,
@@ -190,6 +194,7 @@ def _edit_profile(data: dict, key: str) -> dict:
     preview = st.container()
     st.subheader("Точки и расчётные участки")
     st.caption("Индексы точек начинаются с 0. При добавлении или удалении точек проверьте индексы в участках и ситуации.")
+    st.caption("Конечная точка каждого участка должна совпадать с начальной точкой следующего.")
     left, right = st.columns([2, 3])
     with left:
         st.markdown("**Точки профиля**")
@@ -206,6 +211,11 @@ def _edit_profile(data: dict, key: str) -> dict:
             "roughness": ("Шероховатость n", "Float64"),
             "slope": ("Уклон, ‰", "Float64"),
         })
+        if len(points) >= 2:
+            try:
+                validate_profile_sectors(sectors, len(points))
+            except ValueError as exc:
+                st.warning(str(exc))
 
     with preview:
         _render_profile_preview(points, sectors)
