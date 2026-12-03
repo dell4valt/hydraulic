@@ -1,6 +1,7 @@
 import io
 import json
 from base64 import b64encode
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
@@ -57,16 +58,21 @@ def test_profile_selects_one_design_water_level_in_probability_table():
     app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
     app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
     click(app, "Новый створ")
-    edit_profile_table(app, "probability", added_rows=[{"label": "5", "flow": 1.5}], save=True)
+    edit_profile_table(app, "probability", added_rows=[
+        {"label": "0,5", "flow": 1.5}, {"label": "Паводок", "flow": 3},
+    ], save=True)
     assert not app.error
     profile_id = app.session_state["active_profile_id"]
     next(field for field in app.text_input if field.label == "Название створа").set_value("Другой створ")
     edit_profile_table(app, "probability", edited_rows={1: {"ruvv": True}})
     table = next(frame for frame in app.dataframe if frame.proto.id.endswith("_probability"))
-    assert table.value["ruvv"].tolist() == [False, True]
+    assert list(table.value.columns) == ["label", "flow", "ruvv"]
+    assert table.value["ruvv"].tolist() == [False, True, False]
     click(app, "Сохранить створ")
-    assert app.session_state["project_profiles"][profile_id]["design_water_level_index"] == 1
-    assert app.session_state["project_profiles"][profile_id]["title"] == "Другой створ"
+    saved = app.session_state["project_profiles"][profile_id]
+    assert saved["design_water_level_index"] == 1
+    assert saved["title"] == "Другой створ"
+    assert saved["probability"] == [[1, 2], [0.5, 1.5], ["Паводок", 3]]
 
     edit_profile_table(app, "probability", deleted_rows=[0], save=True)
     assert not app.error
@@ -94,8 +100,10 @@ def test_project_restores_native_profiles_and_settings_without_excel():
     app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
     click(app, "Новый створ")
     next(field for field in app.text_input if field.label == "Название створа").set_value("Ручной створ")
+    app.date_input[0].set_value(date(2024, 5, 12))
     edit_profile_table(app, "probability", edited_rows={0: {"label": "0.123"}}, save=True)
     assert not app.error
+    assert app.date_input[0].value == date(2024, 5, 12)
     manual_id = app.session_state["active_profile_id"]
     edit_profile_table(app, "points", edited_rows={0: {"y": 2.5}}, save=True)
     assert not app.error
@@ -129,6 +137,7 @@ def test_project_restores_native_profiles_and_settings_without_excel():
     assert project.selected_profile == manual_id
     manual = project.profiles[manual_id]
     assert manual["title"] == "Ручной створ"
+    assert manual["date"] == "12.05.2024"
     assert manual["points"] == [[0, 2.5], [5, 0], [10, 2]]
     assert manual["situation"] == [{"type": "луг", "start_point": 0, "end_point": 1}]
     assert [profile["points"] for profile in list(project.profiles.values())[1:]] == [

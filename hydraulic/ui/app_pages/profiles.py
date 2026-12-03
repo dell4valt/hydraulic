@@ -1,6 +1,8 @@
 """Создание и редактирование исходных параметров створов."""
 
 import json
+from datetime import date, datetime
+from math import isfinite
 
 import pandas as pd
 import streamlit as st
@@ -26,11 +28,32 @@ def _edit_rows(key, rows, columns, *, show_index=False):
     return result.astype(object).where(result.notna(), None).to_dict("records")
 
 
-def _number_or_text(value: str) -> float | str:
+def _number_or_text(value: str | None) -> float | str | None:
+    if value is None:
+        return None
     try:
-        return float(value.replace(",", "."))
+        number = float(value.replace(",", "."))
     except ValueError:
         return value
+    return number if isfinite(number) else value
+
+
+def _edit_survey_date(value: str) -> str:
+    saved_date = None
+    if value:
+        try:
+            saved_date = datetime.fromisoformat(value.strip()).date()
+        except ValueError:
+            try:
+                saved_date = datetime.strptime(value.strip(), "%d.%m.%Y").date()
+            except ValueError:
+                st.caption(f"Дата в исходных данных: {value}")
+    selected = st.date_input(
+        "Дата съёмки", value=saved_date, min_value=date.min, max_value=date.max, format="DD.MM.YYYY",
+    )
+    if selected == saved_date:
+        return value
+    return selected.strftime("%d.%m.%Y") if selected else ""
 
 
 def _edit_probabilities(data: dict, key: str) -> tuple[list, int | None]:
@@ -43,8 +66,7 @@ def _edit_probabilities(data: dict, key: str) -> tuple[list, int | None]:
         draft["editor_key"] not in state and not draft.pop("pending", False)
     ):
         rows = [
-            {"label": str(label), "flow": flow, "text_label": isinstance(label, str),
-             "ruvv": index == data["design_water_level_index"]}
+            {"label": str(label), "flow": flow, "ruvv": index == data["design_water_level_index"]}
             for index, (label, flow) in enumerate(data["probability"])
         ]
         draft = {"profile_key": key, "editor_key": f"{key}_probability", "rows": rows, "revision": 0}
@@ -54,7 +76,6 @@ def _edit_probabilities(data: dict, key: str) -> tuple[list, int | None]:
     rows = _edit_rows(editor_key, draft["rows"], {
         "label": ("Обеспеченность, % или метка", "string"),
         "flow": ("Расход, м³/с", "Float64"),
-        "text_label": ("Текстовая метка", "boolean"),
         "ruvv": ("РУВВ", "boolean"),
     }, show_index=True)
     selected = [index for index, row in enumerate(rows) if row["ruvv"]]
@@ -72,10 +93,7 @@ def _edit_probabilities(data: dict, key: str) -> tuple[list, int | None]:
         }
         st.rerun()
 
-    probabilities = [
-        [row["label"] if row["text_label"] or row["label"] is None else _number_or_text(row["label"]), row["flow"]]
-        for row in rows
-    ]
+    probabilities = [[_number_or_text(row["label"]), row["flow"]] for row in rows]
     return probabilities, selected[0] if selected else None
 
 
@@ -85,7 +103,7 @@ def _edit_profile(data: dict, key: str) -> dict:
     with left:
         title = st.text_input("Название створа", data["title"])
         coords = st.text_input("Координаты створа", data["coords"])
-        date = st.text_input("Дата съёмки", data["date"])
+        survey_date = _edit_survey_date(data["date"])
     with right:
         waterline = st.text_input(
             "Урез воды", str(data["waterline"]),
@@ -145,7 +163,7 @@ def _edit_profile(data: dict, key: str) -> dict:
 
     return {
         "title": title,
-        "date": date,
+        "date": survey_date,
         "coords": coords,
         "waterline": data["waterline"] if waterline == str(data["waterline"]) else _number_or_text(waterline),
         "dh": dh,
