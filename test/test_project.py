@@ -8,6 +8,7 @@ from unittest.mock import patch
 import pytest
 from docx import Document
 from pyarrow.ipc import open_stream
+from streamlit.components.v2.bidi_component.main import _make_trigger_id
 from streamlit.testing.v1 import AppTest
 
 from hydraulic import config
@@ -133,6 +134,64 @@ def test_profile_preview_shows_situation_below_profile():
     assert not app.session_state["project_profiles"]
 
 
+def test_profile_edits_points_on_chart_and_preserves_references():
+    app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
+    app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
+    click(app, "Новый створ")
+    edit_profile_table(app, "situation", added_rows=[{"type": "лес", "start_point": 1, "end_point": 2}])
+    edit_profile_table(app, "borders", added_rows=[{"type": "бровка левая", "point": 1}])
+    app.segmented_control[0].set_value("Точки профиля").run()
+
+    def select(selection):
+        chart = app.get("vega_lite_chart")[0]
+        widgets = app._tree.get_widget_states()
+        widget = widgets.widgets.add(id=chart.proto.id)
+        widget.string_value = json.dumps({"selection": selection})
+        app._run(widgets)
+        assert not app.exception
+
+    def table(suffix):
+        return next(frame.value for frame in app.dataframe if frame.proto.id.endswith(f"_{suffix}"))
+
+    app.segmented_control[1].set_value("Переместить точку").run()
+    select({"profile_point_grab": [{"index": 1}], "profile_point_x": {"x": [5, 6]}, "profile_point_y": {"y": [0, 0.5]}})
+    assert table("points").iloc[1].tolist() == [6, 0.5]
+
+    app.segmented_control[1].set_value("Добавить точку").run()
+    chart = app.get("vega_lite_chart")[0]
+    assert json.loads(chart.proto.spec)["usermeta"]["embedOptions"]["renderer"] == "svg"
+    component = next(item for item in app.get("bidi_component") if item.proto.component_name.endswith("hydraulic_profile_point_click"))
+    widgets = app._tree.get_widget_states()
+    trigger = widgets.widgets.add(id=_make_trigger_id(component.proto.id, "events"))
+    trigger.json_trigger_value = json.dumps([{"event": "point", "value": {"x": 3, "y": 1.1}}])
+    app._run(widgets)
+    assert not app.exception
+    assert table("points")["x"].tolist() == [0, 3, 6, 10]
+    assert table("points").iloc[1]["y"] == 1.1
+    assert table("sectors")["end_point"].tolist() == [3]
+    assert table("situation")["start_point"].tolist() == [2]
+    assert table("borders")["point"].tolist() == [2]
+
+    component = next(item for item in app.get("bidi_component") if item.proto.component_name.endswith("hydraulic_profile_point_click"))
+    widgets = app._tree.get_widget_states()
+    trigger = widgets.widgets.add(id=_make_trigger_id(component.proto.id, "events"))
+    trigger.json_trigger_value = json.dumps([{"event": "point", "value": {"x": 8, "y": 1.3}}])
+    app._run(widgets)
+    assert table("points")["x"].tolist() == [0, 3, 6, 8, 10]
+
+    app.segmented_control[1].set_value("Удалить точки").run()
+    select({"sector_point": [{"index": 0}, {"index": 1}, {"index": 2}, {"index": 3}]})
+    assert app.segmented_control[2].proto.disabled
+    select({"sector_point": [{"index": 1}, {"index": 3}]})
+    app.segmented_control[2].set_value("Удалить выбранные точки (2)").run()
+    assert not app.exception
+    click(app, "Сохранить створ")
+    assert not app.error
+    saved = app.session_state["project_profiles"][app.session_state["active_profile_id"]]
+    assert saved["points"] == [[0, 2], [6, 0.5], [10, 2]]
+    assert saved["situation"][0]["start_point"] == saved["situation_borders"][0]["point"] == 1
+
+
 def test_profile_edits_situation_on_chart():
     app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
     app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
@@ -141,6 +200,10 @@ def test_profile_edits_situation_on_chart():
     profile_id = app.session_state["active_profile_id"]
 
     def mode(label):
+        scope = next(widget for widget in app.segmented_control if widget.label == "Редактировать на графике")
+        if scope.value != "Ситуация":
+            scope.set_value("Ситуация").run()
+        assert all(widget.label != "Расчётные участки на графике" for widget in app.segmented_control)
         next(widget for widget in app.segmented_control if widget.label == "Ситуация на графике").set_value(label).run()
         assert not app.exception
 
@@ -231,26 +294,32 @@ def test_profile_edit_sectors_on_chart():
     def select_point(index, *, apply=True):
         send_chart_selection({"sector_point": [{"index": index}], "profile_zoom": zoom})
         if apply:
-            app.segmented_control[1].set_value(f"Применить границу в точке {index}").run()
+            app.segmented_control[2].set_value(f"Применить границу в точке {index}").run()
             assert not app.exception
 
     send_chart_selection({"profile_zoom": zoom})
-    app.segmented_control[0].set_value("Добавить участок").run()
-    assert [(option.content, option.content_icon) for option in app.segmented_control[0].proto.options] == [
+    assert all(widget.label != "Ситуация на графике" for widget in app.segmented_control)
+    app.segmented_control[0].set_value("Ситуация").run()
+    assert_zoom_restored()
+    assert app.segmented_control[1].label == "Ситуация на графике"
+    app.segmented_control[0].set_value("Расчётные участки").run()
+    assert_zoom_restored()
+    app.segmented_control[1].set_value("Добавить участок").run()
+    assert [(option.content, option.content_icon) for option in app.segmented_control[1].proto.options] == [
         ("Просмотр", ":material/visibility:"), ("Добавить участок", ":material/add:"),
     ]
-    assert app.segmented_control[1].proto.options[0].content_icon == ":material/check:"
+    assert app.segmented_control[2].proto.options[0].content_icon == ":material/check:"
     assert_zoom_restored()
     select_point(1, apply=False)
-    app.segmented_control[0].set_value("Просмотр").run()
-    assert app.segmented_control[0].value == "Просмотр"
+    app.segmented_control[1].set_value("Просмотр").run()
+    assert app.segmented_control[1].value == "Просмотр"
     assert_zoom_restored()
-    app.segmented_control[0].set_value("Добавить участок").run()
-    assert app.segmented_control[1].options == ["Применить"]
-    assert app.segmented_control[1].proto.disabled
-    assert len(app.segmented_control) == 2
+    app.segmented_control[1].set_value("Добавить участок").run()
+    assert app.segmented_control[2].options == ["Применить"]
+    assert app.segmented_control[2].proto.disabled
+    assert len(app.segmented_control) == 3
     select_point(1)
-    app.segmented_control[0].set_value("Перенести границу").run()
+    app.segmented_control[1].set_value("Перенести границу").run()
     assert_zoom_restored()
     chart = app.get("vega_lite_chart")[0]
     assert "sector_boundary_drag" in chart.proto.selection_mode
@@ -259,22 +328,22 @@ def test_profile_edit_sectors_on_chart():
     assert layers["sector_boundary_handle"]["mark"]["strokeOpacity"] == 0
     grip = {"sector_boundary_grab": [{"index": 1}], "profile_zoom": zoom}
     send_chart_selection({**grip, "sector_boundary_drag": {"x": [5, 5.2]}})
-    assert len(app.segmented_control) == 1
+    assert len(app.segmented_control) == 2
     send_chart_selection({**grip, "sector_boundary_drag": {"x": [5, 9.7]}})
-    assert app.segmented_control[0].value == "Перенести границу"
+    assert app.segmented_control[1].value == "Перенести границу"
     assert_zoom_restored()
     assert len(app.session_state["project_profiles"][profile_id]["sectors"]) == 1
     table = next(frame for frame in app.dataframe if frame.proto.id.endswith("_sectors"))
     assert list(zip(table.value["start_point"], table.value["end_point"])) == [(0, 2), (2, 3)]
-    app.segmented_control[0].set_value("Удалить участок").run()
+    app.segmented_control[1].set_value("Удалить участок").run()
     assert_zoom_restored()
-    assert app.segmented_control[1].proto.disabled
+    assert app.segmented_control[2].proto.disabled
     send_chart_selection({"sector_to_delete": [{"sector_index": 0}]})
-    app.segmented_control[1].set_value("Удалить «Русло»").run()
+    app.segmented_control[2].set_value("Удалить «Русло»").run()
     assert not app.exception
     assert_zoom_restored()
     assert len(app.session_state["project_profiles"][profile_id]["sectors"]) == 1
-    assert "Удалить участок" not in app.segmented_control[0].options
+    assert "Удалить участок" not in app.segmented_control[1].options
 
     click(app, "Сохранить створ")
     assert not app.error
@@ -298,7 +367,7 @@ def test_profile_moves_any_shared_boundary_without_selectbox():
     ]
     app.session_state["profile_editor_revision"] += 1
     app.run()
-    app.segmented_control[0].set_value("Перенести границу").run()
+    app.segmented_control[1].set_value("Перенести границу").run()
     for origin, extent, target in [(2, [5.1, 10], 1), (3, [15, 19.9], 4)]:
         assert all(widget.label != "Граница между участками" for widget in app.selectbox)
         chart = app.get("vega_lite_chart")[0]
@@ -311,7 +380,7 @@ def test_profile_moves_any_shared_boundary_without_selectbox():
         }})
         app._run(widgets)
         assert not app.exception
-        assert app.segmented_control[0].value == "Перенести границу"
+        assert app.segmented_control[1].value == "Перенести границу"
         table = next(frame for frame in app.dataframe if frame.proto.id.endswith("_sectors"))
         assert target in table.value["end_point"].tolist()
     click(app, "Сохранить створ")
