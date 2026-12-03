@@ -1400,23 +1400,13 @@ class GraphProfile(Graph):
                 xb = self.morfostvor.x[border.point] * np.ones(n)
                 yb = np.linspace(y_bot, y_top - 1.5, n)
 
-                # Определяем сторону бровки и выбираем тип маркера
-                if border.type == "бровка левая":
-                    linesymbol = 9  # Маркер |>
-                elif border.type == "бровка правая":
-                    linesymbol = 8  # Маркер <|
-                else:
-                    if border.id % 2 == 0:
-                        linesymbol = 8
-                    else:
-                        linesymbol = 9
+                linesymbol = 9 if border.marker_direction() == "right" else 8
 
                 # Маркеры
                 self.ax_bottom.plot(
                     xb,
                     yb,
-                    linestyle=linestyle,
-                    linewidth=linewidth,
+                    linestyle="None",
                     marker=linesymbol,
                     color=(0.0, 0.0, 0, 0),
                     ms=8,

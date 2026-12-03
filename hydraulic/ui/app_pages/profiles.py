@@ -2,6 +2,7 @@
 
 import json
 from datetime import date, datetime
+from functools import partial
 from math import isfinite
 
 import pandas as pd
@@ -10,6 +11,7 @@ from pathvalidate import sanitize_filename
 
 from hydraulic.profile_data import validate_profile_data
 from hydraulic.profile_validation import validate_profile_sectors
+from hydraulic.ui.profile_situation import situation_layers
 from hydraulic.ui.project_ui import add_project_profiles
 
 
@@ -99,7 +101,8 @@ def _edit_probabilities(data: dict, key: str) -> tuple[list, int | None]:
 
 
 def _render_profile_preview(
-    points: list[dict], sectors: list[dict], *, key: str, view_key: str, targets=(), select_sector=False,
+    points: list[dict], sectors: list[dict], situation: list[dict], borders: list[dict], *,
+    key: str, view_key: str, targets=(), select_sector=False,
 ) -> int | None:
     plot_points = [
         {"index": index, **point}
@@ -219,11 +222,12 @@ def _render_profile_preview(
                 "tooltip": coordinates,
             },
         })
+    situation_data, situation_marks = situation_layers(points_by_index, situation, borders)
     selection = "sector_to_delete" if sector_points and select_sector else "sector_point" if targets else None
     chart = st.vega_lite_chart(spec={
         "height": 450,
         "data": {"name": "profile_points"},
-        "datasets": {"profile_points": plot_points, "sector_points": sector_points},
+        "datasets": {"profile_points": plot_points, "sector_points": sector_points, **situation_data},
         "encoding": {
             "x": {"field": "x", "type": "quantitative", "title": "Пикетаж, м", "scale": {"zero": False}},
             "y": {
@@ -232,7 +236,7 @@ def _render_profile_preview(
             },
             "order": {"field": "index", "type": "quantitative"},
         },
-        "layer": layers,
+        "layer": [*situation_marks, *layers],
     }, width="stretch", key=f"{key}_{view['instance']}", on_select="rerun",
         selection_mode=["profile_zoom", selection] if selection else ["profile_zoom"])
     if "profile_zoom" in chart.selection:
@@ -247,12 +251,15 @@ def _render_profile_preview(
     return None
 
 
-def _edit_sectors_on_chart(points: list[dict], sectors: list[dict], key: str, view_key: str) -> list[dict] | None:
+def _edit_sectors_on_chart(
+    points: list[dict], sectors: list[dict], situation: list[dict], borders: list[dict], key: str, view_key: str,
+) -> list[dict] | None:
     st.subheader("Поперечный профиль")
+    preview = partial(_render_profile_preview, points, sectors, situation, borders, view_key=view_key)
     try:
         validate_profile_sectors(sectors, len(points))
     except ValueError:
-        _render_profile_preview(points, sectors, key=f"{key}_chart_view", view_key=view_key)
+        preview(key=f"{key}_chart_view")
         st.caption("Заполните расчётные участки в таблице, чтобы редактировать их на графике.")
         return None
 
@@ -267,16 +274,14 @@ def _edit_sectors_on_chart(points: list[dict], sectors: list[dict], key: str, vi
         if mode != "Просмотр":
             actions = st.container(width="content")
     if mode == "Просмотр":
-        _render_profile_preview(points, sectors, key=f"{key}_chart_view", view_key=view_key)
+        preview(key=f"{key}_chart_view")
         return None
 
     if mode == "Удалить участок":
         st.caption(
             "Выберите заливку участка. Его диапазон перейдёт к участку слева, а при удалении первого — к участку справа."
         )
-        selected = _render_profile_preview(
-            points, sectors, select_sector=True, key=f"{key}_chart_delete", view_key=view_key,
-        )
+        selected = preview(select_sector=True, key=f"{key}_chart_delete")
         if type(selected) is not int or not 0 <= selected < len(sectors):
             selected = None
         label = f"Удалить «{sectors[selected]['name']}»" if selected is not None else "Подтвердить удаление"
@@ -315,9 +320,7 @@ def _edit_sectors_on_chart(points: list[dict], sectors: list[dict], key: str, vi
         index for index in targets
         if all(value is not None and isfinite(value) for value in (points[index]["x"], points[index]["y"]))
     )
-    point = _render_profile_preview(
-        points, sectors, targets=targets, key=f"{key}_chart_{mode}_{boundary}", view_key=view_key,
-    )
+    point = preview(targets=targets, key=f"{key}_chart_{mode}_{boundary}")
     if point not in targets:
         point = None
     if not targets:
@@ -406,9 +409,6 @@ def _edit_profile(data: dict, key: str) -> dict:
             except ValueError as exc:
                 st.warning(str(exc))
 
-    with preview:
-        updated_sectors = _edit_sectors_on_chart(points, sectors, sector_draft["editor_key"], key) or extended_sectors
-
     probability_section = st.container()
 
     with st.expander("Границы и ситуация"):
@@ -440,6 +440,11 @@ def _edit_profile(data: dict, key: str) -> dict:
             "type": ("Тип", "string"),
             "point": ("Точка", "Int64"),
         })
+
+    with preview:
+        updated_sectors = _edit_sectors_on_chart(
+            points, sectors, situation, borders, sector_draft["editor_key"], key,
+        ) or extended_sectors
 
     with probability_section:
         probabilities, design_index = _edit_probabilities(data, key)

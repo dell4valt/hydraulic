@@ -147,6 +147,13 @@ class SituationBorder:
     type: str
     point: int
 
+    def marker_direction(self) -> str:
+        if self.type == "бровка левая":
+            return "right"
+        if self.type == "бровка правая":
+            return "left"
+        return "right" if self.id % 2 else "left"
+
 
 @dataclass
 class WaterSection:

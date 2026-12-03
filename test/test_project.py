@@ -106,6 +106,23 @@ def test_profile_preview_updates_before_saving():
     assert not app.session_state["project_profiles"]
 
 
+def test_profile_preview_shows_situation_below_profile():
+    app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
+    app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
+    click(app, "Новый створ")
+    edit_profile_table(app, "situation", added_rows=[{"type": "лес", "start_point": 0, "end_point": 1}])
+    edit_profile_table(app, "borders", added_rows=[{"type": "бровка правая", "point": 1}])
+
+    chart = app.get("vega_lite_chart")[0]
+    spec = json.loads(chart.proto.spec)
+    fill = next(layer for layer in spec["layer"] if layer.get("data", {}).get("name") == "situation_areas")
+    assert fill["encoding"]["y2"] == {"value": "height"}
+    datasets = {dataset.name: open_stream(dataset.data.data).read_all().to_pylist() for dataset in chart.proto.datasets}
+    assert [(point["x"], point["fill"]) for point in datasets["situation_areas"]] == [(0, "limegreen"), (5, "limegreen")]
+    assert {marker["direction"] for marker in datasets["situation_markers"]} == {"left"}
+    assert not app.session_state["project_profiles"]
+
+
 def test_profile_edit_sectors_on_chart():
     app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
     app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
