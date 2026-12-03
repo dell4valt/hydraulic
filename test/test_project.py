@@ -115,33 +115,60 @@ def test_profile_edit_sectors_on_chart():
     assert table.value["end_point"].tolist() == [3]
     assert app.session_state["project_profiles"][profile_id]["sectors"][0]["end_point"] == 2
 
-    def select_point(index, *, apply=True):
+    zoom = {"x": [2, 13], "y": [-0.5, 2.5]}
+
+    def send_chart_selection(selection):
         chart = app.get("vega_lite_chart")[0]
         widgets = app._tree.get_widget_states()
         widget = widgets.widgets.add(id=chart.proto.id)
-        widget.string_value = json.dumps({"selection": {"sector_point": [{"index": index}]}})
+        widget.string_value = json.dumps({"selection": selection})
         app._run(widgets)
         assert not app.exception
+
+    def assert_zoom_restored():
+        chart = app.get("vega_lite_chart")[0]
+        parameters = [param for layer in json.loads(chart.proto.spec)["layer"] for param in layer.get("params", [])]
+        assert next(param for param in parameters if param["name"] == "profile_zoom")["value"] == zoom
+
+    def select_point(index, *, apply=True):
+        send_chart_selection({"sector_point": [{"index": index}], "profile_zoom": zoom})
         if apply:
             app.segmented_control[1].set_value(f"Применить границу в точке {index}").run()
             assert not app.exception
 
+    send_chart_selection({"profile_zoom": zoom})
     app.segmented_control[0].set_value("Добавить участок").run()
+    assert_zoom_restored()
     select_point(1, apply=False)
     app.segmented_control[0].set_value("Просмотр").run()
     assert app.segmented_control[0].value == "Просмотр"
+    assert_zoom_restored()
     app.segmented_control[0].set_value("Добавить участок").run()
     assert app.segmented_control[1].options == ["Применить"]
     assert app.segmented_control[1].proto.disabled
     assert len(app.segmented_control) == 2
     select_point(1)
     app.segmented_control[0].set_value("Перенести границу").run()
+    assert_zoom_restored()
     select_point(2)
     assert len(app.session_state["project_profiles"][profile_id]["sectors"]) == 1
+    table = next(frame for frame in app.dataframe if frame.proto.id.endswith("_sectors"))
+    assert list(zip(table.value["start_point"], table.value["end_point"])) == [(0, 2), (2, 3)]
+    app.segmented_control[0].set_value("Удалить участок").run()
+    assert_zoom_restored()
+    assert app.segmented_control[1].proto.disabled
+    send_chart_selection({"sector_to_delete": [{"sector_index": 0}]})
+    app.segmented_control[1].set_value("Удалить «Русло»").run()
+    assert not app.exception
+    assert_zoom_restored()
+    assert len(app.session_state["project_profiles"][profile_id]["sectors"]) == 1
+    assert "Удалить участок" not in app.segmented_control[0].options
+
     click(app, "Сохранить створ")
     assert not app.error
-    sectors = app.session_state["project_profiles"][profile_id]["sectors"]
-    assert [(s["start_point"], s["end_point"], s["roughness"]) for s in sectors] == [(0, 2, 0.04), (2, 3, 0.04)]
+    assert app.session_state["project_profiles"][profile_id]["sectors"] == [
+        {"name": "Русло (2)", "start_point": 0, "end_point": 3, "roughness": 0.04, "slope": 1.5},
+    ]
 
 
 def test_profile_preview_shows_edited_sector_boundaries():
@@ -179,22 +206,38 @@ def test_profile_preview_shows_edited_sector_boundaries():
     chart = app.get("vega_lite_chart")[0]
     spec = json.loads(chart.proto.spec)
     assert "params" not in spec
-    zoom_layer, = [layer for layer in spec["layer"] if "params" in layer]
+    zoom_layer, = [layer for layer in spec["layer"] if any(param["name"] == "profile_zoom" for param in layer.get("params", []))]
     assert zoom_layer["mark"]["type"] == "line"
     assert not zoom_layer["mark"].get("point")
     background = spec["layer"][0]
     assert background["mark"]["type"] == "area"
     assert background["encoding"]["order"] == {"value": None}
     assert background["encoding"]["y2"] == {"value": 0}
+    assert background["encoding"]["opacity"] == {
+        "condition": {"param": "hovered_sector", "empty": False, "value": 0.11},
+        "value": 0.06,
+    }
+    assert [field["field"] for field in background["encoding"]["tooltip"]] == [
+        "sector", "roughness", "slope",
+    ]
     assert spec["encoding"]["y"]["stack"] is None
-    colored = spec["layer"][-1]
+    colored = spec["layer"][-2]
     assert colored["encoding"]["color"]["field"] == "sector"
     assert background["data"] == colored["data"]
+    highlight = spec["layer"][-1]
+    assert highlight["mark"]["type"] == "rule"
+    assert highlight["encoding"]["color"] == colored["encoding"]["color"]
+    assert "y" not in highlight["encoding"]
+    assert highlight["encoding"]["y2"] == {"value": 0}
+    assert {"filter": {"param": "hovered_sector", "empty": False}} in highlight["transform"]
     assert spec["data"]["name"] != colored["data"]["name"]
     dataset = next(dataset for dataset in chart.proto.datasets if dataset.name == colored["data"]["name"])
     points = open_stream(dataset.data.data).read_all().to_pylist()
     assert [(point["sector"], point["index"]) for point in points] == [
         ("1. Русло", 0), ("1. Русло", 1), ("2. Пойма", 1), ("2. Пойма", 2),
+    ]
+    assert [(point["roughness"], point["slope"]) for point in points] == [
+        (0.01, 1.5), (0.01, 1.5), (0.6, 2), (0.6, 2),
     ]
     assert not app.session_state["project_profiles"]
     click(app, "Сохранить створ")
