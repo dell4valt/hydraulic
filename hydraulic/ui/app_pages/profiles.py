@@ -99,32 +99,43 @@ def _edit_probabilities(data: dict, key: str) -> tuple[list, int | None]:
 
 def _edit_profile(data: dict, key: str) -> dict:
     st.subheader("Общие данные")
+    title = st.text_input("Название створа", data["title"])
     left, right = st.columns(2)
     with left:
-        title = st.text_input("Название створа", data["title"])
-        coords = st.text_input("Координаты створа", data["coords"])
+        coords = st.text_input(
+            "Координаты створа", data["coords"],
+            help="Координата середины профиля, в системе координат WGS84. Координаты указываются через запятую",
+        )
         survey_date = _edit_survey_date(data["date"])
     with right:
         waterline = st.text_input(
             "Урез воды", str(data["waterline"]),
             help="Введите отметку уреза в метрах или текстовое обозначение.",
         )
-        dh = st.number_input("Расчётный шаг, см", min_value=1.0, value=float(data["dh"]))
+        saved_step = data["dh"]
+        whole_step = round(saved_step)
+        dh = st.number_input("Расчётный шаг, см", min_value=1, value=whole_step, step=1)
+        if saved_step != whole_step:
+            st.caption(f"В исходных данных шаг {saved_step:g} см. При сохранении применяется целое значение из поля.")
 
     st.subheader("Точки и расчётные участки")
     st.caption("Индексы точек начинаются с 0. При добавлении или удалении точек проверьте индексы в участках и ситуации.")
-    points = _edit_rows(f"{key}_points", data["points"], {
-        "x": ("Пикетаж, м", "Float64"),
-        "y": ("Отметка, м", "Float64"),
-    }, show_index=True)
-    st.markdown("**Расчётные участки**")
-    sectors = _edit_rows(f"{key}_sectors", data["sectors"], {
-        "name": ("Название", "string"),
-        "start_point": ("Начальная точка", "Int64"),
-        "end_point": ("Конечная точка", "Int64"),
-        "roughness": ("Шероховатость n", "Float64"),
-        "slope": ("Уклон, ‰", "Float64"),
-    })
+    left, right = st.columns([2, 3])
+    with left:
+        st.markdown("**Точки профиля**")
+        points = _edit_rows(f"{key}_points", data["points"], {
+            "x": ("Пикетаж, м", "Float64"),
+            "y": ("Отметка, м", "Float64"),
+        }, show_index=True)
+    with right:
+        st.markdown("**Расчётные участки**")
+        sectors = _edit_rows(f"{key}_sectors", data["sectors"], {
+            "name": ("Название", "string"),
+            "start_point": ("Начальная точка", "Int64"),
+            "end_point": ("Конечная точка", "Int64"),
+            "roughness": ("Шероховатость n", "Float64"),
+            "slope": ("Уклон, ‰", "Float64"),
+        })
 
     probability_section = st.container()
 

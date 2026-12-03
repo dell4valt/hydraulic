@@ -101,6 +101,9 @@ def test_project_restores_native_profiles_and_settings_without_excel():
     click(app, "Новый створ")
     next(field for field in app.text_input if field.label == "Название створа").set_value("Ручной створ")
     app.date_input[0].set_value(date(2024, 5, 12))
+    step = next(field for field in app.number_input if field.label == "Расчётный шаг, см")
+    assert type(step.value) is int
+    step.set_value(4)
     edit_profile_table(app, "probability", edited_rows={0: {"label": "0.123"}}, save=True)
     assert not app.error
     assert app.date_input[0].value == date(2024, 5, 12)
@@ -138,6 +141,7 @@ def test_project_restores_native_profiles_and_settings_without_excel():
     manual = project.profiles[manual_id]
     assert manual["title"] == "Ручной створ"
     assert manual["date"] == "12.05.2024"
+    assert manual["dh"] == 4
     assert manual["points"] == [[0, 2.5], [5, 0], [10, 2]]
     assert manual["situation"] == [{"type": "луг", "start_point": 0, "end_point": 1}]
     assert [profile["points"] for profile in list(project.profiles.values())[1:]] == [
