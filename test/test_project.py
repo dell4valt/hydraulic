@@ -104,6 +104,46 @@ def test_profile_preview_updates_before_saving():
     assert not app.session_state["project_profiles"]
 
 
+def test_profile_edit_sectors_on_chart():
+    app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
+    app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
+    click(app, "Новый створ")
+    click(app, "Сохранить створ")
+    profile_id = app.session_state["active_profile_id"]
+    edit_profile_table(app, "points", added_rows=[{"x": 15, "y": 3}])
+    table = next(frame for frame in app.dataframe if frame.proto.id.endswith("_sectors"))
+    assert table.value["end_point"].tolist() == [3]
+    assert app.session_state["project_profiles"][profile_id]["sectors"][0]["end_point"] == 2
+
+    def select_point(index, *, apply=True):
+        chart = app.get("vega_lite_chart")[0]
+        widgets = app._tree.get_widget_states()
+        widget = widgets.widgets.add(id=chart.proto.id)
+        widget.string_value = json.dumps({"selection": {"sector_point": [{"index": index}]}})
+        app._run(widgets)
+        assert not app.exception
+        if apply:
+            app.segmented_control[1].set_value(f"Применить границу в точке {index}").run()
+            assert not app.exception
+
+    app.segmented_control[0].set_value("Добавить участок").run()
+    select_point(1, apply=False)
+    app.segmented_control[0].set_value("Просмотр").run()
+    assert app.segmented_control[0].value == "Просмотр"
+    app.segmented_control[0].set_value("Добавить участок").run()
+    assert app.segmented_control[1].options == ["Применить"]
+    assert app.segmented_control[1].proto.disabled
+    assert len(app.segmented_control) == 2
+    select_point(1)
+    app.segmented_control[0].set_value("Перенести границу").run()
+    select_point(2)
+    assert len(app.session_state["project_profiles"][profile_id]["sectors"]) == 1
+    click(app, "Сохранить створ")
+    assert not app.error
+    sectors = app.session_state["project_profiles"][profile_id]["sectors"]
+    assert [(s["start_point"], s["end_point"], s["roughness"]) for s in sectors] == [(0, 2, 0.04), (2, 3, 0.04)]
+
+
 def test_profile_preview_shows_edited_sector_boundaries():
     app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
     app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
@@ -112,7 +152,9 @@ def test_profile_preview_shows_edited_sector_boundaries():
     edit_profile_table(app, "sectors", edited_rows={0: {"start_point": 1}})
     assert "Первый участок должен начинаться с точки 0" in app.warning[0].value
     edit_profile_table(app, "sectors", edited_rows={0: {"end_point": 1}})
-    assert "до последней точки профиля (2)" in app.warning[0].value
+    table = next(frame for frame in app.dataframe if frame.proto.id.endswith("_sectors"))
+    assert table.value["end_point"].tolist() == [2]
+    assert not app.warning
     second_sector = {"name": "Пойма", "start_point": 1, "end_point": 2, "roughness": 0.05, "slope": 2}
     edit_profile_table(app, "sectors", added_rows=[second_sector], save=True)
     assert "Устраните перекрытие" in app.warning[0].value

@@ -98,8 +98,7 @@ def _edit_probabilities(data: dict, key: str) -> tuple[list, int | None]:
     return probabilities, selected[0] if selected else None
 
 
-def _render_profile_preview(points: list[dict], sectors: list[dict]) -> None:
-    st.subheader("Поперечный профиль")
+def _render_profile_preview(points: list[dict], sectors: list[dict], *, targets=(), key=None) -> int | None:
     plot_points = [
         {"index": index, **point}
         for index, point in enumerate(points)
@@ -107,7 +106,7 @@ def _render_profile_preview(points: list[dict], sectors: list[dict]) -> None:
     ]
     if not plot_points:
         st.info("Укажите пикетаж и отметку хотя бы одной точки, чтобы построить профиль.")
-        return
+        return None
 
     points_by_index = {point["index"]: point for point in plot_points}
     sector_points = []
@@ -154,7 +153,20 @@ def _render_profile_preview(points: list[dict], sectors: list[dict]) -> None:
                 "tooltip": [sector_label, *coordinates],
             },
         })
-    st.vega_lite_chart(spec={
+    if targets:
+        layers.append({
+            "mark": {"type": "point", "filled": True, "size": 110, "clip": True, "cursor": "pointer"},
+            "transform": [{"filter": {"field": "index", "oneOf": list(targets)}}],
+            "params": [{"name": "sector_point", "select": {"type": "point", "fields": ["index"], "toggle": False}}],
+            "encoding": {
+                "color": {
+                    "condition": {"param": "sector_point", "empty": False, "value": "#da6200"},
+                    "value": "#156da8",
+                },
+                "tooltip": coordinates,
+            },
+        })
+    chart = st.vega_lite_chart(spec={
         "height": 450,
         "data": {"name": "profile_points"},
         "datasets": {"profile_points": plot_points, "sector_points": sector_points},
@@ -167,7 +179,84 @@ def _render_profile_preview(points: list[dict], sectors: list[dict]) -> None:
             "order": {"field": "index", "type": "quantitative"},
         },
         "layer": layers,
-    }, width="stretch")
+    }, width="stretch", key=key, on_select="rerun" if targets else "ignore",
+        selection_mode="sector_point" if targets else None)
+    if targets:
+        selected = chart.selection["sector_point"]
+        if selected and selected[0]["index"] in targets:
+            return selected[0]["index"]
+    return None
+
+
+def _edit_sectors_on_chart(points: list[dict], sectors: list[dict], key: str) -> list[dict] | None:
+    st.subheader("Поперечный профиль")
+    try:
+        validate_profile_sectors(sectors, len(points))
+    except ValueError:
+        _render_profile_preview(points, sectors)
+        st.caption("Заполните расчётные участки в таблице, чтобы редактировать их на графике.")
+        return None
+
+    options = ["Просмотр", "Добавить участок"]
+    if len(sectors) > 1:
+        options.append("Перенести границу")
+    mode_key = f"{key}_mode"
+    with st.container(horizontal=True, vertical_alignment="bottom"):
+        mode = st.segmented_control(
+            "Расчётные участки на графике", options, default="Просмотр", required=True, key=mode_key,
+        )
+        if mode != "Просмотр":
+            actions = st.container(width="content")
+    if mode == "Просмотр":
+        _render_profile_preview(points, sectors)
+        return None
+
+    boundary = None
+    if mode == "Перенести границу":
+        boundary = st.selectbox(
+            "Граница между участками", range(len(sectors) - 1),
+            format_func=lambda index: (
+                f"{sectors[index]['name']} / {sectors[index + 1]['name']} "
+                f"(точка {sectors[index]['end_point']})"
+            ),
+            key=f"{key}_boundary",
+        )
+        left, right = sectors[boundary:boundary + 2]
+        targets = set(range(left["start_point"] + 1, right["end_point"])) - {left["end_point"]}
+        st.caption("Выберите на графике новую точку общей границы.")
+    else:
+        targets = {index for sector in sectors for index in range(sector["start_point"] + 1, sector["end_point"])}
+        st.caption("Выберите точку внутри участка. Она станет общей границей двух участков.")
+
+    targets = sorted(
+        index for index in targets
+        if all(value is not None and isfinite(value) for value in (points[index]["x"], points[index]["y"]))
+    )
+    point = _render_profile_preview(points, sectors, targets=targets, key=f"{key}_chart_{mode}_{boundary}")
+    if not targets:
+        st.caption("Для этой операции нет доступных точек.")
+
+    apply_label = f"Применить границу в точке {point}" if point is not None else "Применить"
+    action = actions.segmented_control(
+        "Подтверждение изменений участков", [apply_label], disabled=point is None,
+        key=f"{key}_sector_apply_{mode}_{boundary}_{point}", label_visibility="collapsed",
+    )
+    if action is None or point is None:
+        return None
+
+    updated = [sector.copy() for sector in sectors]
+    if boundary is not None:
+        updated[boundary]["end_point"] = updated[boundary + 1]["start_point"] = point
+    else:
+        index = next(index for index, sector in enumerate(updated) if sector["start_point"] < point < sector["end_point"])
+        sector = updated[index]
+        names = {item["name"] for item in sectors}
+        number = 2
+        while f"{sector['name']} ({number})" in names:
+            number += 1
+        updated.insert(index + 1, {**sector, "name": f"{sector['name']} ({number})", "start_point": point})
+        sector["end_point"] = point
+    return updated
 
 
 def _edit_profile(data: dict, key: str) -> dict:
@@ -202,9 +291,17 @@ def _edit_profile(data: dict, key: str) -> dict:
             "x": ("Пикетаж, м", "Float64"),
             "y": ("Отметка, м", "Float64"),
         }, show_index=True)
+    state = st.session_state
+    sector_draft = state.get("profile_sector_draft")
+    if sector_draft is None or sector_draft["key"] != key or (
+        sector_draft["editor_key"] not in state and not sector_draft.pop("pending", False)
+    ):
+        sector_draft = {"key": key, "editor_key": f"{key}_sectors", "rows": data["sectors"], "revision": 0}
+    state["profile_sector_draft"] = sector_draft
+    extended_sectors = None
     with right:
         st.markdown("**Расчётные участки**")
-        sectors = _edit_rows(f"{key}_sectors", data["sectors"], {
+        sectors = _edit_rows(sector_draft["editor_key"], sector_draft["rows"], {
             "name": ("Название", "string"),
             "start_point": ("Начальная точка", "Int64"),
             "end_point": ("Конечная точка", "Int64"),
@@ -212,13 +309,18 @@ def _edit_profile(data: dict, key: str) -> dict:
             "slope": ("Уклон, ‰", "Float64"),
         })
         if len(points) >= 2:
+            if len(sectors) == 1 and sectors[0]["end_point"] is not None:
+                last_point = len(points) - 1
+                if 0 <= sectors[0]["end_point"] < last_point:
+                    extended_sectors = [{**sectors[0], "end_point": last_point}]
+                    sectors = extended_sectors
             try:
                 validate_profile_sectors(sectors, len(points))
             except ValueError as exc:
                 st.warning(str(exc))
 
     with preview:
-        _render_profile_preview(points, sectors)
+        updated_sectors = _edit_sectors_on_chart(points, sectors, sector_draft["editor_key"]) or extended_sectors
 
     probability_section = st.container()
 
@@ -254,6 +356,14 @@ def _edit_profile(data: dict, key: str) -> dict:
 
     with probability_section:
         probabilities, design_index = _edit_probabilities(data, key)
+
+    if updated_sectors is not None:
+        revision = sector_draft["revision"] + 1
+        state["profile_sector_draft"] = {
+            "key": key, "editor_key": f"{key}_{revision}_sectors", "rows": updated_sectors,
+            "revision": revision, "pending": True,
+        }
+        st.rerun()
 
     return {
         "title": title,
