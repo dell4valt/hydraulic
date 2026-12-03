@@ -371,7 +371,7 @@ def _edit_profile(data: dict, key: str) -> dict:
     st.subheader("Точки и расчётные участки")
     st.caption("Индексы точек начинаются с 0. При добавлении или удалении точек проверьте индексы в участках и ситуации.")
     st.caption("Конечная точка каждого участка должна совпадать с начальной точкой следующего.")
-    left, right = st.columns([2, 3])
+    left, right = st.columns([3, 7])
     with left:
         st.markdown("**Точки профиля**")
         points = _edit_rows(f"{key}_points", data["points"], {
@@ -390,10 +390,10 @@ def _edit_profile(data: dict, key: str) -> dict:
         st.markdown("**Расчётные участки**")
         sectors = _edit_rows(sector_draft["editor_key"], sector_draft["rows"], {
             "name": ("Название", "string"),
-            "start_point": ("Начальная точка", "Int64"),
-            "end_point": ("Конечная точка", "Int64"),
             "roughness": ("Шероховатость n", "Float64"),
             "slope": ("Уклон, ‰", "Float64"),
+            "start_point": ("Начальная точка", "Int64"),
+            "end_point": ("Конечная точка", "Int64"),
         })
         if len(points) >= 2:
             if len(sectors) == 1 and sectors[0]["end_point"] is not None:
@@ -504,13 +504,13 @@ def render_profiles() -> None:
     revision = state.get("profile_editor_revision", 0)
     key = f"profile_editor_{state.get('project_generation', 0)}_{profile_id}_{revision}"
     payload = _edit_profile(data, key)
-    if st.button("Сохранить створ", type="primary"):
+    if st.sidebar.button("Сохранить створ", type="primary", width="stretch"):
         try:
             if payload["design_water_level_index"] is None:
                 raise ValueError("Отметьте строку РУВВ в таблице обеспеченностей и расходов.")
             updated = validate_profile_data(payload)
         except ValueError as exc:
-            st.error(f"Не удалось сохранить створ: {exc}")
+            st.sidebar.error(f"Не удалось сохранить створ: {exc}")
         else:
             if draft:
                 add_project_profiles([updated])
@@ -522,10 +522,10 @@ def render_profiles() -> None:
             st.rerun()
 
     if not draft:
-        st.download_button(
+        st.sidebar.download_button(
             "Скачать JSON створа", data=json.dumps(data, ensure_ascii=False, indent=2),
             file_name=f"{sanitize_filename(title) or 'profile'}.json",
-            mime="application/json", on_click="ignore",
+            mime="application/json", on_click="ignore", width="stretch",
         )
 
 

@@ -59,6 +59,7 @@ def test_profile_selects_one_design_water_level_in_probability_table():
     app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
     app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
     click(app, "Новый створ")
+    assert any(button.label == "Сохранить створ" for button in app.sidebar.button)
     edit_profile_table(app, "probability", added_rows=[
         {"label": "0,5", "flow": 1.5}, {"label": "Паводок", "flow": 3},
     ], save=True)
@@ -70,6 +71,7 @@ def test_profile_selects_one_design_water_level_in_probability_table():
     assert list(table.value.columns) == ["label", "flow", "ruvv"]
     assert table.value["ruvv"].tolist() == [False, True, False]
     click(app, "Сохранить створ")
+    assert app.sidebar.get("download_button")[0].proto.label == "Скачать JSON створа"
     saved = app.session_state["project_profiles"][profile_id]
     assert saved["design_water_level_index"] == 1
     assert saved["title"] == "Другой створ"
