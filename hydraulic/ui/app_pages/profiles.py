@@ -220,24 +220,31 @@ def _edit_situation_on_chart(
             for field, kind in (("start_point", "бровка левая"), ("end_point", "бровка правая")):
                 sides.setdefault(row[field], []).append((water, kind))
         existing = {
-            row["point"] for row in borders if (row["type"] or "").strip().lower().startswith("бровка")
+            row["point"]: index for index, row in enumerate(borders)
+            if (row["type"] or "").strip().lower().startswith("бровка")
         }
-        st.caption("Щёлкните по точке профиля или границе ситуации, чтобы поставить или снять бровку.")
+        st.caption("Щёлкните по одной точке или границе, чтобы поставить бровку, развернуть её и затем удалить.")
         point = preview(
-            targets=sorted(valid), border_targets=sorted((sides.keys() | existing) & valid),
+            targets=sorted(valid), border_targets=sorted((sides.keys() | existing.keys()) & valid),
             key=f"{borders_key}_chart_bank",
         )
         if point not in valid:
             return None
-        if point in existing:
+        candidates = sides.get(point, [])
+        kinds = {kind for water, kind in candidates if water} or {kind for _, kind in candidates}
+        initial = next(iter(kinds)) if len(kinds) == 1 else "бровка левая"
+        reverse = "бровка правая" if initial == "бровка левая" else "бровка левая"
+        if point not in existing:
+            return {"borders": [*borders, {"point": point, "type": initial}]}
+        index = existing[point]
+        if borders[index]["type"].strip().lower() == reverse:
             return {"borders": [
                 row for row in borders
                 if row["point"] != point or not (row["type"] or "").strip().lower().startswith("бровка")
             ]}
-        candidates = sides.get(point, [])
-        kinds = {kind for water, kind in candidates if water} or {kind for _, kind in candidates}
-        kind = next(iter(kinds)) if len(kinds) == 1 else "бровка"
-        return {"borders": [*borders, {"point": point, "type": kind}]}
+        updated = borders.copy()
+        updated[index] = {"point": point, "type": reverse}
+        return {"borders": updated}
 
     if mode == "Перенести границы ситуации":
         references = {}
