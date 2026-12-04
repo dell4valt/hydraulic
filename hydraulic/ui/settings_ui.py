@@ -3,6 +3,9 @@
 import streamlit as st
 from matplotlib.colors import to_hex
 
+from hydraulic.longitudinal_graph import longitudinal_level_colors, profile_line_levels
+from hydraulic.project import DEFAULT_SETTINGS, probability_color_key
+
 import hydraulic.config as config
 from hydraulic.ui.project_ui import CALC_LABELS, save_applied_settings
 
@@ -66,8 +69,8 @@ def render_settings_form(key_prefix: str = "cfg_") -> bool:
     }
 
     with st.form(f"{key_prefix}settings_form"):
-        calculation_tab, profile_tab, graphs_tab, report_tab, style_tab = st.tabs(
-            ["Расчёты", "Профиль", "Графики", "Отчёт", "Стили"]
+        calculation_tab, profile_tab, longitudinal_tab, graphs_tab, report_tab, style_tab = st.tabs(
+            ["Расчёты", "Профиль", "Продольный профиль", "Графики", "Отчёт", "Стили"]
         )
         with calculation_tab:
             st.subheader("Параметры гидравлического расчёта")
@@ -204,6 +207,74 @@ def render_settings_form(key_prefix: str = "cfg_") -> bool:
                 help="Число периметров выше урезов воды в режиме отладки.",
                 key=f"{key_prefix}PROFILE_WET_PERIMETER_NUM",
             )
+
+        with longitudinal_tab:
+            longitudinal_flags = {
+                "LONGITUDINAL_WATER_FILL": (
+                    "Заливать воду на продольном профиле",
+                    "Заливка между выбранными линиями дна и уровней воды.",
+                ),
+                "LONGITUDINAL_SHOW_SHEET_NUMBER": (
+                    "Показывать номер листа",
+                    "Добавляет подпись с номером листа на многостраничном чертеже.",
+                ),
+                "LONGITUDINAL_SPLIT_SHEETS": (
+                    "Разбивать продольный профиль на листы",
+                    "Если выключено, все створы и выбранные отметки помещаются на один чертёж.",
+                ),
+            }
+            for name, (label, help_text) in longitudinal_flags.items():
+                st.checkbox(label, value=getattr(config, name), help=help_text, key=f"{key_prefix}{name}")
+
+            sheet_formats = list(config.LONGITUDINAL_SHEET_FORMATS)
+            sheet_format = st.selectbox(
+                "Формат листа", sheet_formats, index=sheet_formats.index(config.LONGITUDINAL_SHEET_FORMAT),
+                help="Применяется при включённой разбивке на листы.",
+                key=f"{key_prefix}LONGITUDINAL_SHEET_FORMAT",
+            )
+            st.markdown("**Цвета линий профиля**")
+            profile_lines = ["Низшее дно", "Урез воды", "РУВВ", "Предельный размыв", "Верхняя граница сооружения"]
+            profile_lines.extend(dict.fromkeys(
+                label for profile in st.session_state["project_profiles"].values()
+                for label, _ in profile_line_levels(profile)
+            ))
+            line_colors = config.LONGITUDINAL_LINE_COLORS.copy()
+            current_colors = longitudinal_level_colors(profile_lines)
+            for start in range(0, len(profile_lines), 5):
+                columns = st.columns(5, gap="small")
+                for col, label, current in zip(columns, profile_lines[start:start + 5], current_colors[start:start + 5]):
+                    picked = col.color_picker(label, current, key=f"{key_prefix}profile_line_color_{label}")
+                    if picked != current:
+                        line_colors[label] = picked
+
+            st.markdown("**Цвета стандартных обеспеченностей**")
+            standard = DEFAULT_SETTINGS["LONGITUDINAL_PROBABILITY_COLORS"]
+            colors = config.LONGITUDINAL_PROBABILITY_COLORS
+            standard_colors = {
+                probability: column.color_picker(
+                    f"{probability} %", to_hex(colors[probability]), key=f"{key_prefix}prob_color_{probability}",
+                )
+                for probability, column in zip(standard, st.columns(len(standard), gap="small"))
+            }
+            st.markdown("**Цвета других обеспеченностей**")
+            existing_colors = [(float(p), to_hex(color)) for p, color in colors.items() if p not in standard]
+            count_key = f"{key_prefix}custom_probability_count"
+            revision_key = f"{key_prefix}custom_probability_revision"
+            count = st.session_state.setdefault(count_key, len(existing_colors))
+            revision = st.session_state.get(revision_key, 0)
+            custom_colors = []
+            for index in range(count):
+                probability, color = existing_colors[index] if index < len(existing_colors) else (None, "#007e69")
+                row_key = f"{key_prefix}custom_probability_{revision}_{index}"
+                value_col, color_col, remove_col = st.columns([2, 1, 2], vertical_alignment="bottom")
+                probability = value_col.number_input(
+                    "Обеспеченность, %", min_value=0.0, max_value=100.0,
+                    value=probability, format="%g", key=f"{row_key}_value",
+                )
+                color = color_col.color_picker("Цвет", value=color, key=f"{row_key}_color")
+                if not remove_col.checkbox("Удалить", key=f"{row_key}_remove"):
+                    custom_colors.append((probability, color))
+            add_color_slot = st.empty()
 
         with graphs_tab:
             st.subheader("Графики и их элементы")
@@ -355,8 +426,29 @@ def render_settings_form(key_prefix: str = "cfg_") -> bool:
                 )
 
         apply = st.form_submit_button("Сохранить настройки", type="primary", width="stretch")
+        with add_color_slot.container():
+            add_color = st.form_submit_button("Добавить цвет")
+
+    if add_color:
+        st.session_state[count_key] = count + 1
+        st.rerun()
 
     if apply:
+        probability_colors = standard_colors.copy()
+        try:
+            for probability, color in custom_colors:
+                key = probability_color_key(probability)
+                if key in probability_colors:
+                    raise ValueError(f"Цвет для обеспеченности {key} % уже указан.")
+                probability_colors[key] = to_hex(color)
+        except ValueError as exc:
+            st.error(str(exc))
+            return False
+        st.session_state[count_key] = len(probability_colors) - len(standard)
+        st.session_state[revision_key] = revision + 1
+        config.LONGITUDINAL_LINE_COLORS = line_colors
+        config.LONGITUDINAL_PROBABILITY_COLORS = probability_colors
+        config.LONGITUDINAL_SHEET_FORMAT = sheet_format
         config.CALC_TYPE = CALC_LABELS.index(chosen_calc) + 1
         config.SHEZI_TYPE = chosen_shezi
         config.OVERFLOW = overflow_value
@@ -368,7 +460,7 @@ def render_settings_form(key_prefix: str = "cfg_") -> bool:
         config.HYDRAULIC_CURVE_SMOOTHING_PRESERVE_INITIAL_POINTS = int(preserve_initial)
         config.HYDRAULIC_CURVE_SMOOTHING_WINDOW = int(smoothing_window)
         config.HYDRAULIC_CURVE_SMOOTHING_STRENGTH = smoothing_strength
-        for tab_options in (profile_flags, graph_flags):
+        for tab_options in (profile_flags, longitudinal_flags, graph_flags):
             for name in tab_options:
                 setattr(config, name, st.session_state[f"{key_prefix}{name}"])
         config.PROFILE_WET_PERIMETER_NUM = st.session_state[f"{key_prefix}PROFILE_WET_PERIMETER_NUM"]

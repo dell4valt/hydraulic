@@ -8,6 +8,19 @@ PROFILE_SECTOR_LABEL = True  # Отображение названия, длин
 PROFILE_SECTOR_FILL = False  # Заливка участков профиля на графике
 PROFILE_SECTOR_BOTTOM_LINE = False  # Цвет линии дна по участкам
 PROFILE_WATER_FILL = True  # Заливка урезов
+LONGITUDINAL_WATER_FILL = True  # Заливка воды на продольном чертеже
+LONGITUDINAL_SHOW_SHEET_NUMBER = True
+LONGITUDINAL_SPLIT_SHEETS = True  # Разбивка продольного чертежа на листы
+LONGITUDINAL_SHEET_FORMATS = {
+    "A4, альбомный": (297, 210),
+    "A4, книжный": (210, 297),
+    "A3, альбомный": (420, 297),
+    "A3, книжный": (297, 420),
+}
+
+LONGITUDINAL_SHEET_FORMAT = "A4, альбомный"
+LONGITUDINAL_LINE_COLORS = {}
+LONGITUDINAL_PROBABILITY_COLORS = {"0.5": "#007e69", "1": "#844a94", "5": "#b76300", "10": "#38597d", "95": "#8d5968"}
 PROFILE_WET_PERIMETER = False  # Отрисовка смоченного периметра (для отладки)
 PROFILE_WET_PERIMETER_NUM = 25  # Количество периметров выше урезов
 PROFILE_EROSION_LIMIT = True  # Отрисовка отметки предельного размыва

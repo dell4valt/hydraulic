@@ -4,9 +4,17 @@ Hydraulic.Morfostvor.
 """
 
 import sys
+from io import BytesIO
 from pathlib import Path
 
 import numpy as np
+from docx import Document
+from docx.enum.section import WD_ORIENT
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.shared import Cm, Mm, Pt
+from PIL import Image
 from pathvalidate import sanitize_filename
 from report.core import Report, set_table_font_size
 
@@ -307,6 +315,63 @@ def generate_morfostvor_report(morfostvor, out_filename, rewrite=False):
     print("    — Удаляем временную папку ... ", end="")
     rmdir(Path(f"{config.TEMP_DIR_NAME}"))
     print("успешно!")
+
+
+def generate_longitudinal_report(project_name: str, sheets: list[bytes]) -> bytes:
+    """Собирает отчёт с листами продольного профиля по одному чертежу на страницу."""
+    document = Document()
+    section = document.sections[0]
+    if config.LONGITUDINAL_SPLIT_SHEETS:
+        width, height = config.LONGITUDINAL_SHEET_FORMATS[config.LONGITUDINAL_SHEET_FORMAT]
+        # Word stores border offsets in whole points. Set text margins relative to the frame.
+        border_offset = Pt(14)
+        section.left_margin = Mm(20) + border_offset
+        section.right_margin = Mm(5) + border_offset
+        section.top_margin = Mm(5) + border_offset
+        section.bottom_margin = Mm(5) + border_offset
+        borders = OxmlElement("w:pgBorders")
+        borders.set(qn("w:offsetFrom"), "text")
+        for edge in ("top", "left", "bottom", "right"):
+            border = OxmlElement(f"w:{edge}")
+            for name, value in (("val", "single"), ("sz", "16"), ("space", "14"), ("color", "000000")):
+                border.set(qn(f"w:{name}"), value)
+            borders.append(border)
+        section._sectPr.insert_element_before(borders, "w:cols", "w:docGrid")
+    else:
+        width, height = 297, 210
+        section.top_margin = section.bottom_margin = Mm(16)
+        section.left_margin = section.right_margin = Mm(16)
+
+    section.orientation = WD_ORIENT.LANDSCAPE if width > height else WD_ORIENT.PORTRAIT
+    section.page_width = Mm(width)
+    section.page_height = Mm(height)
+    normal = document.styles["Normal"]
+    normal.font.name = "Times New Roman"
+    normal.font.size = Pt(12)
+    normal.paragraph_format.space_after = Pt(6)
+
+    content_width = (section.page_width - section.left_margin - section.right_margin) / Cm(1)
+    content_height = (section.page_height - section.top_margin - section.bottom_margin) / Cm(1)
+    for index, image in enumerate(sheets, 1):
+        heading = document.add_paragraph()
+        heading.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        heading.paragraph_format.page_break_before = index > 1
+        heading.paragraph_format.keep_with_next = True
+        heading.add_run(f"Продольный профиль — {project_name}").bold = True
+        with Image.open(BytesIO(image)) as raster:
+            ratio = raster.width / raster.height
+        width = min(content_width, (content_height - 2.5) * ratio)
+        picture = document.add_paragraph()
+        picture.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        picture.paragraph_format.keep_with_next = config.GRAPHICS_TITLES_TEXT
+        picture.add_run().add_picture(BytesIO(image), width=Cm(width))
+        if config.GRAPHICS_TITLES_TEXT:
+            caption = document.add_paragraph(f"Рисунок {index} — Продольный профиль")
+            caption.alignment = WD_ALIGN_PARAGRAPH.CENTER
+
+    output = BytesIO()
+    document.save(output)
+    return output.getvalue()
 
 
 def save_graphic(morfostvor, path):

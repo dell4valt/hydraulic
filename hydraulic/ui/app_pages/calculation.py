@@ -16,7 +16,7 @@ from hydraulic.project import SETTING_RANGES
 from hydraulic.ui.project_ui import (
     CALC_LABELS,
     SIDEBAR_SETTINGS,
-    calculation_signature,
+    profile_calculation_signature,
     sync_sidebar_settings,
 )
 from hydraulic.report import generate_morfostvor_report
@@ -121,7 +121,7 @@ with st.sidebar:
         )
 
 settings = st.session_state["project_settings"]
-calculation_key = calculation_signature([source, settings])
+calculation_key = profile_calculation_signature(source, settings)
 results_by_source = st.session_state.setdefault("calculation_results_by_source", {})
 
 current_result = results_by_source.get(source_key, {})
@@ -244,7 +244,7 @@ if current_result.get("report"):
         )
 
 if all_profiles_clicked or st.session_state.get("all_profiles_report"):
-    all_calculation_key = calculation_signature([list(profiles.items()), settings])
+    all_calculation_key = profile_calculation_signature(list(profiles.items()), settings)
 
 if all_profiles_clicked:
     project_name = sanitize_filename(st.session_state["project_name"]) or "project"

@@ -956,6 +956,35 @@ class GraphQF(GraphCurve):
         self.draw_legend(self.ax)
 
 
+def style_profile_axes(axis, title):
+    """Общее оформление осей поперечного и продольного профилей."""
+    if config.GRAPHICS_TITLES:
+        axis.set_title(title, color=config.COLOR["title_text"], fontsize=config.FONT_SIZE["title"], y=1.1)
+
+    axis.spines[["top", "right"]].set_visible(False)
+    for side in ("left", "bottom"):
+        axis.spines[side].set_linewidth(config.LINE_WIDTH["ax_border"])
+
+    axis.grid(True, which="both")
+    axis.minorticks_on()
+    for which, width, length in (("major", 2, 5), ("minor", 1.5, 3)):
+        axis.tick_params(
+            which=which, direction="out", width=width, length=length,
+            pad=config.PADDING["ax_profile_tick_labels"],
+            labelcolor=config.COLOR["ax_label_text"], labelsize=config.FONT_SIZE[f"ax_{which}"],
+        )
+
+    axis.set_ylabel(
+        f"H, м {config.ALTITUDE_SYSTEM}", color=config.COLOR["ax_label_text"],
+        fontsize=config.FONT_SIZE["ax_label"], fontstyle="italic", rotation="horizontal",
+    )
+    axis.yaxis.set_label_coords(-0.03, 1.03)
+    axis.yaxis.set_major_formatter(matplotlib.ticker.FormatStrFormatter("%.10g"))
+    for which, color in (("major", "ax_grid"), ("minor", "ax_grid_sub")):
+        axis.grid(which=which, color=config.COLOR[color], linestyle=":", linewidth=1, alpha=0.9, zorder=0)
+    axis.set_axisbelow(True)
+
+
 @dataclass
 class GraphProfile(Graph):
     _fig_size = config.PROFILE_SIZE
@@ -1538,117 +1567,23 @@ class GraphProfile(Graph):
                 )
 
     def set_style(self):
-        # Устанавливаем заголовки графиков
-        if config.GRAPHICS_TITLES:
-            self.ax.set_title(
-                self.morfostvor.title,
-                color=config.COLOR["title_text"],
-                fontsize=config.FONT_SIZE["title"],
-                y=1.1,
-            )
-
         self.ax.set_ylim(self._y_lim)
-
-        # Настраиваем границы и толщину линий границ
-        self.ax.spines["top"].set_visible(False)
-        self.ax.spines["right"].set_visible(False)
-        self.ax.spines["left"].set_linewidth(config.LINE_WIDTH["ax_border"])
-        self.ax.spines["bottom"].set_linewidth(config.LINE_WIDTH["ax_border"])
+        style_profile_axes(self.ax, self.morfostvor.title)
+        self.ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda x, pos: get_pk(x)))
 
         self.ax_bottom.spines["top"].set_visible(False)
-        self.ax_bottom.spines["right"].set_linewidth(config.LINE_WIDTH["ax_border"])
-        self.ax_bottom.spines["left"].set_linewidth(config.LINE_WIDTH["ax_border"])
-        self.ax_bottom.spines["bottom"].set_linewidth(config.LINE_WIDTH["ax_border"])
+        for side in ("left", "right", "bottom"):
+            self.ax_bottom.spines[side].set_linewidth(config.LINE_WIDTH["ax_border"])
 
-        # Устанавливаем отступы в графиках
         self.ax.margins(0.025)
         self.ax_top.margins(0.025)
         self.ax_bottom.margins(0.025, 0)
         self.ax_bottom_overlay.margins(0)
+        for axis in (self.ax_top, self.ax_bottom, self.ax_bottom_overlay):
+            axis.patch.set_alpha(0)
+            axis.set_xticks([])
+            axis.set_yticks([])
 
-        # Устанавливаем прозрачность заливки фона
-        self.ax_top.patch.set_alpha(0)
-        self.ax_bottom.patch.set_alpha(0)
-        self.ax_bottom_overlay.patch.set_alpha(0)
-
-        # Включаем отображение сетки
-        self.ax.grid(True, which="both")
-
-        # Включаем отображение второстепенных засечек на осях
-        self.ax.minorticks_on()
-
-        # Устанавливаем параметры засечек на основных осях
-        self.ax.tick_params(
-            which="major",
-            direction="out",
-            width=2,
-            length=5,
-            pad=config.PADDING["ax_profile_tick_labels"],
-            labelcolor=config.COLOR["ax_label_text"],
-            labelsize=config.FONT_SIZE["ax_major"],
-        )
-
-        self.ax.tick_params(
-            which="minor",
-            direction="out",
-            width=1.5,
-            length=3,
-            pad=config.PADDING["ax_profile_tick_labels"],
-            labelcolor=config.COLOR["ax_label_text"],
-            labelsize=config.FONT_SIZE["ax_minor"],
-        )
-
-        # Отключаем засечки и подписи на осях вспомогательных графиков
-        self.ax_bottom.set_xticks([])
-        self.ax_bottom.set_yticks([])
-        self.ax_bottom_overlay.set_xticks([])
-        self.ax_bottom_overlay.set_yticks([])
-        self.ax_top.set_xticks([])
-        self.ax_top.set_yticks([])
-
-        def format_picket(x, pos):
-            """Функция для форматирования значений оси x в пикетаж."""
-            return get_pk(x)
-
-        # Устанавливаем параметры подписей осей
-        self.ax.set_ylabel(
-            f"H, м {config.ALTITUDE_SYSTEM}",
-            color=config.COLOR["ax_label_text"],
-            fontsize=config.FONT_SIZE["ax_label"],
-            fontstyle="italic",
-            rotation="horizontal",
-        )
-
-        # Настраиваем вывод значений оси x в виде пикетажа
-        self.ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(format_picket))
-
-        self.ax.yaxis.set_label_coords(-0.03, 1.03)
-
-        # Устанавливает параметры вывода значений осей
-        self.ax.yaxis.set_major_formatter(matplotlib.ticker.FormatStrFormatter("%.10g"))
-
-        # Настройка параметров отображение сетки
-        self.ax.grid(
-            which="major",
-            color=config.COLOR["ax_grid"],
-            linestyle=":",
-            linewidth=1,
-            alpha=0.9,
-            zorder=0,
-        )
-
-        self.ax.grid(
-            which="minor",
-            color=config.COLOR["ax_grid_sub"],
-            linestyle=":",
-            linewidth=1,
-            alpha=0.9,
-            zorder=0,
-        )
-
-        self.ax.set_axisbelow(True)
-
-        # Установка параметров полей графика
         self.fig.subplots_adjust(left=0.065, bottom=0.02, right=0.88, top=0.9)
 
     def draw_profile_point_lines(self):

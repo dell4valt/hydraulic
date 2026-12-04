@@ -43,7 +43,14 @@ def process_project_menu() -> dict | None:
             state.pop("project_dialog", None)
             st.toast("Проект открыт.")
     elif action == "save" and isinstance(request.get("id"), str):
-        project = Project(state["project_name"], effective_settings(), state["project_profiles"], state["active_profile_id"])
+        profiles = state["project_profiles"]
+        longitudinal = state.get("longitudinal_state", {})
+        selected = longitudinal.get("profiles")
+        project = Project(
+            state["project_name"], effective_settings(), profiles, state["active_profile_id"],
+            longitudinal_profiles=None if selected is None else [key for key in selected if key in profiles],
+            longitudinal_levels=longitudinal.get("levels"),
+        )
         return {"id": request["id"], "filename": _project_filename(), "text": dump_project(project).decode("utf-8")}
     elif action == "error" and isinstance(request.get("message"), str):
         st.error(request["message"])

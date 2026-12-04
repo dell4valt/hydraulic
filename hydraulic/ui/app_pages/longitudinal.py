@@ -1,14 +1,21 @@
 """Построение продольного профиля по створам открытого проекта."""
 
-from math import isfinite
+from io import BytesIO
+from math import isfinite, sqrt
 
 import altair as alt
 import pandas as pd
 import streamlit as st
+from pathvalidate import sanitize_filename
 
+from hydraulic import config
 from hydraulic.lib import station_from_title
+from hydraulic.longitudinal_graph import (
+    LongitudinalStation, longitudinal_level_colors, longitudinal_profile_figures, profile_line_levels,
+)
 from hydraulic.profile_data import make_morfostvor
-from hydraulic.ui.project_ui import calculation_signature
+from hydraulic.report import generate_longitudinal_report
+from hydraulic.ui.project_ui import calculation_signature, profile_calculation_signature
 
 
 BOTTOM = "Низшее дно"
@@ -19,6 +26,7 @@ TOP = "Верхняя граница сооружения"
 DISTANCE = "Расстояние вдоль русла, м"
 ORDER = "№ створа"
 TITLE = "Створ"
+_MAX_DRAWING_PIXELS = 32_000_000
 
 
 def numeric_level(value):
@@ -43,12 +51,7 @@ def source_levels(profile):
         EROSION: profile["erosion_limit"],
         TOP: profile["top_limit"],
     }
-    occurrences = {}
-    for line in profile["top_limits"]:
-        name = line["description"].strip() or "Без названия"
-        occurrences[name] = occurrences.get(name, 0) + 1
-        suffix = f" ({occurrences[name]})" if occurrences[name] > 1 else ""
-        levels[f"Линия «{name}»{suffix}"] = line["elevation"]
+    levels.update(profile_line_levels(profile))
     return levels
 
 
@@ -82,17 +85,69 @@ def render_chart(table, levels, axis):
     chart = alt.Chart(data).mark_line(point=True).encode(
         x=x,
         y=alt.Y(field="Отметка, м", type="quantitative", scale=alt.Scale(zero=False)),
-        color=alt.Color(field="Уровень", type="nominal", sort=levels),
+        color=alt.Color(
+            field="Уровень", type="nominal", sort=levels,
+            scale=alt.Scale(domain=levels, range=longitudinal_level_colors(levels)),
+        ),
         detail=alt.Detail(field="Участок", type="nominal"),
         order=alt.Order(field=axis, type="quantitative"),
         tooltip=[
             alt.Tooltip(field=TITLE, type="nominal"),
             alt.Tooltip(field=axis, type="quantitative"),
             alt.Tooltip(field="Уровень", type="nominal"),
-            alt.Tooltip(field="Отметка, м", type="quantitative", format=".3f"),
+            alt.Tooltip(field="Отметка, м", type="quantitative", format=".2f"),
         ],
     ).properties(height=420)
     st.altair_chart(chart, width="stretch")
+
+
+def render_report_controls(table, levels, settings):
+    st.sidebar.subheader("Чертёж для отчёта")
+    project_name = st.session_state["project_name"]
+    signature = calculation_signature([project_name, table.to_json(orient="split", double_precision=15), settings])
+    has_elevations = bool(levels) and table[levels].notna().any().any()
+    if st.sidebar.button("Подготовить чертёж", disabled=not has_elevations, width="stretch"):
+        with st.spinner("Формируется чертёж продольного профиля…"):
+            stations = [
+                LongitudinalStation(
+                    int(row[ORDER]),
+                    None if pd.isna(row[DISTANCE]) else float(row[DISTANCE]),
+                    {level: float(row[level]) for level in levels},
+                )
+                for row in table.to_dict("records")
+            ]
+            images = []
+            for figure in longitudinal_profile_figures(stations, levels):
+                image = BytesIO()
+                width, height = figure.get_size_inches()
+                dpi = min(config.FIG_DPI, int(sqrt(_MAX_DRAWING_PIXELS / (width * height))))
+                figure.savefig(image, format="png", dpi=max(dpi, 1))
+                images.append(image.getvalue())
+                figure.clear()
+            document = generate_longitudinal_report(project_name, images)
+            state["drawing"] = (signature, images, document)
+
+    drawing = state.get("drawing")
+    if not drawing or drawing[0] != signature:
+        return
+    _, images, document = drawing
+    name = sanitize_filename(project_name) or "project"
+    st.sidebar.download_button(
+        "Скачать отчёт Word", document, file_name=f"{name}_продольный_профиль.docx",
+        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        on_click="ignore",
+    )
+    page = 1
+    if len(images) > 1:
+        page = st.sidebar.selectbox("Лист чертежа", range(1, len(images) + 1), key=f"{prefix}_drawing_page")
+    image = images[page - 1]
+    suffix = f"_{page}" if len(images) > 1 else ""
+    st.sidebar.download_button(
+        "Скачать PNG", image, file_name=f"{name}_продольный_профиль{suffix}.png",
+        mime="image/png", on_click="ignore",
+    )
+    with st.expander("Просмотр чертежа"):
+        st.image(image, width="stretch")
 
 
 def save_selection(widget_key, state_key):
@@ -143,8 +198,9 @@ probabilities = {key: list(probability_series(profiles[key])) for key in row_ids
 calculated_options = [DESIGN, *dict.fromkeys(level for labels in probabilities.values() for level in labels)]
 options = [*dict.fromkeys(level for values in base_levels.values() for level in values), *calculated_options]
 level_key = f"{prefix}_levels"
-if level_key not in st.session_state:
-    st.session_state[level_key] = [level for level in state.get("levels", [BOTTOM, WATERLINE]) if level in options]
+visible_levels = [level for level in state.get("levels", [BOTTOM, WATERLINE]) if level in options]
+if st.session_state.get(level_key) != visible_levels:
+    st.session_state[level_key] = visible_levels
 levels = st.multiselect(
     "Уровни на графике", options, key=level_key,
     on_change=save_selection, args=(level_key, "levels"),
@@ -153,7 +209,7 @@ levels = st.multiselect(
 settings = st.session_state["project_settings"]
 results = state["results"]
 existing_results = st.session_state.get("calculation_results_by_source", {})
-signatures = {key: calculation_signature([profiles[key], settings]) for key in row_ids}
+signatures = {key: profile_calculation_signature(profiles[key], settings) for key in row_ids}
 for key in row_ids:
     existing = existing_results.get(key, {})
     if existing.get("calculation_key") == signatures[key]:
@@ -219,6 +275,8 @@ st.data_editor(
             "Расстояние, м", min_value=0.0, format="%.3f",
             help="Считывается из названия створа. Чтобы вернуть распознанное значение, очистите ячейку.",
         ),
-        **{level: st.column_config.NumberColumn(f"{level}, м", format="%.3f") for level in levels},
+        **{level: st.column_config.NumberColumn(f"{level}, м", format="%.2f") for level in levels},
     },
 )
+
+render_report_controls(table, levels, settings)

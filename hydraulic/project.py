@@ -1,6 +1,7 @@
 """Формат файлов проекта Hydraulic."""
 
 import json
+from math import isfinite
 from base64 import b64decode
 from copy import deepcopy
 from dataclasses import dataclass
@@ -19,13 +20,15 @@ VERSION = 2
 # Эти параметры относятся к запуску программы, а не к данным проекта.
 _RUNTIME_SETTINGS = {
     "SHEZI_TYPE_DEFAULTS", "TEMP_DIR_NAME", "GRAPHICS_DIR_NAME", "FIG_DPI",
-    "PROFILE_SIZE", "DEBUG", "SAVE_REPORT", "PROFILE_SAVE_PICTURES", "CURVE_SAVE_PICTURES",
+    "PROFILE_SIZE", "LONGITUDINAL_SHEET_FORMATS", "DEBUG", "SAVE_REPORT", "PROFILE_SAVE_PICTURES", "CURVE_SAVE_PICTURES",
 }
 DEFAULT_SETTINGS = {
     name: deepcopy(value)
     for name, value in vars(config).items()
     if name.isupper() and name not in _RUNTIME_SETTINGS
 }
+LONGITUDINAL_DRAWING_SETTINGS = ("LONGITUDINAL_WATER_FILL", "LONGITUDINAL_SPLIT_SHEETS", "LONGITUDINAL_SHOW_SHEET_NUMBER", "LONGITUDINAL_SHEET_FORMAT", "LONGITUDINAL_PROBABILITY_COLORS", "LONGITUDINAL_LINE_COLORS")
+
 _SHEZI_TYPES = tuple(config.SHEZI_TYPE_DEFAULTS)
 SETTING_RANGES = {
     "CALC_TYPE": (1, 3),
@@ -50,6 +53,8 @@ class Project:
     settings: dict
     profiles: dict[str, dict]
     selected_profile: str | None = None
+    longitudinal_profiles: list[str] | None = None
+    longitudinal_levels: list[str] | None = None
 
 
 def _validate_setting(value, default, name: str, group: str) -> None:
@@ -58,6 +63,8 @@ def _validate_setting(value, default, name: str, group: str) -> None:
         minimum, maximum = SETTING_RANGES[group]
         valid_type = type(value) is int if type(minimum) is int else type(value) in (int, float)
         valid = valid_type and minimum <= value <= maximum
+    elif group == "LONGITUDINAL_SHEET_FORMAT":
+        valid = valid and value in config.LONGITUDINAL_SHEET_FORMATS
     elif group == "COLOR":
         valid = valid and is_color_like(value)
     elif group == "SHEZI_TYPE":
@@ -66,12 +73,34 @@ def _validate_setting(value, default, name: str, group: str) -> None:
         raise ValueError(f"Недопустимое значение настройки «{name}».")
 
 
+def probability_color_key(value):
+    try:
+        probability = float(str(value).strip().removesuffix("%").replace(",", "."))
+    except ValueError:
+        raise ValueError("Укажите обеспеченность числом от 0 до 100.") from None
+    if not isfinite(probability) or not 0 <= probability <= 100:
+        raise ValueError("Укажите обеспеченность числом от 0 до 100.")
+    return f"{probability:g}"
+
+
 def _validate_settings(settings: object) -> None:
     if not isinstance(settings, dict) or settings.keys() != DEFAULT_SETTINGS.keys():
         raise ValueError("Неверный набор настроек проекта.")
     for name, default in DEFAULT_SETTINGS.items():
         value = settings[name]
-        if isinstance(default, dict):
+        if name == "LONGITUDINAL_LINE_COLORS":
+            if not isinstance(value, dict) or not all(isinstance(label, str) and label for label in value):
+                raise ValueError("Неверный набор цветов линий продольного профиля.")
+            for label, color in value.items():
+                _validate_setting(color, "", label, "COLOR")
+        elif name == "LONGITUDINAL_PROBABILITY_COLORS":
+            if not isinstance(value, dict) or not default.keys() <= value.keys():
+                raise ValueError("Неверный набор цветов обеспеченностей.")
+            for probability, color in value.items():
+                if probability_color_key(probability) != probability:
+                    raise ValueError(f"Некорректный ключ обеспеченности «{probability}».")
+                _validate_setting(color, "", probability, "COLOR")
+        elif isinstance(default, dict):
             if not isinstance(value, dict) or value.keys() != default.keys():
                 raise ValueError(f"Неверный набор настроек «{name}».")
             for key, item in value.items():
@@ -90,6 +119,8 @@ def dump_project(project: Project) -> bytes:
             "settings": project.settings,
             "profiles": [{"id": key, "parameters": data} for key, data in project.profiles.items()],
             "selected_profile": project.selected_profile,
+            "longitudinal_profiles": project.longitudinal_profiles,
+            "longitudinal_levels": project.longitudinal_levels,
         },
         ensure_ascii=False,
         allow_nan=False,
@@ -109,6 +140,9 @@ def load_project(data: bytes) -> Project:
     if type(document.get("version")) is not int or document["version"] not in (1, VERSION):
         raise ValueError("Эта версия формата проекта не поддерживается.")
     settings = document.get("settings")
+    if isinstance(settings, dict):
+        for name in LONGITUDINAL_DRAWING_SETTINGS:
+            settings.setdefault(name, deepcopy(DEFAULT_SETTINGS[name]))
     _validate_settings(settings)
     if document["version"] == 1:
         return _migrate_workbook_project(document, settings)
@@ -132,7 +166,20 @@ def load_project(data: bytes) -> Project:
     selected = document.get("selected_profile")
     if selected is not None and (not isinstance(selected, str) or selected not in profiles):
         raise ValueError("Выбранный створ отсутствует в проекте.")
-    return Project(name, settings, profiles, selected or next(iter(profiles), None))
+    longitudinal = {}
+    for field in ("longitudinal_profiles", "longitudinal_levels"):
+        values = document.get(field)
+        if values is not None and (
+            not isinstance(values, list) or not all(isinstance(value, str) and value for value in values)
+        ):
+            raise ValueError("Неверный выбор створов или уровней продольного профиля.")
+        longitudinal[field] = None if values is None else list(dict.fromkeys(values))
+
+    if longitudinal["longitudinal_profiles"] is not None:
+        longitudinal["longitudinal_profiles"] = [
+            key for key in longitudinal["longitudinal_profiles"] if key in profiles
+        ]
+    return Project(name, settings, profiles, selected or next(iter(profiles), None), **longitudinal)
 
 
 def _migrate_workbook_project(document: dict, settings: dict) -> Project:

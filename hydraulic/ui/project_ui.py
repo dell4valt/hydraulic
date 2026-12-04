@@ -12,7 +12,7 @@ import streamlit as st
 
 from hydraulic import config
 from hydraulic.profile_data import read_excel_profiles, validate_profile_data
-from hydraulic.project import DEFAULT_SETTINGS, Project
+from hydraulic.project import DEFAULT_SETTINGS, LONGITUDINAL_DRAWING_SETTINGS, Project
 
 
 CALC_LABELS = ["Вода", "Водокаменный селевой поток", "Грязекаменный селевой поток"]
@@ -39,6 +39,11 @@ _CALCULATION_STATE_KEYS = (
 
 def calculation_signature(data) -> str:
     return hashlib.sha256(json.dumps(data, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+
+def profile_calculation_signature(data, settings: dict) -> str:
+    profile_settings = {name: value for name, value in settings.items() if name not in LONGITUDINAL_DRAWING_SETTINGS}
+    return calculation_signature([data, profile_settings])
 
 
 def sync_sidebar_settings(settings: dict, *, replace: bool = False) -> None:
@@ -135,6 +140,12 @@ def replace_project(project: Project) -> None:
     state["project_name"] = project.name
     state["project_profiles"] = project.profiles
     state["active_profile_id"] = project.selected_profile
+    longitudinal = {"stations": {}, "results": {}}
+    if project.longitudinal_profiles is not None:
+        longitudinal["profiles"] = project.longitudinal_profiles.copy()
+    if project.longitudinal_levels is not None:
+        longitudinal["levels"] = project.longitudinal_levels.copy()
+    state["longitudinal_state"] = longitudinal
     state["project_generation"] = state.get("project_generation", 0) + 1
 
 
