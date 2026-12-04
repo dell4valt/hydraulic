@@ -908,7 +908,13 @@ def render_profiles() -> None:
     revision = state.get("profile_editor_revision", 0)
     key = f"profile_editor_{state.get('project_generation', 0)}_{profile_id}_{revision}"
     payload = _edit_profile(data, key)
-    if st.sidebar.button("Сохранить створ", type="primary", width="stretch"):
+    baseline = {
+        **data,
+        "dh": round(data["dh"]),
+        "probability": [[_number_or_text(str(label)), flow] for label, flow in data["probability"]],
+    }
+    has_changes = draft or payload != baseline
+    if st.sidebar.button("Сохранить створ", type="primary", width="stretch", disabled=not has_changes):
         try:
             _save_profile(payload, profile_id)
         except ValueError as exc:
@@ -918,12 +924,7 @@ def render_profiles() -> None:
 
     render_profile_json_links(None if draft else data)
     if action := state.get("profile_leave_action"):
-        baseline = {
-            **data,
-            "dh": round(data["dh"]),
-            "probability": [[_number_or_text(str(label)), flow] for label, flow in data["probability"]],
-        }
-        if draft or payload != baseline:
+        if has_changes:
             _confirm_profile_leave(action, payload, profile_id)
         else:
             _cancel_profile_navigation()
