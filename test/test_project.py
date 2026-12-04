@@ -160,6 +160,7 @@ def test_profile_edits_points_on_chart_and_preserves_references():
     app.segmented_control[1].set_value("Добавить точку").run()
     chart = app.get("vega_lite_chart")[0]
     assert json.loads(chart.proto.spec)["usermeta"]["embedOptions"]["renderer"] == "svg"
+    frame = next(item for item in app.get("bidi_component") if item.proto.component_name.endswith("hydraulic_profile_chart_view"))
     component = next(item for item in app.get("bidi_component") if item.proto.component_name.endswith("hydraulic_profile_point_click"))
     widgets = app._tree.get_widget_states()
     trigger = widgets.widgets.add(id=_make_trigger_id(component.proto.id, "events"))
@@ -167,6 +168,8 @@ def test_profile_edits_points_on_chart_and_preserves_references():
     app._run(widgets)
     assert not app.exception
     assert table("points")["x"].tolist() == [0, 3, 6, 10]
+    assert app.get("vega_lite_chart")[0].proto.id == chart.proto.id
+    assert any(item.proto.id == frame.proto.id for item in app.get("bidi_component"))
     assert table("points").iloc[1]["y"] == 1.1
     assert table("sectors")["end_point"].tolist() == [3]
     assert table("situation")["start_point"].tolist() == [2]
@@ -552,9 +555,38 @@ def test_project_restores_native_profiles_and_settings_without_excel():
     assert reopened.selectbox(key="profile_select").value == manual_id
     assert reopened.slider(key="sidebar_smoothing_window").value == 35
 
+    def assert_source_preview():
+        chart, = reopened.get("vega_lite_chart")
+        datasets = {dataset.name: open_stream(dataset.data.data).read_all().to_pylist() for dataset in chart.proto.datasets}
+        assert [[point["x"], point["y"]] for point in datasets["profile_points"]] == manual["points"]
+        assert datasets["sector_labels"][0]["name"] == "Русло"
+        assert datasets["situation_labels"][0]["type"] == "луг"
+        assert list(chart.proto.selection_mode) == ["profile_zoom"]
+
+    assert_source_preview()
+    reopened.session_state["calculation_result_tabs"] = "Графики"
+    reopened.run()
+    assert_source_preview()
+    reopened.session_state["calculation_result_tabs"] = "Исходные данные"
+    reopened.run()
+    assert_source_preview()
+    reopened.session_state["calculation_result_tabs"] = "Обзор"
+    reopened.run()
+
     click(reopened, "Рассчитать текущий профиль")
     assert not reopened.error
+    assert not reopened.get("vega_lite_chart")
     assert not next(button for button in reopened.button if button.label == "Создать отчёт по текущему профилю").disabled
+    reopened.session_state["calculation_result_tabs"] = "Графики"
+    reopened.run()
+    assert not reopened.get("vega_lite_chart")
+    assert {"#### Поперечный профиль", "#### Гидравлическая кривая Q(H)", "#### Расход и скорость Q(V)",
+            "#### Расход, площадь и скорость от уровня"} <= {element.value for element in reopened.markdown}
+    reopened.session_state["calculation_result_tabs"] = "Исходные данные"
+    reopened.run()
+    assert_source_preview()
+    reopened.session_state["calculation_result_tabs"] = "Обзор"
+    reopened.run()
     click(reopened, "Рассчитать все профили и создать отчёт")
     assert not reopened.error, [error.value for error in reopened.error]
     report = Document(io.BytesIO(reopened.session_state["all_profiles_report"]))
