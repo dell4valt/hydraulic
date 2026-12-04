@@ -32,6 +32,7 @@ _SITUATION_MODE_ICONS = {
     "Изменить тип ситуации": "edit",
     "Перенести границы ситуации": "swap_horiz",
     "Удалить участок ситуации": "delete",
+    "Бровка": "flag",
 }
 _POINT_MODE_ICONS = {
     "Просмотр точек": "visibility",
@@ -179,8 +180,9 @@ def _edit_probabilities(data: dict, key: str) -> tuple[list, int | None]:
 
 
 def _edit_situation_on_chart(
-    preview, points: list[dict], situation: list[dict], key: str, view_key: str, toolbar,
-) -> list[dict] | None:
+    preview, points: list[dict], situation: list[dict], borders: list[dict],
+    key: str, borders_key: str, view_key: str, toolbar,
+) -> dict | None:
     options = list(_SITUATION_MODE_ICONS)
     occupied = [
         index for index, row in enumerate(situation)
@@ -188,7 +190,7 @@ def _edit_situation_on_chart(
         and 0 <= row["start_point"] < row["end_point"] < len(points)
     ]
     if not occupied:
-        options = options[:2]
+        options = [*options[:2], "Бровка"]
     with toolbar.container(
         key="chart_situation_toolbar", horizontal=True, vertical_alignment="bottom", width="content",
     ):
@@ -210,6 +212,33 @@ def _edit_situation_on_chart(
         index for index, point in enumerate(points)
         if all(value is not None and isfinite(value) for value in (point["x"], point["y"]))
     }
+    if mode == "Бровка":
+        sides = {}
+        for index in occupied:
+            row = situation[index]
+            water = row["type"].strip().lower() in SituationSector.CATEGORIES["water"]
+            for field, kind in (("start_point", "бровка левая"), ("end_point", "бровка правая")):
+                sides.setdefault(row[field], []).append((water, kind))
+        existing = {
+            row["point"] for row in borders if (row["type"] or "").strip().lower().startswith("бровка")
+        }
+        st.caption("Щёлкните по точке профиля или границе ситуации, чтобы поставить или снять бровку.")
+        point = preview(
+            targets=sorted(valid), border_targets=sorted((sides.keys() | existing) & valid),
+            key=f"{borders_key}_chart_bank",
+        )
+        if point not in valid:
+            return None
+        if point in existing:
+            return {"borders": [
+                row for row in borders
+                if row["point"] != point or not (row["type"] or "").strip().lower().startswith("бровка")
+            ]}
+        candidates = sides.get(point, [])
+        kinds = {kind for water, kind in candidates if water} or {kind for _, kind in candidates}
+        kind = next(iter(kinds)) if len(kinds) == 1 else "бровка"
+        return {"borders": [*borders, {"point": point, "type": kind}]}
+
     if mode == "Перенести границы ситуации":
         references = {}
         for index in occupied:
@@ -234,7 +263,7 @@ def _edit_situation_on_chart(
         updated = [row.copy() for row in situation]
         for index, field, _, _ in references[origin]:
             updated[index][field] = point
-        return updated
+        return {"situation": updated}
 
     type_options = sorted(
         {label for labels in SituationSector.CATEGORIES.values() for label in labels}
@@ -275,12 +304,12 @@ def _edit_situation_on_chart(
     if action is None or not ready:
         return None
     if mode == options[1]:
-        return [*situation, {"type": kind, "start_point": bounds[0], "end_point": bounds[1]}]
+        return {"situation": [*situation, {"type": kind, "start_point": bounds[0], "end_point": bounds[1]}]}
     if mode == "Удалить участок ситуации":
-        return [row for index, row in enumerate(situation) if index != selected]
+        return {"situation": [row for index, row in enumerate(situation) if index != selected]}
     updated = situation.copy()
     updated[selected] = {**updated[selected], "type": kind}
-    return updated
+    return {"situation": updated}
 
 
 def _edit_points_on_chart(preview, points, sectors, situation, borders, key, view_key, toolbar) -> dict | None:
@@ -354,7 +383,7 @@ def _edit_points_on_chart(preview, points, sectors, situation, borders, key, vie
 
 def _edit_profile_on_chart(
     points: list[dict], sectors: list[dict], situation: list[dict], borders: list[dict],
-    key: str, situation_key: str, points_key: str, view_key: str,
+    key: str, situation_key: str, points_key: str, borders_key: str, view_key: str,
 ) -> dict | None:
     st.subheader("Поперечный профиль")
     preview = partial(render_profile_preview, points, sectors, situation, borders, view_key=view_key)
@@ -365,8 +394,7 @@ def _edit_profile_on_chart(
         required=True, wrap=True, key=f"{view_key}_chart_edit_scope",
     )
     if scope == "Ситуация":
-        updated = _edit_situation_on_chart(preview, points, situation, situation_key, view_key, toolbar)
-        return {"situation": updated} if updated is not None else None
+        return _edit_situation_on_chart(preview, points, situation, borders, situation_key, borders_key, view_key, toolbar)
     if scope == "Точки профиля":
         return _edit_points_on_chart(preview, points, sectors, situation, borders, points_key, view_key, toolbar)
 
@@ -563,7 +591,8 @@ def _edit_profile(data: dict, key: str) -> dict:
     with preview:
         chart_edit = _edit_profile_on_chart(
             points, sectors, situation, borders,
-            sector_draft["editor_key"], situation_draft["editor_key"], point_draft["editor_key"], key,
+            sector_draft["editor_key"], situation_draft["editor_key"],
+            point_draft["editor_key"], border_draft["editor_key"], key,
         )
 
     with probability_section:

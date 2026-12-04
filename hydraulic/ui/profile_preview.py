@@ -14,7 +14,7 @@ def render_profile_preview(
     points: list[dict], sectors: list[dict], situation: list[dict], borders: list[dict], *,
     key: str, view_key: str, targets=(), select_sector=False, drag_targets: dict[int, list[int]] | None = None,
     select_situation=False, select_multiple=False, drag_below=False,
-    drag_points=False, insert_points=False,
+    drag_points=False, insert_points=False, border_targets=(),
 ) -> int | tuple[int, int] | tuple[int, float, float] | list[int] | None:
     plot_points = [
         {"index": index, **point}
@@ -150,15 +150,25 @@ def render_profile_preview(
     )
     layers.extend(situation_overlays)
     if targets:
+        hit_filter = {"filter": {"field": "index", "oneOf": list(targets)}}
+        click_targets = "@sector_selection_points_marks:click"
+        if border_targets:
+            layers.append({
+                "name": "situation_border_hit",
+                "transform": [{"filter": {"field": "index", "oneOf": list(border_targets)}}],
+                "mark": {"type": "rule", "clip": True, "strokeWidth": 12, "strokeOpacity": 0, "cursor": "pointer"},
+                "encoding": {"y2": {"value": "height"}, "tooltip": coordinates},
+            })
+            click_targets += ", @situation_border_hit_marks:click"
         layers.append({
             "name": "sector_selection_points",
             "mark": {"type": "point", "filled": True, "size": 110, "clip": True, "cursor": "pointer"},
-            "transform": [{"filter": {"field": "index", "oneOf": list(targets)}}],
+            "transform": [hit_filter],
             "params": [{
                 "name": "sector_point",
                 "select": {
                     "type": "point", "fields": ["index"], "toggle": "true" if select_multiple else False,
-                    "on": "@sector_selection_points_marks:click",
+                    "on": click_targets,
                 },
             }],
             "encoding": {

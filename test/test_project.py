@@ -131,6 +131,9 @@ def test_profile_preview_shows_situation_below_profile():
     ]
     assert spec["layer"][-1]["mark"]["color"] == "#1e90ff"
     assert {marker["direction"] for marker in datasets["situation_markers"]} == {"left"}
+    markers = next(layer for layer in spec["layer"] if layer.get("data", {}).get("name") == "situation_markers")
+    assert markers["encoding"]["shape"]["scale"]["range"] == ["M0,-1L-1.5,0L0,1Z", "M0,-1L1.5,0L0,1Z"]
+    assert len(datasets["situation_markers"]) == 9
     assert not app.session_state["project_profiles"]
 
 
@@ -268,6 +271,22 @@ def test_profile_edits_situation_on_chart():
     assert app.session_state["project_profiles"][profile_id]["situation"] == [
         {"type": "луг", "start_point": 0, "end_point": 2},
     ]
+
+    mode("Бровка")
+    click_boundary = {"sector_point": [{"index": 2}]}
+    select(click_boundary)
+    borders = next(frame.value for frame in app.dataframe if frame.proto.id.endswith("_borders"))
+    assert borders.to_dict("records") == [{"type": "бровка правая", "point": 2}]
+    select(click_boundary)
+    borders = next(frame.value for frame in app.dataframe if frame.proto.id.endswith("_borders"))
+    assert borders.empty
+    click_inner_point = {"sector_point": [{"index": 1}]}
+    select(click_inner_point)
+    borders = next(frame.value for frame in app.dataframe if frame.proto.id.endswith("_borders"))
+    assert borders.to_dict("records") == [{"type": "бровка", "point": 1}]
+    select(click_inner_point)
+    borders = next(frame.value for frame in app.dataframe if frame.proto.id.endswith("_borders"))
+    assert borders.empty
 
     mode("Удалить участок ситуации")
     select({"situation_section": [{"section": 1}]})

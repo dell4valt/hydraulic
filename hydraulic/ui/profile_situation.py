@@ -6,6 +6,11 @@ from hydraulic import config
 from hydraulic.models import SituationBorder, SituationSector
 
 
+# Основание каждого треугольника лежит на линии бровки, как на расчётном профиле.
+_BORDER_MARKER_SHAPES = ["M0,-1L-1.5,0L0,1Z", "M0,-1L1.5,0L0,1Z"]
+_BORDER_MARKER_LIMIT = 9
+
+
 def situation_layers(
     points: dict[int, dict], sections: list[dict], borders: list[dict], *, select_section: bool = False,
 ) -> tuple[dict, list, list]:
@@ -94,8 +99,8 @@ def situation_layers(
         point = {**points[border.point], "type": border.type}
         special_edges.append(point)
         markers.extend(
-            {**point, "direction": border.marker_direction(), "position": position}
-            for position in (0.15, 0.33, 0.51, 0.69, 0.87)
+            {**point, "direction": border.marker_direction(), "marker_index": index}
+            for index in range(_BORDER_MARKER_LIMIT)
         )
     if special_edges:
         datasets.update(situation_special_edges=special_edges, situation_markers=markers)
@@ -107,12 +112,22 @@ def situation_layers(
             },
             {
                 "data": {"name": "situation_markers"},
-                "mark": {"type": "point", "clip": True, "filled": True, "color": border_color, "size": 36},
+                "transform": [
+                    {"calculate": "clamp(scale('y', datum.y), 0, height)", "as": "edge_top"},
+                    {
+                        "calculate": f"min({_BORDER_MARKER_LIMIT}, floor((height - datum.edge_top) / 12))",
+                        "as": "marker_count",
+                    },
+                    {"filter": "datum.marker_index < datum.marker_count"},
+                ],
+                "mark": {"type": "point", "clip": True, "filled": True, "color": border_color, "size": 64},
                 "encoding": {
-                    "y": {"value": {"expr": "scale('y', datum.y) + (height - scale('y', datum.y)) * datum.position"}},
+                    "y": {"value": {"expr": (
+                        "datum.edge_top + (height - datum.edge_top) * (datum.marker_index + 0.5) / datum.marker_count"
+                    )}},
                     "shape": {
                         "field": "direction", "type": "nominal", "legend": None,
-                        "scale": {"domain": ["left", "right"], "range": ["triangle-left", "triangle-right"]},
+                        "scale": {"domain": ["left", "right"], "range": _BORDER_MARKER_SHAPES},
                     },
                     "tooltip": tooltip,
                 },
