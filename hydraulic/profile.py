@@ -259,6 +259,7 @@ class Morfostvor:
     erosion_limit_coord: list = field(default_factory=list)
     top_limit: float = 0
     top_limit_description: str = ""
+    top_limits: list = field(default_factory=list)
 
     probability: list = field(default_factory=list)
     design_water_level_index: int = 0
@@ -828,6 +829,8 @@ class Morfostvor:
         # Отрисовка верхней границы сооружения
         if self.top_limit:
             self.fig_profile.draw_top_limit(self.top_limit, text=self.top_limit_description)
+        for line in self.top_limits:
+            self.fig_profile.draw_top_limit(line["elevation"], line["start_x"], line["end_x"], line["description"])
 
         # Отрисовка границы предельного размыва профиля
         if self.erosion_limit and len(self.erosion_limit_coord) == 2:

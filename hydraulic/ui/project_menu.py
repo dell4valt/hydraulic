@@ -41,7 +41,11 @@ button:focus-visible { outline: 2px solid var(--st-primary-color); }
   align-items: center;
   gap: 0.45rem;
   padding: 0.25rem 0.4rem;
+  line-height: 1.5;
   white-space: nowrap;
+}
+.project-menu:hover {
+  background: color-mix(in srgb, currentColor 8%, transparent);
 }
 .chevron {
   width: 0.38rem;

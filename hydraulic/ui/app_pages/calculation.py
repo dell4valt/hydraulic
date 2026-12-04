@@ -8,7 +8,6 @@ import tempfile
 import time
 from pathlib import Path
 
-import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
 from pathvalidate import sanitize_filename
@@ -19,6 +18,7 @@ from hydraulic.project import SETTING_RANGES
 from hydraulic.ui.project_ui import CALC_LABELS, SIDEBAR_SETTINGS, sync_sidebar_settings
 from hydraulic.report import generate_morfostvor_report
 from hydraulic.report_lib import insert_summary_QV_tables
+from hydraulic.ui.profile_preview import render_profile_preview
 
 
 def parameter_signature() -> tuple[object, ...]:
@@ -30,21 +30,6 @@ def calculation_signature(data) -> str:
     return hashlib.sha256(json.dumps(data, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
-def render_profile(points: pd.DataFrame) -> None:
-    """Рисует поперечный профиль по исходным координатам."""
-    fig, ax = plt.subplots(figsize=(10, 4.2))
-    ax.fill_between(points["Пикетаж"], points["Отметка"], points["Отметка"].min(), color="#b9e5f5", alpha=0.55)
-    ax.plot(points["Пикетаж"], points["Отметка"], color="#126782", linewidth=2)
-    ax.scatter(points["Пикетаж"], points["Отметка"], color="#126782", s=15, zorder=3)
-    ax.set_xlabel("Пикетаж, м")
-    ax.set_ylabel("Отметка, м")
-    ax.grid(True, color="#dce5e9", linewidth=0.7)
-    ax.spines[["top", "right"]].set_visible(False)
-    fig.tight_layout()
-    st.pyplot(fig, use_container_width=True)
-    plt.close(fig)
-
-
 profiles = st.session_state["project_profiles"]
 source_key = st.session_state["active_profile_id"]
 if source_key is None:
@@ -54,6 +39,16 @@ if source_key is None:
 source = profiles[source_key]
 profile_name = source["title"]
 points = pd.DataFrame(source["points"], columns=["Пикетаж", "Отметка"])
+
+
+def render_source_preview(section: str) -> None:
+    key = f"calculation_{section}_{source_key}"
+    render_profile_preview(
+        [{"x": x, "y": y} for x, y in source["points"]],
+        source["sectors"], source["situation"], source["situation_borders"],
+        key=key, view_key=key, top_limits=source["top_limits"],
+    )
+
 
 with st.sidebar:
     sync_sidebar_settings(st.session_state["project_settings"])
@@ -386,7 +381,7 @@ if overview_tab.open:
             st.info("Настройте расчёт слева и нажмите «Рассчитать текущий профиль», чтобы построить dashboard.")
             with st.container(border=True, key=f"overview_profile_{source_key[:16]}"):
                 st.markdown("#### Поперечный профиль")
-                render_profile(points)
+                render_source_preview("overview")
 
 if charts_tab.open:
     with charts_tab:
@@ -407,7 +402,7 @@ if charts_tab.open:
                 st.info("Расчётные графики появятся после расчёта профиля.")
                 with st.container(border=True):
                     st.markdown(f"#### Поперечный профиль выбранного створа: {profile_name}")
-                    render_profile(points)
+                    render_source_preview("charts")
 
 if tables_tab.open:
     with tables_tab:
@@ -439,7 +434,7 @@ if source_tab.open:
     with source_tab:
         st.caption(f"Створ: {profile_name}")
         with st.container(border=True):
-            render_profile(points)
+            render_source_preview("source")
         st.markdown("#### Координаты профиля")
         st.dataframe(points, hide_index=True)
         st.markdown("#### Расчётные участки")

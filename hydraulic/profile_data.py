@@ -21,6 +21,7 @@ OPTIONAL_FIELDS = {
     "erosion_limit_coord": [],
     "top_limit": None,
     "top_limit_description": "",
+    "top_limits": [],
     "situation": [],
     "situation_borders": [],
 }
@@ -48,6 +49,14 @@ def validate_profile_data(data: object) -> dict:
     for key in ("erosion_limit", "top_limit"):
         if data[key] is not None and not is_number(data[key]):
             raise ValueError(f"Поле «{key}» должно быть числом или null.")
+    top_limits = data["top_limits"]
+    if not isinstance(top_limits, list) or any(
+        not isinstance(line, dict) or line.keys() != {"elevation", "start_x", "end_x", "description"}
+        or not all(is_number(line[key]) for key in ("elevation", "start_x", "end_x"))
+        or line["start_x"] >= line["end_x"] or not isinstance(line["description"], str)
+        for line in top_limits
+    ):
+        raise ValueError("Для каждой произвольной линии укажите отметку и два пикетажа в порядке возрастания.")
     limits = data["erosion_limit_coord"]
     if not isinstance(limits, list) or len(limits) not in (0, 2, 4) or not all(map(is_number, limits)):
         raise ValueError("Для границ размыва укажите 0, 2 или 4 координаты.")
@@ -97,6 +106,7 @@ def make_morfostvor(data: dict) -> Morfostvor:
         erosion_limit=source["erosion_limit"] or 0,
         erosion_limit_coord=source["erosion_limit_coord"], top_limit=source["top_limit"] or 0,
         top_limit_description=source["top_limit_description"], ele_min=min(y), ele_max=max(y),
+        top_limits=source["top_limits"],
         probability=source["probability"], design_water_level_index=source["design_water_level_index"],
     )
     for number, item in enumerate(source["sectors"], 1):
