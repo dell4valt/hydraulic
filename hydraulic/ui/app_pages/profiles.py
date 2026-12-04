@@ -33,8 +33,8 @@ _SITUATION_MODE_ICONS = {
     "Бровка": "flag",
 }
 _POINT_MODE_ICONS = {
-    "Переместить точку": "open_with",
     "Добавить точку": "add",
+    "Переместить точку": "open_with",
     "Удалить точки": "delete",
 }
 _SECTOR_TOOLBAR_STYLE = """
@@ -471,7 +471,7 @@ def _edit_profile_on_chart(
 
     if mode == "Изменить участок":
         st.caption("Выберите заливку расчётного участка на графике.")
-        selected = preview(select_sector=True, key=f"{view_key}_chart_sector_edit")
+        selected = preview(select_sector=True, highlight_sectors=True, key=f"{view_key}_chart_sector_edit")
         if not is_index(selected, len(sectors)):
             return None
 
@@ -501,7 +501,7 @@ def _edit_profile_on_chart(
         st.caption(
             "Выберите заливку участка. Его диапазон перейдёт к участку слева, а при удалении первого — к участку справа."
         )
-        selected = preview(select_sector=True, key=f"{key}_chart_delete")
+        selected = preview(select_sector=True, highlight_sectors=True, key=f"{key}_chart_delete")
         if type(selected) is not int or not 0 <= selected < len(sectors):
             selected = None
         label = f"Удалить «{sectors[selected]['name']}»" if selected is not None else "Подтвердить удаление"
@@ -532,7 +532,7 @@ def _edit_profile_on_chart(
             if origin in valid_points and len(candidates) > 1:
                 drag_targets[origin] = candidates
         st.caption("Наведите на участок и перетащите его подсвеченную границу к нужной точке профиля.")
-        move = preview(drag_targets=drag_targets, key=f"{key}_chart_move")
+        move = preview(drag_targets=drag_targets, highlight_sectors=True, key=f"{key}_chart_move")
         if not drag_targets:
             st.caption("Нет границ, которые можно перенести.")
         if move is None:
@@ -546,7 +546,7 @@ def _edit_profile_on_chart(
     targets = {index for sector in sectors for index in range(sector["start_point"] + 1, sector["end_point"])}
     st.caption("Выберите точку внутри участка. Она станет общей границей двух участков.")
     targets = sorted(targets & valid_points)
-    point = preview(targets=targets, key=f"{key}_chart_add")
+    point = preview(targets=targets, highlight_sectors=True, key=f"{key}_chart_add")
     if point not in targets:
         point = None
     if not targets:

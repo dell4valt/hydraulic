@@ -581,10 +581,8 @@ def test_profile_preview_shows_edited_sector_boundaries():
     assert background["mark"]["type"] == "area"
     assert background["encoding"]["order"] == {"value": None}
     assert background["encoding"]["y2"] == {"value": 0}
-    assert background["encoding"]["opacity"] == {
-        "condition": {"param": "hovered_sector", "empty": False, "value": 0.11},
-        "value": 0.06,
-    }
+    assert background["encoding"]["opacity"] == {"value": 0.06}
+    assert "params" not in background
     assert [field["field"] for field in background["encoding"]["tooltip"]] == [
         "sector", "roughness", "slope",
     ]
@@ -597,7 +595,13 @@ def test_profile_preview_shows_edited_sector_boundaries():
     assert labels["encoding"]["text"]["field"] == "name"
     assert labels["encoding"]["color"] == colored["encoding"]["color"]
     assert labels["encoding"]["y"] == {"value": 13}
-    highlight = next(layer for layer in spec["layer"] if layer["mark"]["type"] == "rule")
+    assert not any(layer["mark"]["type"] == "rule" for layer in spec["layer"])
+    app.segmented_control[1].set_value("Добавить участок").run()
+    edit_spec = json.loads(app.get("vega_lite_chart")[0].proto.spec)
+    assert {"param": "hovered_sector", "empty": False, "value": 0.11} in (
+        edit_spec["layer"][0]["encoding"]["opacity"]["condition"]
+    )
+    highlight = next(layer for layer in edit_spec["layer"] if layer["mark"]["type"] == "rule")
     assert highlight["mark"]["type"] == "rule"
     assert highlight["encoding"]["color"] == colored["encoding"]["color"]
     assert "y" not in highlight["encoding"]
@@ -607,8 +611,11 @@ def test_profile_preview_shows_edited_sector_boundaries():
     dataset = next(dataset for dataset in chart.proto.datasets if dataset.name == colored["data"]["name"])
     points = open_stream(dataset.data.data).read_all().to_pylist()
     label_data = next(dataset for dataset in chart.proto.datasets if dataset.name == "sector_labels")
-    assert [(row["name"], row["x"]) for row in open_stream(label_data.data.data).read_all().to_pylist()] == [
-        ("Русло", 2.5), ("Пойма", 7.5),
+    assert [
+        (row["name"], row["x"], row["width_label"])
+        for row in open_stream(label_data.data.data).read_all().to_pylist()
+    ] == [
+        ("Русло", 2.5, "5,0 м"), ("Пойма", 7.5, "5,0 м"),
     ]
     assert [(point["sector"], point["index"]) for point in points] == [
         ("1. Русло", 0), ("1. Русло", 1), ("2. Пойма", 1), ("2. Пойма", 2),
