@@ -115,6 +115,69 @@ def test_profile_json_link_imports_into_empty_project():
     assert not app.sidebar.error
 
 
+def test_leaving_profile_prompts_only_for_unsaved_changes():
+    app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
+    app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
+    click(app, "Новый створ")
+    click(app, "Настройки")
+    assert app.get("dialog")
+    click(app, "Сохранить")
+    profile_id = app.session_state["active_profile_id"]
+    assert app.session_state["project_profiles"][profile_id]["title"] == "Новый створ"
+    assert not app.get("dialog")
+
+    app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
+    next(field for field in app.text_input if field.label == "Название створа").set_value("Правка")
+    click(app, "Настройки")
+    assert app.get("dialog")
+    click(app, "Продолжить без сохранения")
+    assert not app.get("dialog")
+
+    app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
+    assert next(field for field in app.text_input if field.label == "Название створа").value == "Новый створ"
+    click(app, "Настройки")
+    assert not app.get("dialog")
+
+
+def test_leaving_profile_with_invalid_edits_keeps_the_dialog_open():
+    app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
+    app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
+    click(app, "Новый створ")
+    edit_profile_table(app, "probability", edited_rows={0: {"ruvv": False}})
+    click(app, "Настройки")
+    click(app, "Сохранить")
+    assert app.get("dialog")
+    assert "Отметьте строку РУВВ" in app.error[0].value
+    click(app, "Продолжить без сохранения")
+    assert not app.get("dialog")
+    assert not app.session_state.get("new_profile_draft")
+    assert not app.session_state["project_profiles"]
+
+
+@pytest.mark.parametrize("confirm, expected_title", [
+    ("Сохранить", "Правка"),
+    ("Продолжить без сохранения", "Новый створ"),
+])
+def test_new_profile_prompts_before_replacing_unsaved_edits(confirm, expected_title):
+    app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
+    app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
+    click(app, "Новый створ")
+    assert not app.get("dialog")
+    click(app, "Сохранить створ")
+    profile_id = app.session_state["active_profile_id"]
+
+    next(field for field in app.text_input if field.label == "Название створа").set_value("Правка")
+    click(app, "Новый створ")
+    assert app.get("dialog")
+    assert not app.session_state.get("new_profile_draft")
+    click(app, confirm)
+
+    assert not app.get("dialog")
+    assert app.session_state["new_profile_draft"]
+    assert app.session_state["project_profiles"][profile_id]["title"] == expected_title
+    assert next(field for field in app.text_input if field.label == "Название створа").value == "Новый створ"
+
+
 def test_profile_preview_updates_before_saving():
     app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
     app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
@@ -294,7 +357,10 @@ def test_profile_edits_situation_on_chart():
     assert edit_type.value == custom
     assert custom in edit_type.options
     edit_type.set_value("луг").run()
-    apply("Сохранить тип ситуации")
+    assert not app.exception
+    assert all(widget.label != "Применение изменений ситуации" for widget in app.segmented_control)
+    table = next(frame.value for frame in app.dataframe if frame.proto.id.endswith("_situation"))
+    assert table["type"].tolist() == ["луг"]
     assert app.session_state["project_profiles"][profile_id]["situation"] == []
     click(app, "Сохранить створ")
     assert not app.error
@@ -373,13 +439,14 @@ def test_profile_edit_sectors_on_chart():
     assert_zoom_restored()
     app.segmented_control[1].set_value("Добавить участок").run()
     assert [(option.content, option.content_icon) for option in app.segmented_control[1].proto.options] == [
-        ("Просмотр", ":material/visibility:"), ("Добавить участок", ":material/add:"),
+        ("Добавить участок", ":material/add:"),
+        ("Изменить участок", ":material/edit:"),
     ]
     assert app.segmented_control[2].proto.options[0].content_icon == ":material/check:"
     assert_zoom_restored()
     select_point(1, apply=False)
-    app.segmented_control[1].set_value("Просмотр").run()
-    assert app.segmented_control[1].value == "Просмотр"
+    app.segmented_control[1].set_value(None).run()
+    assert app.segmented_control[1].value is None
     assert_zoom_restored()
     app.segmented_control[1].set_value("Добавить участок").run()
     assert app.segmented_control[2].options == ["Применить"]
@@ -413,10 +480,25 @@ def test_profile_edit_sectors_on_chart():
     assert len(app.session_state["project_profiles"][profile_id]["sectors"]) == 1
     assert "Удалить участок" not in app.segmented_control[1].options
 
+    app.segmented_control[1].set_value("Изменить участок").run()
+    send_chart_selection({"sector_to_delete": [{"sector_index": 0}], "profile_zoom": zoom})
+    assert len(app.segmented_control) == 2
+    next(field for field in app.text_input if field.label == "Название").set_value("Пойма").run()
+    next(field for field in app.number_input if field.label == "n").set_value(0.61).run()
+    assert "от 0,01 до 0,6" in app.error[0].value
+    next(field for field in app.number_input if field.label == "n").set_value(0.035)
+    next(field for field in app.number_input if field.label == "Уклон, ‰").set_value(2.4).run()
+    assert not app.exception
+    assert_zoom_restored()
+    table = next(frame for frame in app.dataframe if frame.proto.id.endswith("_sectors"))
+    assert table.value.to_dict("records") == [
+        {"name": "Пойма", "start_point": 0, "end_point": 3, "roughness": 0.035, "slope": 2.4},
+    ]
+
     click(app, "Сохранить створ")
     assert not app.error
     assert app.session_state["project_profiles"][profile_id]["sectors"] == [
-        {"name": "Русло (2)", "start_point": 0, "end_point": 3, "roughness": 0.04, "slope": 1.5},
+        {"name": "Пойма", "start_point": 0, "end_point": 3, "roughness": 0.035, "slope": 2.4},
     ]
 
 

@@ -10,7 +10,7 @@ import streamlit as st
 
 from hydraulic.models import SituationSector
 from hydraulic.profile_data import validate_profile_data
-from hydraulic.profile_validation import validate_profile_sectors
+from hydraulic.profile_validation import is_index, validate_profile_sectors
 from hydraulic.ui.profile_json_links import render_profile_json_links
 from hydraulic.ui.profile_point_axis import lock_profile_point_axis
 from hydraulic.ui.profile_point_click import read_profile_click
@@ -20,13 +20,12 @@ from hydraulic.ui.project_ui import add_project_profiles
 
 
 _SECTOR_MODE_ICONS = {
-    "Просмотр": "visibility",
     "Добавить участок": "add",
+    "Изменить участок": "edit",
     "Перенести границу": "swap_horiz",
     "Удалить участок": "delete",
 }
 _SITUATION_MODE_ICONS = {
-    "Просмотр ситуации": "visibility",
     "Добавить участок ситуации": "add",
     "Изменить тип ситуации": "edit",
     "Перенести границы ситуации": "swap_horiz",
@@ -34,7 +33,6 @@ _SITUATION_MODE_ICONS = {
     "Бровка": "flag",
 }
 _POINT_MODE_ICONS = {
-    "Просмотр точек": "visibility",
     "Переместить точку": "open_with",
     "Добавить точку": "add",
     "Удалить точки": "delete",
@@ -71,6 +69,41 @@ _SECTOR_TOOLBAR_STYLE = """
     [data-testid="stMarkdownContainer"] { opacity: 1; }
 .st-key-situation_type_actions [data-testid="stSelectbox"] div:has(> input):has(> button[aria-label="Open"]) {
     height: 2rem;
+}
+.st-key-sector_edit_fields :is([data-testid="stTextInput"], [data-testid="stNumberInput"]) {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 0.375rem;
+}
+.st-key-sector_edit_fields [data-testid="stWidgetLabel"] {
+    flex: none;
+    margin: 0;
+    white-space: nowrap;
+}
+.st-key-sector_edit_fields :is([data-testid="stTextInput"], [data-testid="stNumberInput"])
+    > :has(:is([data-testid="stTextInputRootElement"], [data-testid="stNumberInputContainer"])) {
+    flex: 1 1 0;
+    min-width: 0;
+}
+.st-key-sector_edit_fields :is([data-testid="stTextInputRootElement"], [data-testid="stNumberInputContainer"]) {
+    width: 100%;
+    height: 2rem;
+}
+.st-key-sector_edit_fields :is([data-testid="stTextInputField"], [data-testid="stNumberInputField"]) {
+    min-width: 0;
+    min-height: 0;
+    padding: 0 0.375rem;
+}
+.st-key-sector_edit_fields :is([data-testid="stNumberInputStepUp"], [data-testid="stNumberInputStepDown"]) {
+    min-height: 0;
+    height: 100%;
+    width: 1.25rem;
+    padding: 0;
+}
+.st-key-sector_edit_fields[data-testid="stHorizontalBlock"],
+.st-key-sector_edit_fields > [data-testid="stHorizontalBlock"] {
+    flex-wrap: wrap;
 }
 .st-key-chart_insert_point [data-testid="stVegaLiteChart"] svg.marks { cursor: crosshair; }
 .st-key-profile_chart_surface
@@ -119,7 +152,7 @@ def _number_or_text(value: str | None) -> float | str | None:
     return number if isfinite(number) else value
 
 
-def _edit_survey_date(value: str) -> str:
+def _edit_survey_date(value: str, key: str) -> str:
     saved_date = None
     if value:
         try:
@@ -130,7 +163,7 @@ def _edit_survey_date(value: str) -> str:
             except ValueError:
                 st.caption(f"Дата в исходных данных: {value}")
     selected = st.date_input(
-        "Дата съёмки", value=saved_date, min_value=date.min, max_value=date.max, format="DD.MM.YYYY",
+        "Дата съёмки", value=saved_date, min_value=date.min, max_value=date.max, format="DD.MM.YYYY", key=key,
     )
     if selected == saved_date:
         return value
@@ -189,21 +222,22 @@ def _edit_situation_on_chart(
         and 0 <= row["start_point"] < row["end_point"] < len(points)
     ]
     if not occupied:
-        options = [*options[:2], "Бровка"]
+        options = ["Добавить участок ситуации", "Бровка"]
     with toolbar.container(
         key="chart_situation_toolbar", horizontal=True, vertical_alignment="bottom", width="content",
     ):
         mode = st.segmented_control(
-            "Ситуация на графике", options, default=options[0], required=True,
+            "Ситуация на графике", options,
             key=f"{view_key}_situation_mode", wrap=True, label_visibility="collapsed",
             format_func=lambda label: f":material/{_SITUATION_MODE_ICONS[label]}: {label}",
         )
-        if mode in (options[1], "Изменить тип ситуации", "Удалить участок ситуации"):
+        if mode in ("Добавить участок ситуации", "Изменить тип ситуации", "Удалить участок ситуации"):
             actions = st.container(
                 key="situation_type_actions", horizontal=True, vertical_alignment="bottom", width="content",
             )
-            confirmation = actions.container(width="content")
-    if mode == options[0] or mode not in options:
+            if mode != "Изменить тип ситуации":
+                confirmation = actions.container(width="content")
+    if mode not in options:
         preview(key=f"{key}_chart_view")
         return None
 
@@ -276,7 +310,7 @@ def _edit_situation_on_chart(
         | {row["type"] for row in situation if row["type"]},
         key=str.casefold,
     )
-    if mode == options[1]:
+    if mode == "Добавить участок ситуации":
         st.caption("Отметьте на профиле две точки для нового участка ситуации.")
         selected = preview(targets=sorted(valid), select_multiple=True, key=f"{key}_chart_add")
         bounds = sorted(set(selected or []))
@@ -293,15 +327,21 @@ def _edit_situation_on_chart(
         st.caption("Выберите заливку участка ситуации на графике.")
         selected = preview(select_situation=True, key=f"{key}_chart_{mode}")
         ready = type(selected) is int and selected in occupied
-        label = "Удалить участок ситуации" if mode == "Удалить участок ситуации" else "Сохранить тип ситуации"
-        if mode == "Изменить тип ситуации" and ready:
+        if mode == "Изменить тип ситуации":
+            if not ready:
+                return None
             old_kind = situation[selected]["type"]
             kind = (actions.selectbox(
                 "Тип выбранного участка ситуации", type_options, index=type_options.index(old_kind),
                 accept_new_options=True, placeholder="Выберите тип или введите новый",
                 key=f"{key}_situation_type_{selected}", width=260, label_visibility="collapsed",
             ) or "").strip()
-            ready = bool(kind) and kind != old_kind
+            if not kind or kind == old_kind:
+                return None
+            updated = situation.copy()
+            updated[selected] = {**updated[selected], "type": kind}
+            return {"situation": updated}
+        label = "Удалить участок ситуации"
     action = confirmation.segmented_control(
         "Применение изменений ситуации", [label], disabled=not ready,
         key=f"{key}_situation_apply_{mode}_{selected}", label_visibility="collapsed", wrap=True,
@@ -309,25 +349,21 @@ def _edit_situation_on_chart(
     )
     if action is None or not ready:
         return None
-    if mode == options[1]:
+    if mode == "Добавить участок ситуации":
         return {"situation": [*situation, {"type": kind, "start_point": bounds[0], "end_point": bounds[1]}]}
-    if mode == "Удалить участок ситуации":
-        return {"situation": [row for index, row in enumerate(situation) if index != selected]}
-    updated = situation.copy()
-    updated[selected] = {**updated[selected], "type": kind}
-    return {"situation": updated}
+    return {"situation": [row for index, row in enumerate(situation) if index != selected]}
 
 
 def _edit_points_on_chart(preview, points, sectors, situation, borders, key, view_key, toolbar) -> dict | None:
     with toolbar.container(key="chart_point_toolbar", horizontal=True, vertical_alignment="bottom", width="content"):
         mode = st.segmented_control(
-            "Точки на графике", list(_POINT_MODE_ICONS), default="Просмотр точек", required=True,
+            "Точки на графике", list(_POINT_MODE_ICONS),
             key=f"{view_key}_point_mode", label_visibility="collapsed", wrap=True,
             format_func=lambda label: f":material/{_POINT_MODE_ICONS[label]}: {label}",
         )
         if mode == "Удалить точки":
             actions = st.container(width="content")
-    if mode == "Просмотр точек":
+    if mode not in _POINT_MODE_ICONS:
         preview(key=f"{key}_chart_view")
         return None
     if mode == "Переместить точку":
@@ -411,7 +447,7 @@ def _edit_profile_on_chart(
         preview(key=f"{key}_chart_view")
         return None
 
-    options = ["Просмотр", "Добавить участок"]
+    options = ["Добавить участок", "Изменить участок"]
     if len(sectors) > 1:
         options.extend(["Перенести границу", "Удалить участок"])
     mode_key = f"{view_key}_sector_mode"
@@ -419,15 +455,47 @@ def _edit_profile_on_chart(
         key="chart_sector_toolbar", horizontal=True, vertical_alignment="bottom", width="content",
     ):
         mode = st.segmented_control(
-            "Расчётные участки на графике", options, default="Просмотр", required=True, key=mode_key,
+            "Расчётные участки на графике", options, key=mode_key,
             format_func=lambda label: f":material/{_SECTOR_MODE_ICONS[label]}: {label}",
             wrap=True, label_visibility="collapsed",
         )
         if mode in ("Добавить участок", "Удалить участок"):
             actions = st.container(width="content")
-    if mode == "Просмотр" or mode not in options:
+        elif mode == "Изменить участок":
+            fields = st.container(
+                key="sector_edit_fields", horizontal=True, vertical_alignment="center", width="content",
+            )
+    if mode not in options:
         preview(key=f"{key}_chart_view")
         return None
+
+    if mode == "Изменить участок":
+        st.caption("Выберите заливку расчётного участка на графике.")
+        selected = preview(select_sector=True, key=f"{view_key}_chart_sector_edit")
+        if not is_index(selected, len(sectors)):
+            return None
+
+        sector = sectors[selected]
+        field_key = f"{key}_sector_edit_{selected}_{tuple(sector.values())!r}"
+        updated = sectors.copy()
+        updated[selected] = {
+            **sector,
+            "name": fields.text_input("Название", sector["name"], width=170, key=f"{field_key}_name"),
+            "roughness": fields.number_input(
+                "n", value=float(sector["roughness"]), step=0.01, help="Коэффициент шероховатости",
+                format="%.10g", width=120, key=f"{field_key}_roughness",
+            ),
+            "slope": fields.number_input(
+                "Уклон, ‰", value=float(sector["slope"]), step=0.1, format="%.10g", key=f"{field_key}_slope",
+                width=145,
+            ),
+        }
+        try:
+            validate_profile_sectors(updated, len(points))
+        except ValueError as exc:
+            st.error(str(exc))
+            return None
+        return {"sectors": updated} if updated != sectors else None
 
     if mode == "Удалить участок":
         st.caption(
@@ -507,22 +575,22 @@ def _edit_profile_on_chart(
 
 def _edit_profile(data: dict, key: str) -> dict:
     st.subheader("Общие данные")
-    title = st.text_input("Название створа", data["title"])
+    title = st.text_input("Название створа", data["title"], key=f"{key}_title")
     left, right = st.columns(2)
     with left:
         coords = st.text_input(
-            "Координаты створа", data["coords"],
+            "Координаты створа", data["coords"], key=f"{key}_coords",
             help="Координата середины профиля, в системе координат WGS84. Координаты указываются через запятую",
         )
-        survey_date = _edit_survey_date(data["date"])
+        survey_date = _edit_survey_date(data["date"], f"{key}_date")
     with right:
         waterline = st.text_input(
-            "Урез воды", str(data["waterline"]),
+            "Урез воды", str(data["waterline"]), key=f"{key}_waterline",
             help="Введите отметку уреза в метрах или текстовое обозначение.",
         )
         saved_step = data["dh"]
         whole_step = round(saved_step)
-        dh = st.number_input("Расчётный шаг, см", min_value=1, value=whole_step, step=1)
+        dh = st.number_input("Расчётный шаг, см", min_value=1, value=whole_step, step=1, key=f"{key}_dh")
         if saved_step != whole_step:
             st.caption(f"В исходных данных шаг {saved_step:g} см. При сохранении применяется целое значение из поля.")
 
@@ -570,6 +638,7 @@ def _edit_profile(data: dict, key: str) -> dict:
             erosion_limit = st.number_input(
                 "Отметка границы размыва, м",
                 value=None if data["erosion_limit"] is None else float(data["erosion_limit"]),
+                key=f"{key}_erosion_limit",
             )
             limits = _edit_rows(f"{key}_erosion", [[x] for x in data["erosion_limit_coord"]], {
                 "x": ("Пикетаж границы размыва, м", "Float64"),
@@ -579,8 +648,11 @@ def _edit_profile(data: dict, key: str) -> dict:
             top_limit = st.number_input(
                 "Отметка верхней границы, м",
                 value=None if data["top_limit"] is None else float(data["top_limit"]),
+                key=f"{key}_top_limit",
             )
-            top_description = st.text_input("Подпись верхней границы", data["top_limit_description"])
+            top_description = st.text_input(
+                "Подпись верхней границы", data["top_limit_description"], key=f"{key}_top_limit_description",
+            )
 
         st.markdown("**Участки ситуации**")
         situation = _edit_rows(situation_draft["editor_key"], situation_draft["rows"], {
@@ -636,13 +708,56 @@ def _edit_profile(data: dict, key: str) -> dict:
     }
 
 
+def _save_profile(payload: dict, profile_id: str | None) -> None:
+    if payload["design_water_level_index"] is None:
+        raise ValueError("Отметьте строку РУВВ в таблице обеспеченностей и расходов.")
+    updated = validate_profile_data(payload)
+    state = st.session_state
+    if profile_id is None:
+        add_project_profiles([updated])
+        state.pop("new_profile_draft", None)
+    else:
+        state["project_profiles"][profile_id] = updated
+    state["profile_editor_revision"] = state.get("profile_editor_revision", 0) + 1
+    st.toast("Створ сохранён.")
+
+
+def _cancel_profile_navigation() -> None:
+    st.session_state.pop("profile_leave_action", None)
+
+
+@st.dialog("Несохранённые изменения створа", on_dismiss=_cancel_profile_navigation)
+def _confirm_profile_leave(action, payload: dict, profile_id: str | None) -> None:
+    st.write("В створе есть несохранённые изменения. Сохраните их или продолжите без сохранения.")
+    controls = st.container(horizontal=True)
+    if controls.button("Сохранить", type="primary", key="profile_leave_save"):
+        try:
+            _save_profile(payload, profile_id)
+        except ValueError as exc:
+            st.error(f"Не удалось сохранить створ: {exc}")
+        else:
+            _cancel_profile_navigation()
+            action()
+    if controls.button("Продолжить без сохранения", key="profile_leave_discard"):
+        state = st.session_state
+        state.pop("new_profile_draft", None)
+        state["profile_editor_revision"] = state.get("profile_editor_revision", 0) + 1
+        _cancel_profile_navigation()
+        action()
+
+
+def _start_new_profile() -> None:
+    st.session_state["new_profile_draft"] = True
+    st.rerun()
+
+
 def render_profiles() -> None:
     state = st.session_state
     st.header("Створы проекта")
 
     draft = state.get("new_profile_draft", False)
     if not draft and st.sidebar.button("Новый створ", width="stretch"):
-        state["new_profile_draft"] = draft = True
+        state["profile_leave_action"] = _start_new_profile
     if draft and st.button("Отменить создание створа"):
         state.pop("new_profile_draft", None)
         draft = False
@@ -660,6 +775,8 @@ def render_profiles() -> None:
         })
         st.caption("Замените пример своими исходными данными, затем сохраните створ.")
     elif profile_id is None:
+        if action := state.pop("profile_leave_action", None):
+            action()
         st.info("Создайте створ или импортируйте JSON через боковую панель.")
         render_profile_json_links(None)
         return
@@ -671,22 +788,24 @@ def render_profiles() -> None:
     payload = _edit_profile(data, key)
     if st.sidebar.button("Сохранить створ", type="primary", width="stretch"):
         try:
-            if payload["design_water_level_index"] is None:
-                raise ValueError("Отметьте строку РУВВ в таблице обеспеченностей и расходов.")
-            updated = validate_profile_data(payload)
+            _save_profile(payload, profile_id)
         except ValueError as exc:
             st.sidebar.error(f"Не удалось сохранить створ: {exc}")
         else:
-            if draft:
-                add_project_profiles([updated])
-                state.pop("new_profile_draft", None)
-            else:
-                state["project_profiles"][profile_id] = updated
-            state["profile_editor_revision"] = revision + 1
-            st.toast("Створ сохранён.")
             st.rerun()
 
     render_profile_json_links(None if draft else data)
+    if action := state.get("profile_leave_action"):
+        baseline = {
+            **data,
+            "dh": round(data["dh"]),
+            "probability": [[_number_or_text(str(label)), flow] for label, flow in data["probability"]],
+        }
+        if draft or payload != baseline:
+            _confirm_profile_leave(action, payload, profile_id)
+        else:
+            _cancel_profile_navigation()
+            action()
 
 
 render_profiles()

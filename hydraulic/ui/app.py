@@ -1,5 +1,6 @@
 """Точка входа и навигация многостраничного Streamlit-приложения."""
 
+from functools import partial
 from pathlib import Path
 
 import streamlit as st
@@ -45,11 +46,19 @@ def run() -> None:
     page = st.navigation(pages, position="hidden")
 
     initialize_project_state()
+    editing_profiles = page.url_path == profiles_page.url_path
+    if not editing_profiles:
+        st.session_state.pop("profile_leave_action", None)
     project_export = process_project_menu()
     with st.container(horizontal=True, vertical_alignment="center", gap="xxsmall"):
         render_project_menu(project_export)
         for destination in menu_pages:
-            st.page_link(destination, width="content")
+            if editing_profiles and destination is not profiles_page:
+                if st.button(destination.title, icon=destination.icon, type="tertiary",
+                             key=f"profile_leave_for_{destination.url_path}"):
+                    st.session_state["profile_leave_action"] = partial(st.switch_page, destination)
+            else:
+                st.page_link(destination, width="content")
 
     settings = effective_settings()
     st.session_state["project_settings"] = settings
