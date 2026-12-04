@@ -1,6 +1,5 @@
 """Создание и редактирование исходных параметров створов."""
 
-import json
 from bisect import bisect_right
 from datetime import date, datetime
 from functools import partial
@@ -8,11 +7,11 @@ from math import isfinite
 
 import pandas as pd
 import streamlit as st
-from pathvalidate import sanitize_filename
 
 from hydraulic.models import SituationSector
 from hydraulic.profile_data import validate_profile_data
 from hydraulic.profile_validation import validate_profile_sectors
+from hydraulic.ui.profile_json_links import render_profile_json_links
 from hydraulic.ui.profile_point_axis import lock_profile_point_axis
 from hydraulic.ui.profile_point_click import read_profile_click
 from hydraulic.ui.profile_points import delete_profile_points, insert_profile_point, move_profile_point
@@ -642,7 +641,7 @@ def render_profiles() -> None:
     st.header("Створы проекта")
 
     draft = state.get("new_profile_draft", False)
-    if not draft and st.button("Новый створ"):
+    if not draft and st.sidebar.button("Новый створ", width="stretch"):
         state["new_profile_draft"] = draft = True
     if draft and st.button("Отменить создание створа"):
         state.pop("new_profile_draft", None)
@@ -661,11 +660,11 @@ def render_profiles() -> None:
         })
         st.caption("Замените пример своими исходными данными, затем сохраните створ.")
     elif profile_id is None:
-        st.info("Создайте створ или импортируйте данные через «Проект» → «Настройки проекта».")
+        st.info("Создайте створ или импортируйте JSON через боковую панель.")
+        render_profile_json_links(None)
         return
     else:
         data = state["project_profiles"][profile_id]
-        title = data["title"]
 
     revision = state.get("profile_editor_revision", 0)
     key = f"profile_editor_{state.get('project_generation', 0)}_{profile_id}_{revision}"
@@ -687,12 +686,7 @@ def render_profiles() -> None:
             st.toast("Створ сохранён.")
             st.rerun()
 
-    if not draft:
-        st.sidebar.download_button(
-            "Скачать JSON створа", data=json.dumps(data, ensure_ascii=False, indent=2),
-            file_name=f"{sanitize_filename(title) or 'profile'}.json",
-            mime="application/json", on_click="ignore", width="stretch",
-        )
+    render_profile_json_links(None if draft else data)
 
 
 render_profiles()

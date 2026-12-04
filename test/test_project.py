@@ -72,7 +72,11 @@ def test_profile_selects_one_design_water_level_in_probability_table():
     assert list(table.value.columns) == ["label", "flow", "ruvv"]
     assert table.value["ruvv"].tolist() == [False, True, False]
     click(app, "Сохранить створ")
-    assert app.sidebar.get("download_button")[0].proto.label == "Скачать JSON створа"
+    links = next(component.proto for component in app.sidebar.get("bidi_component")
+                 if component.proto.component_name.endswith("hydraulic_profile_json_links"))
+    assert ">Скачать JSON</a>" in links.html_content
+    assert ">Импортировать JSON</a>" in links.html_content
+    assert json.loads(links.json)["export"]["filename"] == "Другой створ.json"
     saved = app.session_state["project_profiles"][profile_id]
     assert saved["design_water_level_index"] == 1
     assert saved["title"] == "Другой створ"
@@ -83,6 +87,32 @@ def test_profile_selects_one_design_water_level_in_probability_table():
     assert app.session_state["project_profiles"][profile_id]["design_water_level_index"] == 0
     edit_profile_table(app, "probability", edited_rows={0: {"ruvv": False}}, save=True)
     assert "Отметьте строку РУВВ" in app.error[0].value
+
+
+def test_profile_json_link_imports_into_empty_project():
+    app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
+    app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
+    links, = app.sidebar.get("bidi_component")
+    assert json.loads(links.proto.json)["export"] is None
+
+    def upload(text):
+        widgets = app._tree.get_widget_states()
+        widget = widgets.widgets.add(id=_make_trigger_id(links.proto.id, "events"))
+        widget.json_trigger_value = json.dumps([{"event": "request", "value": {"text": text}}])
+        app._run(widgets)
+        assert not app.exception
+
+    upload("invalid")
+    assert app.sidebar.error
+    assert not app.session_state["project_profiles"]
+    upload(json.dumps({
+        "title": "Из JSON", "dh": 5, "points": [[0, 1], [1, 0]],
+        "sectors": [{"name": "Русло", "start_point": 0, "end_point": 1, "roughness": 0.04, "slope": 1}],
+        "probability": [[1, 2]], "design_water_level_index": 0,
+    }))
+    selected = app.session_state["active_profile_id"]
+    assert app.session_state["project_profiles"][selected]["title"] == "Из JSON"
+    assert not app.sidebar.error
 
 
 def test_profile_preview_updates_before_saving():
