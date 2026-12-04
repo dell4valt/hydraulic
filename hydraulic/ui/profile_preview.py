@@ -77,6 +77,7 @@ def render_profile_preview(
         {
             "mark": {"type": "point", "filled": True, "clip": True, **profile_color},
             "encoding": {"tooltip": coordinates},
+            "transform": [{"filter": "!indata('sector_points', 'index', datum.index)"}],
         },
     ]
     if sector_points:

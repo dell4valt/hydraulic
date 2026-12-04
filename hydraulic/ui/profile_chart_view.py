@@ -33,25 +33,14 @@ _CHART_VIEW = st.components.v2.component(
       const frame = frames.get(surface) ?? {};
       frames.set(surface, frame);
       let animation;
+      let idleCapture;
 
-      function refresh() {
-        const element = surface.querySelector(graphicSelector);
-        const ready = element && (element instanceof HTMLCanvasElement
+      function isReady(element) {
+        return element && (element instanceof HTMLCanvasElement
           ? element.width > 0 && element.height > 0 : element.querySelector(".role-mark"));
-        if (!ready && frame.copy) {
-          const bounds = surface.getBoundingClientRect();
-          if (frame.offset) {
-            const {left, top, width, height} = frame.offset;
-            Object.assign(overlay.style, {
-              left: `${bounds.left + left}px`, top: `${bounds.top + top}px`,
-              width: `${width}px`, height: `${height}px`,
-            });
-            overlay.replaceChildren(frame.copy);
-            overlay.hidden = false;
-          }
-          return;
-        }
-        if (!ready) return;
+      }
+
+      function capture(element) {
         const rect = element.getBoundingClientRect();
         if (!rect.width || !rect.height) return;
         const chart = surface.getBoundingClientRect();
@@ -59,12 +48,43 @@ _CHART_VIEW = st.components.v2.component(
           left: rect.left - chart.left, top: rect.top - chart.top, width: rect.width, height: rect.height,
         };
         frame.copy = copyFrame(element);
+      }
+
+      function refresh() {
+        animation = undefined;
+        const element = surface.querySelector(graphicSelector);
+        if (!isReady(element)) {
+          clearTimeout(idleCapture);
+          if (!overlay.hidden || !frame.offset) return;
+          // Vega usually detaches the existing graphic intact, including its latest hover and zoom.
+          if (frame.element && !frame.element.isConnected && isReady(frame.element)) {
+            frame.copy = copyFrame(frame.element);
+            frame.element = null;
+          }
+          if (!frame.copy) return;
+          const bounds = surface.getBoundingClientRect();
+          const {left, top, width, height} = frame.offset;
+          Object.assign(overlay.style, {
+            left: `${bounds.left + left}px`, top: `${bounds.top + top}px`,
+            width: `${width}px`, height: `${height}px`,
+          });
+          overlay.replaceChildren(frame.copy);
+          overlay.hidden = false;
+          return;
+        }
+
+        clearTimeout(idleCapture);
+        if (element !== frame.element || !overlay.hidden) {
+          frame.element = element;
+          capture(element);
+        } else {
+          idleCapture = setTimeout(() => capture(element), 150);
+        }
         overlay.hidden = true;
       }
 
       function schedule() {
-        cancelAnimationFrame(animation);
-        animation = requestAnimationFrame(refresh);
+        if (animation === undefined) animation = requestAnimationFrame(refresh);
       }
 
       const observer = new MutationObserver(records => {
@@ -77,6 +97,7 @@ _CHART_VIEW = st.components.v2.component(
       return () => {
         observer.disconnect();
         cancelAnimationFrame(animation);
+        clearTimeout(idleCapture);
         surface.removeEventListener("pointerup", schedule);
         surface.removeEventListener("wheel", schedule);
       };

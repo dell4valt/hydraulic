@@ -20,10 +20,10 @@ def situation_layers(
         start, end, kind = row["start_point"], row["end_point"], row["type"]
         if start not in points or end not in points or start >= end or not kind:
             continue
-        sector = SituationSector(number, kind, start, end)
+        color = SituationSector(number, kind, start, end).get_color()
         area_points.extend(
-            {**point, "section": number, "type": kind, "fill": sector.get_color()}
-            for index, point in points.items() if start <= index <= end
+            {**points[index], "section": number, "type": kind, "fill": color}
+            for index in range(start, end + 1) if index in points
         )
         boundaries.extend({**points[index], "type": kind} for index in (start, end))
         labels.append({"x": (points[start]["x"] + points[end]["x"]) / 2, "type": kind, "section": number})
