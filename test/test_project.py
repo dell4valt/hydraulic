@@ -178,6 +178,62 @@ def test_new_profile_prompts_before_replacing_unsaved_edits(confirm, expected_ti
     assert next(field for field in app.text_input if field.label == "Название створа").value == "Новый створ"
 
 
+def test_profile_adds_multiple_upper_boundaries_from_situation_editor():
+    app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
+    app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
+    click(app, "Новый створ")
+    app.segmented_control[0].set_value("Ситуация").run()
+    app.segmented_control[1].set_value("Произвольная линия").run()
+    assert app.segmented_control[1].proto.options[-1].content_icon == ":material/horizontal_rule:"
+    for label, value in (("Отметка, м", 3.2), ("Начальный пикетаж, м", 1.0), ("Конечный пикетаж, м", 8.0)):
+        next(field for field in app.number_input if field.label == label).set_value(value)
+    next(field for field in app.text_input if field.label == "Описание линии").set_value("Мост")
+    click(app, "Добавить линию")
+
+    next(field for field in app.selectbox if field.label == "Действие с линией").set_value("На графике").run()
+    for x, y, description in ((7, 4, "Новый настил"), (2, 5, "  Настил  ")):
+        component = next(item for item in app.get("bidi_component")
+                         if item.proto.component_name.endswith("hydraulic_profile_point_click"))
+        assert json.loads(component.proto.json)["free"]
+        widgets = app._tree.get_widget_states()
+        trigger = widgets.widgets.add(id=_make_trigger_id(component.proto.id, "events"))
+        trigger.json_trigger_value = json.dumps([{
+            "event": "point", "value": {"x": x, "y": y, "description": description},
+        }])
+        app._run(widgets)
+        assert not app.exception
+        assert next(field for field in app.text_input if field.label == "Описание линии").value == description
+
+    next(field for field in app.selectbox if field.label == "Действие с линией").set_value("Изменить линию").run()
+    next(field for field in app.number_input if field.label == "Отметка, м").set_value(3.5)
+    next(field for field in app.text_input if field.label == "Описание линии").set_value("Пролёт моста")
+    click(app, "Изменить линию")
+
+    chart = app.get("vega_lite_chart")[0].proto
+    dataset = next(dataset for dataset in chart.datasets if dataset.name == "profile_top_limits")
+    assert open_stream(dataset.data.data).read_all().to_pylist() == [
+        {"x": 1.0, "x2": 8.0, "y": 3.5, "description": "Пролёт моста"},
+        {"x": 2.0, "x2": 7.0, "y": 4.0, "description": "Настил"},
+    ]
+    click(app, "Сохранить створ")
+    profile_id = app.session_state["active_profile_id"]
+    assert app.session_state["project_profiles"][profile_id]["top_limits"] == [
+        {"elevation": 3.5, "start_x": 1.0, "end_x": 8.0, "description": "Пролёт моста"},
+        {"elevation": 4.0, "start_x": 2.0, "end_x": 7.0, "description": "Настил"},
+    ]
+    app.segmented_control[0].set_value("Ситуация").run()
+    app.segmented_control[1].set_value("Произвольная линия").run()
+    next(field for field in app.selectbox if field.label == "Действие с линией").set_value("Изменить линию").run()
+    next(field for field in app.selectbox if field.label == "Произвольная линия").set_value(1).run()
+    click(app, "Удалить линию")
+    table = next(frame.value for frame in app.dataframe if frame.proto.id.endswith("_top_limits"))
+    assert table["description"].tolist() == ["Пролёт моста"]
+    click(app, "Сохранить створ")
+    assert app.session_state["project_profiles"][profile_id]["top_limits"] == [
+        {"elevation": 3.5, "start_x": 1.0, "end_x": 8.0, "description": "Пролёт моста"},
+    ]
+
+
 def test_profile_preview_updates_before_saving():
     app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
     app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
@@ -215,6 +271,7 @@ def test_profile_preview_shows_situation_below_profile():
     spec = json.loads(chart.proto.spec)
     fill = next(layer for layer in spec["layer"] if layer.get("data", {}).get("name") == "situation_areas")
     assert fill["encoding"]["y2"] == {"value": "height"}
+    assert "params" not in fill
     datasets = {dataset.name: open_stream(dataset.data.data).read_all().to_pylist() for dataset in chart.proto.datasets}
     assert [(point["x"], point["fill"]) for point in datasets["situation_areas"] if point["type"] == "лес"] == [
         (0, "limegreen"), (5, "limegreen"),
@@ -346,7 +403,16 @@ def test_profile_edits_situation_on_chart():
     apply("Добавить участок ситуации")
     mode("Перенести границы ситуации")
     layers = json.loads(app.get("vega_lite_chart")[0].proto.spec)["layer"]
-    assert any(layer.get("data", {}).get("name") == "situation_edges" for layer in layers)
+    edges = next(layer for layer in layers if layer.get("data", {}).get("name") == "situation_edges")
+    fill = next(layer for layer in layers if layer.get("name") == "situation_fill")
+    assert fill["params"][0]["select"]["fields"] == ["section"]
+    assert fill["encoding"]["opacity"]["condition"][0]["param"] == "hovered_situation"
+    highlight = next(layer for layer in layers if layer.get("name") == "situation_hover_edges")
+    hovered = {"param": "hovered_situation", "empty": False}
+    assert edges["transform"] == [{"filter": {"not": hovered}}]
+    assert highlight["transform"] == [{"filter": hovered}]
+    assert highlight["mark"] == {**edges["mark"], "strokeWidth": edges["mark"]["strokeWidth"] + 1}
+    assert highlight["encoding"] == edges["encoding"]
     assert all(layer.get("name") != "sector_boundary_line" for layer in layers)
     assert next(layer for layer in layers if layer.get("name") == "sector_boundary_handle")["mark"]["strokeOpacity"] == 0
     select({"sector_boundary_grab": [{"index": 1}], "sector_boundary_drag": {"x": [5, 9.8]}})

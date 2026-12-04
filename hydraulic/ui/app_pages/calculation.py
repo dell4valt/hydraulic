@@ -46,7 +46,7 @@ def render_source_preview(section: str) -> None:
     render_profile_preview(
         [{"x": x, "y": y} for x, y in source["points"]],
         source["sectors"], source["situation"], source["situation_borders"],
-        key=key, view_key=key,
+        key=key, view_key=key, top_limits=source["top_limits"],
     )
 
 

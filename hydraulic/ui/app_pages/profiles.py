@@ -10,7 +10,7 @@ import streamlit as st
 
 from hydraulic.models import SituationSector
 from hydraulic.profile_data import validate_profile_data
-from hydraulic.profile_validation import is_index, validate_profile_sectors
+from hydraulic.profile_validation import is_index, is_number, validate_profile_sectors
 from hydraulic.ui.profile_json_links import render_profile_json_links
 from hydraulic.ui.profile_point_axis import lock_profile_point_axis
 from hydraulic.ui.profile_point_click import read_profile_click
@@ -31,6 +31,7 @@ _SITUATION_MODE_ICONS = {
     "Перенести границы ситуации": "swap_horiz",
     "Удалить участок ситуации": "delete",
     "Бровка": "flag",
+    "Произвольная линия": "horizontal_rule",
 }
 _POINT_MODE_ICONS = {
     "Добавить точку": "add",
@@ -105,7 +106,9 @@ _SECTOR_TOOLBAR_STYLE = """
 .st-key-sector_edit_fields > [data-testid="stHorizontalBlock"] {
     flex-wrap: wrap;
 }
-.st-key-chart_insert_point [data-testid="stVegaLiteChart"] svg.marks { cursor: crosshair; }
+:is(.st-key-chart_insert_point, .st-key-chart_insert_top_limit) [data-testid="stVegaLiteChart"] svg.marks {
+    cursor: crosshair;
+}
 .st-key-profile_chart_surface
     :is(.profile_point_x_brush, .profile_point_y_brush, .profile_point_x_brush_bg, .profile_point_y_brush_bg) path {
     pointer-events: none;
@@ -211,9 +214,105 @@ def _edit_probabilities(data: dict, key: str) -> tuple[list, int | None]:
     return probabilities, selected[0] if selected else None
 
 
+def _edit_top_limits(preview, points, top_limits, limits_key, view_key, toolbar) -> dict | None:
+    state = st.session_state
+    placement_key = f"{view_key}_top_limit_placement"
+
+    method = toolbar.selectbox(
+        "Действие с линией", ["По отметке и пикетажу", "На графике", "Изменить линию"],
+        key=f"{view_key}_limit_method", label_visibility="collapsed", width=220,
+    )
+    if method != "На графике":
+        state.pop(placement_key, None)
+        editing = method == "Изменить линию"
+        selected = None
+        if editing:
+            if not top_limits:
+                st.caption("Добавьте линию, чтобы её можно было изменить.")
+                preview(key=f"{view_key}_chart_top_limits")
+                return None
+            selected = st.selectbox(
+                "Произвольная линия", range(len(top_limits)),
+                format_func=lambda index: (
+                    f"{index + 1}. {top_limits[index]['description'] or 'Без описания'}"
+                    f" · {top_limits[index]['elevation']} м"
+                ),
+                key=f"{view_key}_limit_selected", width=320,
+            )
+        line = {} if selected is None else top_limits[selected]
+        with st.form(f"{limits_key}_limit_form_{selected}", border=False):
+            elevation, start, end, description = st.columns([1, 1, 1, 2])
+            updated_line = {
+                "elevation": elevation.number_input("Отметка, м", value=line.get("elevation")),
+                "start_x": start.number_input("Начальный пикетаж, м", value=line.get("start_x")),
+                "end_x": end.number_input("Конечный пикетаж, м", value=line.get("end_x")),
+                "description": description.text_input("Описание линии", value=line.get("description", "")).strip(),
+            }
+            buttons = st.container(horizontal=True)
+            submitted = buttons.form_submit_button(
+                "Изменить линию" if editing else "Добавить линию",
+            )
+            delete = editing and buttons.form_submit_button("Удалить линию", icon=":material/delete:")
+        if delete:
+            return {"top_limits": [line for index, line in enumerate(top_limits) if index != selected]}
+        if submitted:
+            start_x, end_x = updated_line["start_x"], updated_line["end_x"]
+            if all(map(is_number, (updated_line["elevation"], start_x, end_x))) and start_x < end_x:
+                updated = top_limits.copy()
+                if selected is None:
+                    updated.append(updated_line)
+                else:
+                    updated[selected] = updated_line
+                if updated != top_limits:
+                    return {"top_limits": updated}
+            else:
+                st.error("Укажите отметку и два пикетажа. Конечный пикетаж должен быть больше начального.")
+        preview(key=f"{view_key}_chart_top_limits")
+        return None
+
+    placement = state.setdefault(placement_key, {})
+    description_key = f"{view_key}_limit_visual_description"
+    if "pending_description" in placement:
+        state[description_key] = placement.pop("pending_description")
+    with st.container(key="top_limit_visual_description", width="content"):
+        description = st.text_input("Описание линии", key=description_key, width=320)
+    anchor = placement.get("anchor")
+    st.caption(
+        "Щёлкните на графике, чтобы задать конечный пикетаж."
+        if anchor else "Щёлкните на графике, чтобы задать отметку и первый пикетаж."
+    )
+    valid_points = [
+        point for point in points if all(is_number(point[field]) for field in ("x", "y"))
+    ]
+    with st.container(key="chart_insert_top_limit"):
+        preview(insert_points=True, top_limit_anchor=anchor, key=f"{view_key}_chart_insert_top_limit")
+        click = (
+            read_profile_click(valid_points, key=f"{limits_key}_click_{bool(anchor)}", free=True, anchor=anchor)
+            if valid_points else None
+        )
+    if not click or not all(is_number(click.get(field)) for field in ("x", "y")):
+        return None
+    click_description = click.get("description")
+    if isinstance(click_description, str):
+        description = click_description
+    x = round(click["x"], 3)
+    if anchor is None:
+        placement.update(anchor={"x": x, "y": round(click["y"], 3)}, pending_description=description)
+        st.rerun()
+    start, end = sorted((anchor["x"], x))
+    if start == end:
+        st.warning("Выберите другой пикетаж для конца линии.")
+        return None
+    placement.clear()
+    placement["pending_description"] = description
+    return {"top_limits": [
+        *top_limits, {"elevation": anchor["y"], "start_x": start, "end_x": end, "description": description.strip()},
+    ]}
+
+
 def _edit_situation_on_chart(
     preview, points: list[dict], situation: list[dict], borders: list[dict],
-    key: str, borders_key: str, view_key: str, toolbar,
+    key: str, borders_key: str, view_key: str, toolbar, top_limits, limits_key,
 ) -> dict | None:
     options = list(_SITUATION_MODE_ICONS)
     occupied = [
@@ -222,13 +321,14 @@ def _edit_situation_on_chart(
         and 0 <= row["start_point"] < row["end_point"] < len(points)
     ]
     if not occupied:
-        options = ["Добавить участок ситуации", "Бровка"]
+        options = ["Добавить участок ситуации", "Бровка", "Произвольная линия"]
+    mode_key = f"{view_key}_situation_mode"
     with toolbar.container(
         key="chart_situation_toolbar", horizontal=True, vertical_alignment="bottom", width="content",
     ):
         mode = st.segmented_control(
             "Ситуация на графике", options,
-            key=f"{view_key}_situation_mode", wrap=True, label_visibility="collapsed",
+            key=mode_key, wrap=True, label_visibility="collapsed",
             format_func=lambda label: f":material/{_SITUATION_MODE_ICONS[label]}: {label}",
         )
         if mode in ("Добавить участок ситуации", "Изменить тип ситуации", "Удалить участок ситуации"):
@@ -237,10 +337,16 @@ def _edit_situation_on_chart(
             )
             if mode != "Изменить тип ситуации":
                 confirmation = actions.container(width="content")
+        elif mode == "Произвольная линия":
+            actions = st.container(key="situation_type_actions", width="content")
+    if mode == "Произвольная линия":
+        return _edit_top_limits(partial(preview, highlight_situation=True), points, top_limits, limits_key, view_key, actions)
+    st.session_state.pop(f"{view_key}_top_limit_placement", None)
     if mode not in options:
         preview(key=f"{key}_chart_view")
         return None
 
+    preview = partial(preview, highlight_situation=True)
     valid = {
         index for index, point in enumerate(points)
         if all(value is not None and isfinite(value) for value in (point["x"], point["y"]))
@@ -426,9 +532,10 @@ def _edit_points_on_chart(preview, points, sectors, situation, borders, key, vie
 def _edit_profile_on_chart(
     points: list[dict], sectors: list[dict], situation: list[dict], borders: list[dict],
     key: str, situation_key: str, points_key: str, borders_key: str, view_key: str,
+    top_limits: list[dict], limits_key: str,
 ) -> dict | None:
     st.subheader("Поперечный профиль")
-    preview = partial(render_profile_preview, points, sectors, situation, borders, view_key=view_key)
+    preview = partial(render_profile_preview, points, sectors, situation, borders, view_key=view_key, top_limits=top_limits)
     st.html(_SECTOR_TOOLBAR_STYLE)
     toolbar = st.container(horizontal=True, vertical_alignment="bottom", gap="medium", border=True)
     scope = toolbar.segmented_control(
@@ -436,7 +543,9 @@ def _edit_profile_on_chart(
         required=True, wrap=True, key=f"{view_key}_chart_edit_scope",
     )
     if scope == "Ситуация":
-        return _edit_situation_on_chart(preview, points, situation, borders, situation_key, borders_key, view_key, toolbar)
+        return _edit_situation_on_chart(
+            preview, points, situation, borders, situation_key, borders_key, view_key, toolbar, top_limits, limits_key,
+        )
     if scope == "Точки профиля":
         return _edit_points_on_chart(preview, points, sectors, situation, borders, points_key, view_key, toolbar)
 
@@ -609,6 +718,7 @@ def _edit_profile(data: dict, key: str) -> dict:
     sector_draft = _table_draft(key, "sectors", data["sectors"])
     situation_draft = _table_draft(key, "situation", data["situation"])
     border_draft = _table_draft(key, "borders", data["situation_borders"])
+    top_limit_draft = _table_draft(key, "top_limits", data["top_limits"])
     extended_sectors = None
     with right:
         st.markdown("**Расчётные участки**")
@@ -665,12 +775,20 @@ def _edit_profile(data: dict, key: str) -> dict:
             "type": ("Тип", "string"),
             "point": ("Точка", "Int64"),
         })
+        st.markdown("**Произвольные линии**")
+        top_limits = _edit_rows(top_limit_draft["editor_key"], top_limit_draft["rows"], {
+            "elevation": ("Отметка, м", "Float64"),
+            "start_x": ("Начальный пикетаж, м", "Float64"),
+            "end_x": ("Конечный пикетаж, м", "Float64"),
+            "description": ("Подпись", "string"),
+        })
+        top_limits = [{**line, "description": line["description"] or ""} for line in top_limits]
 
     with preview:
         chart_edit = _edit_profile_on_chart(
             points, sectors, situation, borders,
             sector_draft["editor_key"], situation_draft["editor_key"],
-            point_draft["editor_key"], border_draft["editor_key"], key,
+            point_draft["editor_key"], border_draft["editor_key"], key, top_limits, top_limit_draft["editor_key"],
         )
 
     with probability_section:
@@ -680,7 +798,10 @@ def _edit_profile(data: dict, key: str) -> dict:
     if chart_edit is not None:
         updates.update(chart_edit)
     if updates:
-        drafts = {"points": point_draft, "sectors": sector_draft, "situation": situation_draft, "borders": border_draft}
+        drafts = {
+            "points": point_draft, "sectors": sector_draft, "situation": situation_draft, "borders": border_draft,
+            "top_limits": top_limit_draft,
+        }
         for table, rows in updates.items():
             revision = drafts[table]["revision"] + 1
             st.session_state[f"profile_{table}_table_draft"] = {
@@ -703,6 +824,7 @@ def _edit_profile(data: dict, key: str) -> dict:
         "erosion_limit_coord": [row["x"] for row in limits],
         "top_limit": top_limit,
         "top_limit_description": top_description,
+        "top_limits": top_limits,
         "situation": situation,
         "situation_borders": borders,
     }

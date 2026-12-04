@@ -13,6 +13,7 @@ _BORDER_MARKER_LIMIT = 9
 
 def situation_layers(
     points: dict[int, dict], sections: list[dict], borders: list[dict], *, select_section: bool = False,
+    highlight_section: bool = False,
 ) -> tuple[dict, list, list]:
     datasets = {}
     layers = []
@@ -30,7 +31,9 @@ def situation_layers(
             {**points[index], "section": number, "type": kind, "fill": color}
             for index in range(start, end + 1) if index in points
         )
-        boundaries.extend({**points[index], "type": kind} for index in (start, end))
+        boundaries.extend(
+            {**points[index], "type": kind, "section": number} for index in (start, end)
+        )
         labels.append({"x": (points[start]["x"] + points[end]["x"]) / 2, "type": kind, "section": number})
         if kind.strip().lower() in SituationSector.CATEGORIES["water"]:
             waterlines.append({
@@ -41,42 +44,65 @@ def situation_layers(
     border_color = to_hex(config.COLOR["border"])
     if area_points:
         datasets.update(situation_areas=area_points, situation_edges=boundaries, situation_labels=labels)
-        layers.append({
+        area = {
+            "name": "situation_fill",
             "data": {"name": "situation_areas"},
-            "mark": {"type": "area", "clip": True, "opacity": 0.24 if config.SITUATION_COLORS else 1},
+            "mark": {"type": "area", "clip": True},
             "encoding": {
                 "y2": bottom, "order": {"value": None}, "detail": {"field": "section", "type": "nominal"},
                 "fill": {"field": "fill", "type": "nominal", "scale": None}
                 if config.SITUATION_COLORS else {"value": "transparent"},
+                "opacity": {"value": 0.24 if config.SITUATION_COLORS else 1},
                 "tooltip": tooltip,
             },
-        })
+        }
+        layers.append(area)
+        params = []
+        opacity_conditions = []
         if select_section:
-            area = layers[-1]
-            area["name"] = "situation_fill"
             area["mark"].update(cursor="pointer")
-            area["params"] = [{
+            params.append({
                 "name": "situation_section",
                 "select": {
                     "type": "point", "fields": ["section"], "toggle": False, "on": "@situation_fill_marks:click",
                 },
-            }]
-            area["encoding"]["opacity"] = {
-                "condition": {"param": "situation_section", "empty": False, "value": 0.48},
-                "value": 0.24 if config.SITUATION_COLORS else 1,
-            }
-        layers.append({
+            })
+            opacity_conditions.append({"param": "situation_section", "empty": False, "value": 0.48})
+        if highlight_section:
+            params.append({
+                "name": "hovered_situation",
+                "select": {
+                    "type": "point", "fields": ["section"], "toggle": False,
+                    "on": "@situation_fill_marks:pointerover", "clear": "@situation_fill_marks:pointerout",
+                },
+            })
+            opacity_conditions.append({"param": "hovered_situation", "empty": False, "value": 0.34})
+        if params:
+            area["params"] = params
+            area["encoding"]["opacity"]["condition"] = opacity_conditions
+        edge_width = config.LINE_WIDTH["profile_footer_divider"]
+        edges = {
             "data": {"name": "situation_edges"},
             "mark": {
                 "type": "rule", "clip": True, "color": border_color,
-                "strokeWidth": config.LINE_WIDTH["profile_footer_divider"],
+                "strokeWidth": edge_width,
                 "opacity": config.TRANSPARENCY["profile_footer_divider_situation"],
             },
             "encoding": {
                 "y2": bottom,
                 "strokeDash": {"condition": {"test": "datum.type === 'УВ'", "value": [1, 0]}, "value": [4, 3]},
             },
-        })
+        }
+        layers.append(edges)
+        if highlight_section:
+            hovered = {"param": "hovered_situation", "empty": False}
+            edges["transform"] = [{"filter": {"not": hovered}}]
+            layers.append({
+                **edges,
+                "name": "situation_hover_edges",
+                "transform": [{"filter": hovered}],
+                "mark": {**edges["mark"], "strokeWidth": edge_width + 1},
+            })
         layers.append({
             "data": {"name": "situation_labels"},
             "mark": {

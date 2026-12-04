@@ -16,7 +16,10 @@ def click_anchors(points: list[dict]) -> list[dict]:
 
 _POINT_CLICK = st.components.v2.component(
     "hydraulic_profile_point_click",
-    html='<span class="point-preview" aria-hidden="true" hidden><span class="point-coordinates"></span></span>',
+    html=(
+        '<span class="limit-preview" aria-hidden="true" hidden></span>'
+        '<span class="point-preview" aria-hidden="true" hidden><span class="point-coordinates"></span></span>'
+    ),
     css="""
     .point-preview {
       position: fixed;
@@ -43,6 +46,12 @@ _POINT_CLICK = st.components.v2.component(
     }
     .point-preview[data-align="left"] .point-coordinates { left: auto; right: calc(100% + 8px); }
     .point-preview[data-align-y="below"] .point-coordinates { bottom: auto; top: calc(100% + 4px); }
+    .limit-preview {
+      position: fixed;
+      z-index: 3;
+      border-top: 2px dashed #da6200;
+      pointer-events: none;
+    }
     """,
     js="""
 const hitRadius = 200;
@@ -67,8 +76,10 @@ function lowerBound(points, x) {
 }
 
 export default function ({data, parentElement, setTriggerValue}) {
-  const selector = ".st-key-chart_insert_point [data-testid='stVegaLiteChart'] svg.marks";
+  const container = data.free ? ".st-key-chart_insert_top_limit" : ".st-key-chart_insert_point";
+  const selector = container + " [data-testid='stVegaLiteChart'] svg.marks";
   const marker = parentElement.querySelector(".point-preview");
+  const line = parentElement.querySelector(".limit-preview");
   const coordinates = marker.querySelector(".point-coordinates");
   const points = data.points;
   const ordered = points.every((point, index) => !index || points[index - 1].x <= point.x);
@@ -90,6 +101,16 @@ export default function ({data, parentElement, setTriggerValue}) {
     if (!Number.isFinite(sx) || !Number.isFinite(sy) || !sx || !sy) return null;
     const {clientX, clientY} = event;
     const x = low.x + (clientX - a.e) / sx;
+    const y = low.y + (clientY - a.f) / sy;
+    if (data.free) {
+      const bounds = svg.querySelector(".role-frame .background")?.getBoundingClientRect();
+      if (!bounds || clientX < bounds.left || clientX > bounds.right ||
+          clientY < bounds.top || clientY > bounds.bottom) return null;
+      const anchor = data.anchor;
+      return anchor ? {
+        x, y: anchor.y, anchorX: a.e + (anchor.x - low.x) * sx, anchorY: a.f + (anchor.y - low.y) * sy,
+      } : {x, y};
+    }
     const radiusX = hitRadius / Math.abs(sx);
     const first = ordered ? Math.max(1, lowerBound(points, x - radiusX)) : 1;
     for (let index = first; index < points.length; index++) {
@@ -100,18 +121,25 @@ export default function ({data, parentElement, setTriggerValue}) {
         clientX, clientY,
         a.e + (left.x - low.x) * sx, a.f + (left.y - low.y) * sy,
         a.e + (right.x - low.x) * sx, a.f + (right.y - low.y) * sy,
-      ) <= hitRadius) return {x, y: low.y + (clientY - a.f) / sy};
+      ) <= hitRadius) return {x, y};
     }
     return null;
   }
 
   function showMarker(event, point) {
+    const y = point.anchorY ?? event.clientY;
     marker.style.left = `${event.clientX}px`;
-    marker.style.top = `${event.clientY}px`;
+    marker.style.top = `${y}px`;
     marker.dataset.align = window.innerWidth - event.clientX < 180 ? "left" : "right";
-    marker.dataset.alignY = event.clientY < 56 ? "below" : "above";
+    marker.dataset.alignY = y < 56 ? "below" : "above";
     coordinates.textContent = `Пикетаж: ${point.x.toFixed(3)} м\nОтметка: ${point.y.toFixed(3)} м`;
     marker.hidden = false;
+    if (point.anchorX !== undefined) {
+      line.style.left = `${Math.min(point.anchorX, event.clientX)}px`;
+      line.style.top = `${y}px`;
+      line.style.width = `${Math.abs(point.anchorX - event.clientX)}px`;
+      line.hidden = false;
+    }
   }
 
   function pointermove(event) {
@@ -121,13 +149,22 @@ export default function ({data, parentElement, setTriggerValue}) {
       frame = undefined;
       const point = pending.buttons ? null : position(pending);
       if (point) showMarker(pending, point);
-      else marker.hidden = true;
+      else line.hidden = marker.hidden = true;
     });
   }
 
   function pointerdown(event) {
-    start = event.button === 0 && event.target.closest?.(selector)
-      ? {x: event.clientX, y: event.clientY} : null;
+    start = null;
+    if (event.button !== 0 || !event.target.closest?.(selector)) return;
+    start = {x: event.clientX, y: event.clientY};
+    if (data.free && position(event)) {
+      const input = document.querySelector(".st-key-top_limit_visual_description input");
+      if (input) {
+        start.description = input.value;
+        // Отправляем координаты и текст одним событием, без отдельного обновления от потери фокуса.
+        if (document.activeElement === input) event.preventDefault();
+      }
+    }
   }
 
   function click(event) {
@@ -135,7 +172,9 @@ export default function ({data, parentElement, setTriggerValue}) {
     const point = position(event);
     if (!point) return;
     showMarker(event, point);
-    setTriggerValue("point", point);
+    const value = {x: point.x, y: point.y};
+    if (start.description !== undefined) value.description = start.description;
+    setTriggerValue("point", value);
   }
 
   document.addEventListener("pointerdown", pointerdown, true);
@@ -143,7 +182,7 @@ export default function ({data, parentElement, setTriggerValue}) {
   document.addEventListener("click", click, true);
   return () => {
     cancelAnimationFrame(frame);
-    marker.hidden = true;
+    line.hidden = marker.hidden = true;
     document.removeEventListener("pointerdown", pointerdown, true);
     document.removeEventListener("pointermove", pointermove, true);
     document.removeEventListener("click", click, true);
@@ -153,9 +192,9 @@ export default function ({data, parentElement, setTriggerValue}) {
 )
 
 
-def read_profile_click(points: list[dict], key: str) -> dict | None:
+def read_profile_click(points: list[dict], key: str, *, free: bool = False, anchor: dict | None = None) -> dict | None:
     result = _POINT_CLICK(
-        key=key, data={"points": points, "anchors": click_anchors(points)},
+        key=key, data={"points": points, "anchors": click_anchors(points), "free": free, "anchor": anchor},
         on_point_change=lambda: None, height=0,
     )
     return result.point

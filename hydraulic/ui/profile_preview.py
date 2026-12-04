@@ -3,6 +3,7 @@
 from math import isfinite
 
 import streamlit as st
+from matplotlib.colors import to_hex
 
 from hydraulic import config
 from hydraulic.ui.profile_chart_view import keep_profile_chart_visible
@@ -14,7 +15,8 @@ def render_profile_preview(
     points: list[dict], sectors: list[dict], situation: list[dict], borders: list[dict], *,
     key: str, view_key: str, targets=(), select_sector=False, drag_targets: dict[int, list[int]] | None = None,
     select_situation=False, select_multiple=False, drag_below=False,
-    drag_points=False, insert_points=False, border_targets=(), highlight_sectors=False,
+    drag_points=False, insert_points=False, border_targets=(), highlight_sectors=False, highlight_situation=False,
+    top_limits=(), top_limit_anchor=None,
 ) -> int | tuple[int, int] | tuple[int, float, float] | list[int] | None:
     plot_points = [
         {"index": index, **point}
@@ -164,7 +166,7 @@ def render_profile_preview(
                 },
             }])
     situation_data, situation_marks, situation_overlays = situation_layers(
-        points_by_index, situation, borders, select_section=select_situation,
+        points_by_index, situation, borders, select_section=select_situation, highlight_section=highlight_situation,
     )
     layers.extend(situation_overlays)
     if targets:
@@ -362,6 +364,54 @@ def render_profile_preview(
     elif targets:
         selections.append("sector_point")
     interaction_data = {"drag_candidates": drag_candidates} if drag_candidates else {}
+    if top_limits:
+        interaction_data["profile_top_limits"] = [
+            {
+                "x": row["start_x"], "x2": row["end_x"], "y": row["elevation"],
+                "description": row["description"],
+            }
+            for row in top_limits
+            if all(row[field] is not None and isfinite(row[field]) for field in ("elevation", "start_x", "end_x"))
+            and row["start_x"] < row["end_x"]
+        ]
+        layers.append({
+            "name": "profile_top_limit_lines",
+            "data": {"name": "profile_top_limits"},
+            "mark": {
+                "type": "rule", "clip": True, "strokeDash": [7, 3, 2, 3],
+                "color": to_hex(config.COLOR["top_limit_line"]), "strokeWidth": config.LINE_WIDTH["top_limit_line"],
+            },
+            "encoding": {
+                "x2": {"field": "x2"},
+                "tooltip": [
+                    {"field": "description", "type": "nominal", "title": "Произвольная линия"},
+                    {"field": "y", "type": "quantitative", "title": "Отметка, м"},
+                    {"field": "x", "type": "quantitative", "title": "Начальный пикетаж, м"},
+                    {"field": "x2", "type": "quantitative", "title": "Конечный пикетаж, м"},
+                ],
+            },
+        })
+        layers.append({
+            "data": {"name": "profile_top_limits"},
+            "transform": [
+                {"filter": "datum.description != null && datum.description !== ''"},
+                {"calculate": "(datum.x + datum.x2) / 2", "as": "center_x"},
+            ],
+            "mark": {
+                "type": "text", "clip": True, "baseline": "bottom", "dy": -4,
+                "color": to_hex(config.COLOR["top_limit_text"]), "fontSize": config.FONT_SIZE["top_limit"],
+            },
+            "encoding": {
+                "x": {"field": "center_x", "type": "quantitative"},
+                "text": {"field": "description", "type": "nominal"},
+            },
+        })
+    if top_limit_anchor is not None:
+        interaction_data["profile_top_limit_anchor"] = [top_limit_anchor]
+        layers.append({
+            "data": {"name": "profile_top_limit_anchor"},
+            "mark": {"type": "point", "filled": True, "color": "#da6200", "clip": True, "size": 70},
+        })
     if drag_points:
         interaction_data["profile_point_handles"] = point_handles
     if insert_points:

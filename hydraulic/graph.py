@@ -1744,7 +1744,7 @@ class GraphProfile(Graph):
             self._y_limits.append(h)
             self._update_limit()
 
-    def draw_top_limit(self, h, x1=None, x2=None, text="{}\nH = {:.2f}"):
+    def draw_top_limit(self, h, x1=None, x2=None, text=None):
         # Если координаты начала и конца линии не заданы, устанавливаем по границе профиля
         # если есть участки 'Левая пойма', 'Правая пойма' задаем границы линии по участкам
         if x1 is None:
@@ -1763,7 +1763,7 @@ class GraphProfile(Graph):
         top_limit_text = self.ax.text(
             cent_x,
             h + (y_step * 0.2),
-            f"{self.morfostvor.top_limit_description}\nH = {h:.2f}",
+            f"{self.morfostvor.top_limit_description if text is None else text}\nH = {h:.2f}",
             color=config.COLOR["top_limit_text"],
             fontsize=config.FONT_SIZE["top_limit"],
             weight="bold",
