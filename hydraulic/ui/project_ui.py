@@ -1,5 +1,6 @@
 """Состояние проекта и его элементы управления в Streamlit."""
 
+import hashlib
 import json
 from collections import Counter
 from contextlib import contextmanager
@@ -29,11 +30,15 @@ SIDEBAR_SETTINGS = {
 }
 _CONFIG_LOCK = RLock()
 _CALCULATION_STATE_KEYS = (
-    "calculation_results_by_source", "settings_parameters_changed",
+    "calculation_results_by_source", "settings_parameters_changed", "longitudinal_state",
     "automatic_recalculation_enabled", "automatic_recalculation_requested", "automatic_recalculation_failed_key",
     "observed_calculation_parameters", "calculation_recalc_pending_since", "calculation_recalc_toast_shown",
     "all_profiles_report", "all_profiles_report_name", "all_profiles_calculation_key",
 )
+
+
+def calculation_signature(data) -> str:
+    return hashlib.sha256(json.dumps(data, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
 def sync_sidebar_settings(settings: dict, *, replace: bool = False) -> None:

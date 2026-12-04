@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import tempfile
 import time
 from pathlib import Path
@@ -15,7 +13,12 @@ from pathvalidate import sanitize_filename
 from hydraulic import config
 from hydraulic.profile_data import make_morfostvor
 from hydraulic.project import SETTING_RANGES
-from hydraulic.ui.project_ui import CALC_LABELS, SIDEBAR_SETTINGS, sync_sidebar_settings
+from hydraulic.ui.project_ui import (
+    CALC_LABELS,
+    SIDEBAR_SETTINGS,
+    calculation_signature,
+    sync_sidebar_settings,
+)
 from hydraulic.report import generate_morfostvor_report
 from hydraulic.report_lib import insert_summary_QV_tables
 from hydraulic.ui.profile_preview import render_profile_preview
@@ -24,10 +27,6 @@ from hydraulic.ui.profile_preview import render_profile_preview
 def parameter_signature() -> tuple[object, ...]:
     """Возвращает значения параметров, которые могут запустить новый расчёт."""
     return tuple(st.session_state.get(key) for key in SIDEBAR_SETTINGS)
-
-
-def calculation_signature(data) -> str:
-    return hashlib.sha256(json.dumps(data, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
 profiles = st.session_state["project_profiles"]

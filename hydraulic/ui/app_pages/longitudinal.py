@@ -1,0 +1,224 @@
+"""Построение продольного профиля по створам открытого проекта."""
+
+from math import isfinite
+
+import altair as alt
+import pandas as pd
+import streamlit as st
+
+from hydraulic.lib import station_from_title
+from hydraulic.profile_data import make_morfostvor
+from hydraulic.ui.project_ui import calculation_signature
+
+
+BOTTOM = "Низшее дно"
+WATERLINE = "Урез воды"
+DESIGN = "РУВВ"
+EROSION = "Предельный размыв"
+TOP = "Верхняя граница сооружения"
+DISTANCE = "Расстояние вдоль русла, м"
+ORDER = "№ створа"
+TITLE = "Створ"
+
+
+def numeric_level(value):
+    """Преобразует числовой урез, в том числе из старых файлов проекта."""
+    try:
+        level = float(str(value).strip().replace(",", "."))
+    except ValueError:
+        return None
+    return level if isfinite(level) else None
+
+
+def probability_label(value):
+    label = str(value).strip()
+    number = numeric_level(label.removesuffix("%"))
+    return f"Обеспеченность {number:g} %" if number is not None else f"Обеспеченность «{label}»"
+
+
+def source_levels(profile):
+    levels = {
+        BOTTOM: min(y for _, y in profile["points"]),
+        WATERLINE: numeric_level(profile["waterline"]),
+        EROSION: profile["erosion_limit"],
+        TOP: profile["top_limit"],
+    }
+    occurrences = {}
+    for line in profile["top_limits"]:
+        name = line["description"].strip() or "Без названия"
+        occurrences[name] = occurrences.get(name, 0) + 1
+        suffix = f" ({occurrences[name]})" if occurrences[name] > 1 else ""
+        levels[f"Линия «{name}»{suffix}"] = line["elevation"]
+    return levels
+
+
+def probability_series(profile):
+    occurrences = {}
+    for probability, _ in profile["probability"]:
+        label = probability_label(probability)
+        occurrences[label] = occurrences.get(label, 0) + 1
+        yield f"{label} ({occurrences[label]})" if occurrences[label] > 1 else label
+
+
+def render_chart(table, levels, axis):
+    data = table.melt(
+        id_vars=[ORDER, TITLE, DISTANCE],
+        value_vars=levels,
+        var_name="Уровень",
+        value_name="Отметка, м",
+    ).sort_values(axis)
+    # Null elevations start a new segment so a missing observation leaves a gap.
+    data["Участок"] = (
+        data["Отметка, м"].isna().groupby(data["Уровень"], sort=False).cumsum()
+    )
+    data = data.dropna(subset=["Отметка, м"])
+    if data.empty:
+        st.info("Для выбранных уровней пока нет отметок.")
+        return
+
+    x = alt.X(field=axis, type="quantitative", scale=alt.Scale(zero=False))
+    if axis == ORDER:
+        x = x.axis(values=table[ORDER].tolist(), format="d")
+    chart = alt.Chart(data).mark_line(point=True).encode(
+        x=x,
+        y=alt.Y(field="Отметка, м", type="quantitative", scale=alt.Scale(zero=False)),
+        color=alt.Color(field="Уровень", type="nominal", sort=levels),
+        detail=alt.Detail(field="Участок", type="nominal"),
+        order=alt.Order(field=axis, type="quantitative"),
+        tooltip=[
+            alt.Tooltip(field=TITLE, type="nominal"),
+            alt.Tooltip(field=axis, type="quantitative"),
+            alt.Tooltip(field="Уровень", type="nominal"),
+            alt.Tooltip(field="Отметка, м", type="quantitative", format=".3f"),
+        ],
+    ).properties(height=420)
+    st.altair_chart(chart, width="stretch")
+
+
+def save_selection(widget_key, state_key):
+    state[state_key] = st.session_state[widget_key]
+
+
+def save_distances(widget_key, displayed_profiles):
+    edited_rows = st.session_state[widget_key]["edited_rows"]
+    for row, changes in edited_rows.items():
+        if DISTANCE not in changes:
+            continue
+        profile_id = displayed_profiles[row]
+        distance = changes[DISTANCE]
+        if distance is None:
+            state["stations"].pop(profile_id, None)
+        elif isfinite(distance) and distance >= 0:
+            state["stations"][profile_id] = distance
+    # The next render can reorder rows. Discard edits indexed by the old order.
+    state["distance_editor_revision"] = state.get("distance_editor_revision", 0) + 1
+
+
+st.title("Продольный профиль")
+profiles = st.session_state["project_profiles"]
+if not profiles:
+    st.info("Добавьте створы на странице «Створы» или импортируйте их через меню «Проект».")
+    st.stop()
+
+state = st.session_state.setdefault("longitudinal_state", {"stations": {}, "results": {}})
+generation = st.session_state.get("project_generation", 0)
+prefix = f"longitudinal_{generation}"
+numbers = {key: number for number, key in enumerate(profiles, 1)}
+selected_key = f"{prefix}_profiles"
+if selected_key not in st.session_state:
+    st.session_state[selected_key] = [key for key in state.get("profiles", profiles) if key in profiles]
+selected = st.multiselect(
+    "Створы для построения", list(profiles),
+    format_func=lambda key: f"{numbers[key]}. {profiles[key]['title']}",
+    key=selected_key, on_change=save_selection, args=(selected_key, "profiles"),
+)
+
+if not selected:
+    st.info("Выберите хотя бы один створ.")
+    st.stop()
+
+row_ids = tuple(key for key in profiles if key in selected)
+base_levels = {key: source_levels(profiles[key]) for key in row_ids}
+probabilities = {key: list(probability_series(profiles[key])) for key in row_ids}
+calculated_options = [DESIGN, *dict.fromkeys(level for labels in probabilities.values() for level in labels)]
+options = [*dict.fromkeys(level for values in base_levels.values() for level in values), *calculated_options]
+level_key = f"{prefix}_levels"
+if level_key not in st.session_state:
+    st.session_state[level_key] = [level for level in state.get("levels", [BOTTOM, WATERLINE]) if level in options]
+levels = st.multiselect(
+    "Уровни на графике", options, key=level_key,
+    on_change=save_selection, args=(level_key, "levels"),
+)
+
+settings = st.session_state["project_settings"]
+results = state["results"]
+existing_results = st.session_state.get("calculation_results_by_source", {})
+signatures = {key: calculation_signature([profiles[key], settings]) for key in row_ids}
+for key in row_ids:
+    existing = existing_results.get(key, {})
+    if existing.get("calculation_key") == signatures[key]:
+        results[key] = (signatures[key], existing["calculated"].levels_result["H"].tolist())
+
+if st.button("Рассчитать уровни выбранных створов"):
+    with st.spinner("Выполняется расчёт уровней…"):
+        for key in row_ids:
+            source = profiles[key]
+            if key in results and results[key][0] == signatures[key]:
+                continue
+            try:
+                profile = make_morfostvor(source)
+                profile.calculate(levels_only=True)
+                results[key] = (signatures[key], profile.levels_result["H"].tolist())
+            except Exception as exc:
+                st.error(f"Створ №{numbers[key]} «{source['title']}»: {exc}")
+
+rows = []
+missing = []
+for key in row_ids:
+    source = profiles[key]
+    result = results.get(key)
+    elevations = {}
+    if result and result[0] == signatures[key]:
+        elevations = dict(zip(probabilities[key], result[1]))
+        elevations[DESIGN] = result[1][source["design_water_level_index"]]
+    else:
+        missing.append(str(numbers[key]))
+    rows.append({
+        ORDER: numbers[key], TITLE: source["title"], DISTANCE: state["stations"].get(key, station_from_title(source["title"])),
+        **base_levels[key], **elevations,
+    })
+
+table = pd.DataFrame.from_records(rows, columns=[ORDER, TITLE, DISTANCE, *levels])
+table[[DISTANCE, *levels]] = table[[DISTANCE, *levels]].astype(float)
+axis = ORDER
+if table[DISTANCE].notna().all():
+    if table[DISTANCE].is_unique:
+        axis = DISTANCE
+    else:
+        st.warning("Расстояния выбранных створов должны различаться. На графике используются номера створов.")
+table = table.sort_values(axis)
+displayed_profiles = tuple(row_ids[index] for index in table.index)
+
+st.subheader("Предварительный просмотр")
+if missing and any(level in calculated_options for level in levels):
+    st.info(f"Нужен расчёт уровней для створов № {', '.join(missing)}.")
+if levels:
+    render_chart(table, levels, axis)
+else:
+    st.info("Выберите уровни для отображения на графике.")
+
+st.subheader("Параметры продольного профиля")
+if table[DISTANCE].isna().any():
+    st.caption("Заполните пустые расстояния, чтобы построить график по метрам вдоль русла.")
+editor_key = f"{prefix}_distance_table_{state.get('distance_editor_revision', 0)}"
+st.data_editor(
+    table, hide_index=True, width="stretch", disabled=[ORDER, TITLE, *levels],
+    key=editor_key, on_change=save_distances, args=(editor_key, displayed_profiles),
+    column_config={
+        DISTANCE: st.column_config.NumberColumn(
+            "Расстояние, м", min_value=0.0, format="%.3f",
+            help="Считывается из названия створа. Чтобы вернуть распознанное значение, очистите ячейку.",
+        ),
+        **{level: st.column_config.NumberColumn(f"{level}, м", format="%.3f") for level in levels},
+    },
+)

@@ -70,12 +70,17 @@ def run() -> None:
         icon=":material/terrain:",
     )
 
+    longitudinal_page = st.Page(
+        pages_directory / "longitudinal.py",
+        title="Продольный профиль",
+        icon=":material/show_chart:",
+    )
     project_page = st.Page(
         pages_directory / "project.py",
         title="Проект",
         visibility="hidden",
     )
-    menu_pages = [calculation_page, profiles_page, settings_page]
+    menu_pages = [calculation_page, profiles_page, longitudinal_page, settings_page]
     pages = [*menu_pages, project_page]
     page = st.navigation(pages, position="hidden")
 
@@ -104,9 +109,10 @@ def run() -> None:
 
     with st.sidebar:
         st.caption(st.session_state["project_name"])
-        if st.session_state["project_profiles"]:
-            render_profile_selector()
-        else:
-            st.caption("В проекте пока нет створов.")
+        if page.url_path != longitudinal_page.url_path:
+            if st.session_state["project_profiles"]:
+                render_profile_selector()
+            else:
+                st.caption("В проекте пока нет створов.")
     with use_project_settings(settings):
         page.run()

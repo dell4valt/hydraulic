@@ -713,7 +713,8 @@ class Morfostvor:
 
         return (obsp, q_max)
 
-    def calculate(self):
+    def calculate(self, *, levels_only=False):
+        """Рассчитывает гидравлику створа, при необходимости без построения графиков."""
         # Значение расхода до которого необходимо
         # считать (максимальной введенная обеспеченности + 20%)
         consumption_check = self.get_q_max()[1] + (self.get_q_max()[1] * (config.PRC_CALCS_AFTER_MAX_Q / 100))
@@ -807,6 +808,8 @@ class Morfostvor:
         p_table = df.xs("Сумма", level="Участок")
         self.levels_result = self.get_prob_table(p_table)
         self.hydraulic_table = df
+        if levels_only:
+            return df
         self.smoothed_hydraulic_tables = self._make_smoothed_hydraulic_tables(df)
         self.smoothed_hydraulic_table = self.smoothed_hydraulic_tables.get("Сумма", pd.DataFrame())
         self.smoothed_curve_tables = self._make_smoothed_curve_tables(df, self.smoothed_hydraulic_tables)

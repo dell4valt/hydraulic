@@ -20,7 +20,9 @@
     calculate_line_length: Вычисляет длину ломаной линии по координатам точек.
 """
 
+import re
 import sys
+from math import isfinite
 from pathlib import Path
 
 import numpy as np
@@ -188,6 +190,30 @@ def get_pk(distance: float, divider=100, decimal=False) -> str:
     if divider < 1000:
         return f"{int(first)}+{int(second):02d}{decimal}"
     return f"{int(first)}+{int(second):03d}{decimal}"
+
+
+_STATION_PATTERN = re.compile(
+    r"(?<!\w)(?:(?P<unit>пк|pk|км|km)\.?\s*)?(?P<major>[0-9]+)"
+    r"(?:\s*\+\s*(?P<offset>[0-9]+(?:[.,][0-9]+)?))?"
+    r"(?!\w|[.,][0-9]|\s*\+)",
+    re.IGNORECASE,
+)
+
+
+def station_from_title(title: str) -> float | None:
+    """Извлекает однозначно указанный пикетаж створа и возвращает расстояние в метрах."""
+    distances = set()
+    for match in _STATION_PATTERN.finditer(title):
+        unit = (match["unit"] or "").lower()
+        offset = match["offset"]
+        if offset is None and unit not in {"пк", "pk"}:
+            continue
+        step = 1000 if unit in {"км", "km"} else 100
+        remainder = float(offset.replace(",", ".")) if offset else 0.0
+        distance = float(match["major"]) * step + remainder
+        if remainder < step and isfinite(distance):
+            distances.add(distance)
+    return distances.pop() if len(distances) == 1 else None
 
 
 def floor_float(n, precision=0):
