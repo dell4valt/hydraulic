@@ -368,6 +368,19 @@ def test_profile_edits_points_on_chart_and_preserves_references():
     assert saved["points"] == [[0, 2], [6.5, 0.8], [10, 2]]
     assert saved["situation"][0]["start_point"] == saved["situation_borders"][0]["point"] == 1
 
+    edit_profile_table(app, "erosion", added_rows=[{"x": 1}, {"x": 3}])
+    edit_profile_table(app, "top_limits", added_rows=[
+        {"elevation": 3, "start_x": 2, "end_x": 4, "description": "Настил"},
+    ])
+    app.segmented_control[0].set_value("Точки профиля").run()
+    app.segmented_control[1].set_value("Переместить точку").run()
+    for destination, expected in ((-2, [0, 8.5, 12]), (-1, [0, 9.5, 13])):
+        select({"profile_point_grab": [{"index": 0, "x": 0, "y": 2}],
+                "profile_point_x": {"x": [destination, 0]}})
+        assert table("points")["x"].tolist() == expected
+    assert table("erosion")["x"].tolist() == [4, 6]
+    assert table("top_limits")[["start_x", "end_x"]].iloc[0].tolist() == [5, 7]
+
 
 def test_profile_edits_situation_on_chart():
     app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()

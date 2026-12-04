@@ -474,7 +474,8 @@ def _edit_points_on_chart(preview, points, sectors, situation, borders, key, vie
         return None
     if mode == "Переместить точку":
         st.caption("Перетащите точку мышью. Удерживайте Shift, чтобы двигать её только по одной оси.")
-        move = preview(drag_points=True, key=f"{view_key}_chart_point_move")
+        origin_revision = st.session_state.get(f"{view_key}_point_origin_revision", 0)
+        move = preview(drag_points=True, key=f"{view_key}_chart_point_move_{origin_revision}")
         lock_profile_point_axis()
         if move is None:
             return None
@@ -719,6 +720,7 @@ def _edit_profile(data: dict, key: str) -> dict:
     situation_draft = _table_draft(key, "situation", data["situation"])
     border_draft = _table_draft(key, "borders", data["situation_borders"])
     top_limit_draft = _table_draft(key, "top_limits", data["top_limits"])
+    erosion_draft = _table_draft(key, "erosion", [[x] for x in data["erosion_limit_coord"]])
     extended_sectors = None
     with right:
         st.markdown("**Расчётные участки**")
@@ -750,7 +752,7 @@ def _edit_profile(data: dict, key: str) -> dict:
                 value=None if data["erosion_limit"] is None else float(data["erosion_limit"]),
                 key=f"{key}_erosion_limit",
             )
-            limits = _edit_rows(f"{key}_erosion", [[x] for x in data["erosion_limit_coord"]], {
+            limits = _edit_rows(erosion_draft["editor_key"], erosion_draft["rows"], {
                 "x": ("Пикетаж границы размыва, м", "Float64"),
             })
             st.caption("Укажите два пикетажа для одного интервала размыва или четыре для двух интервалов.")
@@ -797,10 +799,24 @@ def _edit_profile(data: dict, key: str) -> dict:
     updates = {"sectors": extended_sectors} if extended_sectors is not None else {}
     if chart_edit is not None:
         updates.update(chart_edit)
+    if "points" in updates and (origin := updates["points"][0]["x"]):
+        def rebase(rows, *fields):
+            return [
+                {**row, **{field: row[field] - origin for field in fields if row[field] is not None}}
+                for row in rows
+            ]
+
+        updates["points"] = rebase(updates["points"], "x")
+        updates["erosion"] = rebase(limits, "x")
+        updates["top_limits"] = rebase(top_limits, "start_x", "end_x")
+        # После переноса нуля первая точка может иметь прежние координаты.
+        # Сбрасываем выбор Vega, чтобы не применить тот же жест повторно.
+        origin_revision_key = f"{key}_point_origin_revision"
+        st.session_state[origin_revision_key] = st.session_state.get(origin_revision_key, 0) + 1
     if updates:
         drafts = {
             "points": point_draft, "sectors": sector_draft, "situation": situation_draft, "borders": border_draft,
-            "top_limits": top_limit_draft,
+            "top_limits": top_limit_draft, "erosion": erosion_draft,
         }
         for table, rows in updates.items():
             revision = drafts[table]["revision"] + 1
