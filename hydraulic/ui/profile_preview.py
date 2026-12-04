@@ -272,17 +272,14 @@ def render_profile_preview(
             "(abs(sector_boundary_drag.x[0] - datum.origin_x) >= abs(sector_boundary_drag.x[1] - datum.origin_x) "
             "? sector_boundary_drag.x[0] : sector_boundary_drag.x[1])"
         )
-        if not drag_below:
-            layers.append({
-                "name": "sector_boundary_line",
-                "transform": [is_boundary],
-                "mark": {"type": "rule", "color": "#156da8", "strokeWidth": 2, "clip": True},
-                "encoding": {"y2": drag_end_height},
-            })
         layers.extend([
             {
                 "name": "sector_boundary_handle",
-                "transform": [is_boundary],
+                **({"data": {"name": "sector_points"}} if not drag_below else {}),
+                "transform": [
+                    is_boundary,
+                    *([{"filter": {"field": "boundary", "equal": True}}] if not drag_below else []),
+                ],
                 "mark": {
                     "type": "rule", "color": "#156da8", "strokeWidth": 10, "strokeOpacity": 0,
                     "clip": True, "cursor": "ew-resize",

@@ -336,7 +336,8 @@ def test_profile_edit_sectors_on_chart():
     chart = app.get("vega_lite_chart")[0]
     assert "sector_boundary_drag" in chart.proto.selection_mode
     layers = {layer.get("name"): layer for layer in json.loads(chart.proto.spec)["layer"]}
-    assert layers["sector_boundary_line"]["mark"]["strokeWidth"] == layers["sector_boundary_preview"]["mark"]["strokeWidth"]
+    assert "sector_boundary_line" not in layers
+    assert layers["sector_boundary_handle"]["data"] == {"name": "sector_points"}
     assert layers["sector_boundary_handle"]["mark"]["strokeOpacity"] == 0
     grip = {"sector_boundary_grab": [{"index": 1}], "profile_zoom": zoom}
     send_chart_selection({**grip, "sector_boundary_drag": {"x": [5, 5.2]}})

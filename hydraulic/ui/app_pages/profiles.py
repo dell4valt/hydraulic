@@ -427,7 +427,7 @@ def _edit_profile_on_chart(
             candidates = sorted(valid_points.intersection(range(left["start_point"] + 1, right["end_point"])))
             if origin in valid_points and len(candidates) > 1:
                 drag_targets[origin] = candidates
-        st.caption("Перетащите любую синюю границу. При отпускании она привяжется к ближайшей допустимой точке.")
+        st.caption("Наведите на участок и перетащите его подсвеченную границу к нужной точке профиля.")
         move = preview(drag_targets=drag_targets, key=f"{key}_chart_move")
         if not drag_targets:
             st.caption("Нет границ, которые можно перенести.")
