@@ -13,6 +13,7 @@ from pathvalidate import sanitize_filename
 from hydraulic.models import SituationSector
 from hydraulic.profile_data import validate_profile_data
 from hydraulic.profile_validation import validate_profile_sectors
+from hydraulic.ui.profile_point_axis import lock_profile_point_axis
 from hydraulic.ui.profile_point_click import read_profile_click
 from hydraulic.ui.profile_points import delete_profile_points, insert_profile_point, move_profile_point
 from hydraulic.ui.profile_preview import render_profile_preview
@@ -295,8 +296,9 @@ def _edit_points_on_chart(preview, points, sectors, situation, borders, key, vie
         preview(key=f"{key}_chart_view")
         return None
     if mode == "Переместить точку":
-        st.caption("Перетащите точку мышью. Пикетаж ограничен соседними точками.")
+        st.caption("Перетащите точку мышью. Удерживайте Shift, чтобы двигать её только по одной оси.")
         move = preview(drag_points=True, key=f"{view_key}_chart_point_move")
+        lock_profile_point_axis()
         if move is None:
             return None
         try:
