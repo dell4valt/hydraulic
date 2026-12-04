@@ -15,6 +15,40 @@ from hydraulic.ui.project_ui import (
 )
 
 
+_PAGE_MENU_STYLE = """
+<style>
+.st-key-page_menu button[data-testid="stBaseButton-tertiary"] {
+    min-height: 0;
+    padding: 0.25rem 0.4rem;
+    gap: 0.45rem;
+    border: 0;
+    border-radius: var(--st-button-radius, 0.4rem);
+    color: var(--st-text-color, inherit);
+    font-weight: normal;
+    text-decoration: none;
+    white-space: nowrap;
+}
+.st-key-page_menu button[data-testid="stBaseButton-tertiary"],
+.st-key-page_menu button[data-testid="stBaseButton-tertiary"] p {
+    font-size: 0.875rem;
+    line-height: 1.5;
+}
+.st-key-page_menu button[data-testid="stBaseButton-tertiary"] [data-testid="stIconMaterial"] {
+    font-size: 1rem;
+}
+.st-key-page_menu button[data-testid="stBaseButton-tertiary"]:is(:enabled:hover, :disabled) {
+    color: inherit;
+    background: color-mix(in srgb, currentColor 8%, transparent);
+}
+.st-key-page_menu button[data-testid="stBaseButton-tertiary"]:disabled {
+    box-shadow: none;
+    opacity: 1;
+    cursor: default;
+}
+</style>
+"""
+
+
 def run() -> None:
     pages_directory = Path(__file__).with_name("app_pages")
     st.set_page_config(page_title="Hydraulic", page_icon="🌊", layout="wide", initial_sidebar_state="expanded")
@@ -49,16 +83,20 @@ def run() -> None:
     editing_profiles = page.url_path == profiles_page.url_path
     if not editing_profiles:
         st.session_state.pop("profile_leave_action", None)
+    st.html(_PAGE_MENU_STYLE)
     project_export = process_project_menu()
-    with st.container(horizontal=True, vertical_alignment="center", gap="xxsmall"):
+    with st.container(key="page_menu", horizontal=True, vertical_alignment="center", gap="xsmall"):
         render_project_menu(project_export)
         for destination in menu_pages:
-            if editing_profiles and destination is not profiles_page:
-                if st.button(destination.title, icon=destination.icon, type="tertiary",
-                             key=f"profile_leave_for_{destination.url_path}"):
+            active = page.url_path == destination.url_path
+            if st.button(
+                destination.title, icon=destination.icon, type="tertiary", disabled=active,
+                key=f"page_menu_{destination.url_path or 'home'}",
+            ):
+                if editing_profiles:
                     st.session_state["profile_leave_action"] = partial(st.switch_page, destination)
-            else:
-                st.page_link(destination, width="content")
+                else:
+                    st.switch_page(destination)
 
     settings = effective_settings()
     st.session_state["project_settings"] = settings

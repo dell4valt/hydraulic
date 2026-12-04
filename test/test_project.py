@@ -115,6 +115,16 @@ def test_profile_json_link_imports_into_empty_project():
     assert not app.sidebar.error
 
 
+def test_page_menu_keeps_the_same_buttons_on_all_pages():
+    app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
+    labels = ["Расчёт", "Створы", "Настройки"]
+    for active, destination in zip(labels, ["Створы", "Настройки", "Расчёт"]):
+        menu = [button for button in app.button if button.key and button.key.startswith("page_menu_")]
+        assert [button.label for button in menu] == labels
+        assert [button.label for button in menu if button.proto.disabled] == [active]
+        click(app, destination)
+
+
 def test_leaving_profile_prompts_only_for_unsaved_changes():
     app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
     app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
