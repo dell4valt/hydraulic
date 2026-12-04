@@ -154,8 +154,17 @@ def test_profile_edits_points_on_chart_and_preserves_references():
         return next(frame.value for frame in app.dataframe if frame.proto.id.endswith(f"_{suffix}"))
 
     app.segmented_control[1].set_value("Переместить точку").run()
-    select({"profile_point_grab": [{"index": 1}], "profile_point_x": {"x": [5, 6]}, "profile_point_y": {"y": [0, 0.5]}})
+    before_move = app.get("vega_lite_chart")[0].proto.id
+    drag = {"profile_point_grab": [{"index": 1, "x": 5, "y": 0}],
+            "profile_point_x": {"x": [5, 6]}, "profile_point_y": {"y": [0, 0.5]}}
+    select(drag)
     assert table("points").iloc[1].tolist() == [6, 0.5]
+    select({"profile_point_grab": [{"index": 1, "x": 6, "y": 0.5}],
+            "profile_point_x": {"x": [6, 6.5]}, "profile_point_y": {"y": [0.5, 0.8]}})
+    assert table("points").iloc[1].tolist() == [6.5, 0.8]
+    assert app.get("vega_lite_chart")[0].proto.id == before_move
+    select(drag)
+    assert table("points").iloc[1].tolist() == [6.5, 0.8]
 
     app.segmented_control[1].set_value("Добавить точку").run()
     chart = app.get("vega_lite_chart")[0]
@@ -167,7 +176,7 @@ def test_profile_edits_points_on_chart_and_preserves_references():
     trigger.json_trigger_value = json.dumps([{"event": "point", "value": {"x": 3, "y": 1.1}}])
     app._run(widgets)
     assert not app.exception
-    assert table("points")["x"].tolist() == [0, 3, 6, 10]
+    assert table("points")["x"].tolist() == [0, 3, 6.5, 10]
     assert app.get("vega_lite_chart")[0].proto.id == chart.proto.id
     assert any(item.proto.id == frame.proto.id for item in app.get("bidi_component"))
     assert table("points").iloc[1]["y"] == 1.1
@@ -180,7 +189,7 @@ def test_profile_edits_points_on_chart_and_preserves_references():
     trigger = widgets.widgets.add(id=_make_trigger_id(component.proto.id, "events"))
     trigger.json_trigger_value = json.dumps([{"event": "point", "value": {"x": 8, "y": 1.3}}])
     app._run(widgets)
-    assert table("points")["x"].tolist() == [0, 3, 6, 8, 10]
+    assert table("points")["x"].tolist() == [0, 3, 6.5, 8, 10]
 
     app.segmented_control[1].set_value("Удалить точки").run()
     select({"sector_point": [{"index": 0}, {"index": 1}, {"index": 2}, {"index": 3}]})
@@ -191,7 +200,7 @@ def test_profile_edits_points_on_chart_and_preserves_references():
     click(app, "Сохранить створ")
     assert not app.error
     saved = app.session_state["project_profiles"][app.session_state["active_profile_id"]]
-    assert saved["points"] == [[0, 2], [6, 0.5], [10, 2]]
+    assert saved["points"] == [[0, 2], [6.5, 0.8], [10, 2]]
     assert saved["situation"][0]["start_point"] == saved["situation_borders"][0]["point"] == 1
 
 

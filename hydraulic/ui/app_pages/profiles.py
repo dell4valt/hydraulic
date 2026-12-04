@@ -72,6 +72,10 @@ _SECTOR_TOOLBAR_STYLE = """
     height: 2rem;
 }
 .st-key-chart_insert_point [data-testid="stVegaLiteChart"] svg.marks { cursor: crosshair; }
+.st-key-profile_chart_surface
+    :is(.profile_point_x_brush, .profile_point_y_brush, .profile_point_x_brush_bg, .profile_point_y_brush_bg) path {
+    pointer-events: none;
+}
 </style>
 """
 
@@ -292,7 +296,7 @@ def _edit_points_on_chart(preview, points, sectors, situation, borders, key, vie
         return None
     if mode == "Переместить точку":
         st.caption("Перетащите точку мышью. Пикетаж ограничен соседними точками.")
-        move = preview(drag_points=True, key=f"{key}_chart_move")
+        move = preview(drag_points=True, key=f"{view_key}_chart_point_move")
         if move is None:
             return None
         try:
