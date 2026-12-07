@@ -4,7 +4,7 @@ import json
 from math import isfinite
 from base64 import b64decode
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import PureWindowsPath
 from uuid import uuid4
 
@@ -12,6 +12,7 @@ from matplotlib.colors import is_color_like
 
 from hydraulic import config
 from hydraulic.profile_data import read_excel_profiles, validate_profile_data
+from hydraulic.profile_validation import is_number
 
 
 FORMAT = "hydraulic-project"
@@ -55,6 +56,7 @@ class Project:
     selected_profile: str | None = None
     longitudinal_profiles: list[str] | None = None
     longitudinal_levels: list[str] | None = None
+    longitudinal_stations: dict[str, float] = field(default_factory=dict)
 
 
 def _validate_setting(value, default, name: str, group: str) -> None:
@@ -121,6 +123,7 @@ def dump_project(project: Project) -> bytes:
             "selected_profile": project.selected_profile,
             "longitudinal_profiles": project.longitudinal_profiles,
             "longitudinal_levels": project.longitudinal_levels,
+            "longitudinal_stations": project.longitudinal_stations,
         },
         ensure_ascii=False,
         allow_nan=False,
@@ -179,7 +182,16 @@ def load_project(data: bytes) -> Project:
         longitudinal["longitudinal_profiles"] = [
             key for key in longitudinal["longitudinal_profiles"] if key in profiles
         ]
-    return Project(name, settings, profiles, selected or next(iter(profiles), None), **longitudinal)
+    stations = document.get("longitudinal_stations", {})
+    if not isinstance(stations, dict) or any(
+        not key or not is_number(distance) or distance < 0 for key, distance in stations.items()
+    ):
+        raise ValueError("Неверные расстояния створов на продольном профиле.")
+    return Project(
+        name, settings, profiles, selected or next(iter(profiles), None),
+        longitudinal_stations={key: distance for key, distance in stations.items() if key in profiles},
+        **longitudinal,
+    )
 
 
 def _migrate_workbook_project(document: dict, settings: dict) -> Project:

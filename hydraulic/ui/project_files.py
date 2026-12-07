@@ -50,6 +50,9 @@ def process_project_menu() -> dict | None:
             state["project_name"], effective_settings(), profiles, state["active_profile_id"],
             longitudinal_profiles=None if selected is None else [key for key in selected if key in profiles],
             longitudinal_levels=longitudinal.get("levels"),
+            longitudinal_stations={
+                key: distance for key, distance in longitudinal.get("stations", {}).items() if key in profiles
+            },
         )
         return {"id": request["id"], "filename": _project_filename(), "text": dump_project(project).decode("utf-8")}
     elif action == "error" and isinstance(request.get("message"), str):
