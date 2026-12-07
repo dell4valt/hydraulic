@@ -11,20 +11,22 @@ def station_distance(profile_id: str, profile: dict, distances: dict) -> float |
 
 
 def water_surface_slopes(observations: dict[str, tuple[float | None, float | None]]) -> dict[str, float]:
-    """Безразмерный уклон на участке до следующего створа, для последнего — от предыдущего."""
+    """Безразмерный уклон между соседями створа, на краях — по ближайшей паре."""
     stations = sorted(
         ((distance, profile_id, level) for profile_id, (distance, level) in observations.items() if is_number(distance)),
     )
+    if len(stations) < 2:
+        return {}
+
     counts = Counter(distance for distance, _, _ in stations)
     slopes = {}
-    for index, (left, right) in enumerate(zip(stations, stations[1:])):
-        x1, first, h1 = left
-        x2, last, h2 = right
-        if counts[x1] != 1 or counts[x2] != 1 or not is_number(h1) or not is_number(h2):
+    last_index = len(stations) - 1
+    for index, (distance, profile_id, _) in enumerate(stations):
+        x1, _, h1 = stations[max(0, index - 1)]
+        x2, _, h2 = stations[min(last_index, index + 1)]
+        if any(counts[x] != 1 for x in (x1, distance, x2)) or not is_number(h1) or not is_number(h2):
             continue
         slope = (h1 - h2) / (x2 - x1)
         if is_number(slope):
-            slopes[first] = slope
-            if index == len(stations) - 2:
-                slopes[last] = slope
+            slopes[profile_id] = slope
     return slopes

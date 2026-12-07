@@ -289,7 +289,8 @@ st.data_editor(
         ),
         WATER_SLOPE: st.column_config.NumberColumn(
             WATER_SLOPE, format="%.3f",
-            help="Очистите ручное значение, чтобы вернуть уклон по урезам соседних створов.",
+            help="Внутри профиля уклон считается между предыдущим и следующим створами, на краях — по ближайшей паре. "
+                 "Очистите ручное значение, чтобы вернуть автоматический уклон.",
         ),
         **{level: st.column_config.NumberColumn(f"{level}, м", format="%.2f") for level in levels},
     },
