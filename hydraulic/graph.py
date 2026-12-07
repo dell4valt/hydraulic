@@ -1959,20 +1959,31 @@ class GraphProfile(Graph):
             self._y_limits.append(first_shelf + pitch)
             self._update_limit()
 
-        for index, (x, y, level, name) in enumerate(anchors):
-            shelf_y = first_shelf - index * pitch
+        shelves = []
+        for index, (x, _, level, name) in enumerate(anchors):
             text_width, _, _ = text_measure.get_text_width_height_descent(
                 self._water_level_label(name, level), font_properties, ismath=True,
             )
             shelf_width = width * text_width / axis_width
-            # Только выноски, расположенные выше, могут пересечь эту полку.
+            # Только более высокие вертикальные выноски могут пересечь полку.
             higher_x = [anchor[0] for anchor in anchors[:index]]
-            right_obstacles = sum(x < other_x <= x + shelf_width for other_x in higher_x)
-            left_obstacles = sum(x - shelf_width <= other_x < x for other_x in higher_x)
-            face_left = (left_obstacles, x - shelf_width < left) < (
-                right_obstacles, x + shelf_width > right,
-            )
-            shelf_end = x - shelf_width if face_left else x + shelf_width
+            right_end = x + shelf_width
+            left_end = x - shelf_width
+            right_cost = (sum(x < other_x <= right_end for other_x in higher_x), right_end > right)
+            left_cost = (sum(left_end <= other_x < x for other_x in higher_x), left_end < left)
+            shelves.append(((right_end, right_cost), (left_end, left_cost)))
+
+        def direction_cost(direction):
+            costs = [shelf[direction][1] for shelf in shelves]
+            return sum(crossings > 0 for crossings, _ in costs), sum(outside for _, outside in costs)
+
+        preferred = min((0, 1), key=direction_cost)
+        for index, ((x, y, level, name), shelf) in enumerate(zip(anchors, shelves)):
+            shelf_y = first_shelf - index * pitch
+            # При равных условиях все полки сохраняют общее направление.
+            direction = min((preferred, 1 - preferred), key=lambda side: shelf[side][1])
+            shelf_end = shelf[direction][0]
+            face_left = direction == 1
             self.ax.plot(
                 [x, x, shelf_end], [y, shelf_y, shelf_y],
                 color=config.COLOR["water_reference_line"],
