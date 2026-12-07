@@ -17,6 +17,7 @@ OPTIONAL_FIELDS = {
     "date": "",
     "coords": "",
     "waterline": "",
+    "manual_waterline": None,
     "erosion_limit": None,
     "erosion_limit_coord": [],
     "top_limit": None,
@@ -46,6 +47,8 @@ def validate_profile_data(data: object) -> dict:
         raise ValueError("Расчётный шаг dh должен быть не меньше 1 см.")
     if not isinstance(data["waterline"], str) and not is_number(data["waterline"]):
         raise ValueError("Урез воды должен быть числом или строкой.")
+    if data["manual_waterline"] is not None and not isinstance(data["manual_waterline"], bool):
+        raise ValueError("Режим ручного уреза должен быть логическим значением.")
     for key in ("erosion_limit", "top_limit"):
         if data[key] is not None and not is_number(data[key]):
             raise ValueError(f"Поле «{key}» должно быть числом или null.")
@@ -103,6 +106,7 @@ def make_morfostvor(data: dict) -> Morfostvor:
     morfostvor = Morfostvor(
         title=source["title"], date=source["date"], coords=source["coords"], x=x, y=y,
         dh=source["dh"], waterline=waterline if isinstance(waterline, str) else float(waterline),
+        manual_waterline=source.get("manual_waterline"),
         erosion_limit=source["erosion_limit"] or 0,
         erosion_limit_coord=source["erosion_limit_coord"], top_limit=source["top_limit"] or 0,
         top_limit_description=source["top_limit_description"], ele_min=min(y), ele_max=max(y),
@@ -146,6 +150,7 @@ def _from_morfostvor(profile: Morfostvor, sheet_name: str) -> dict:
         "date": profile.date.isoformat() if isinstance(profile.date, date) else str(profile.date),
         "coords": str(profile.coords),
         "waterline": profile.waterline,
+        "manual_waterline": profile.manual_waterline,
         "dh": 1 if isinstance(profile.dh, str) or profile.dh == 0 else profile.dh,
         "erosion_limit": profile.erosion_limit if profile.erosion_limit != "" else None,
         "erosion_limit_coord": profile.erosion_limit_coord,

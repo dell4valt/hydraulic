@@ -106,13 +106,8 @@ def insert_summary_QV_tables(stvors: list, out_filename: str) -> None:
         spd_cell[1].text = str(stvor.title)
         spd_cell[2].text = f"{stvor.ele_min:.2f}"
 
-        # Проверка наличия уреза воды и вставка его в таблицу
-        if isinstance(stvor.waterline, float):
-            lev_cell[3].text = f"{stvor.waterline:.2f}"
-            spd_cell[3].text = f"{stvor.waterline:.2f}"
-        else:
-            lev_cell[3].text = "-"
-            spd_cell[3].text = "-"
+        water_elevations = ", ".join(f"{level:.2f}" for level in stvor.surveyed_water_elevations)
+        lev_cell[3].text = spd_cell[3].text = water_elevations or "-"
 
         for column, label in enumerate(probabilities, len(base_headings)):
             if label in results:

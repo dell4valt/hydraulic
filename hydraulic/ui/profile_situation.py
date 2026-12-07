@@ -3,7 +3,7 @@
 from matplotlib.colors import to_hex
 
 from hydraulic import config
-from hydraulic.models import SituationBorder, SituationSector
+from hydraulic.models import SituationBorder, SituationSector, WaterSection
 
 
 # Основание каждого треугольника лежит на линии бровки, как на расчётном профиле.
@@ -13,7 +13,8 @@ _BORDER_MARKER_LIMIT = 9
 
 def situation_layers(
     points: dict[int, dict], sections: list[dict], borders: list[dict], *, select_section: bool = False,
-    highlight_section: bool = False,
+    highlight_section: bool = False, manual_water_elevation: float | None = None,
+    manual_waterline: bool | None = None,
 ) -> tuple[dict, list, list]:
     datasets = {}
     layers = []
@@ -26,19 +27,37 @@ def situation_layers(
         start, end, kind = row["start_point"], row["end_point"], row["type"]
         if start not in points or end not in points or start >= end or not kind:
             continue
-        color = SituationSector(number, kind, start, end).get_color()
+        sector = SituationSector(number, kind, start, end)
+        color = sector.get_color()
         area_points.extend(
             {**points[index], "section": number, "type": kind, "fill": color}
             for index in range(start, end + 1) if index in points
         )
         boundaries.extend(
-            {**points[index], "type": kind, "section": number} for index in (start, end)
+            {**points[index], "type": kind, "section": number, "water": sector.is_water(kind)}
+            for index in (start, end)
         )
         labels.append({"x": (points[start]["x"] + points[end]["x"]) / 2, "type": kind, "section": number})
-        if kind.strip().lower() in SituationSector.CATEGORIES["water"]:
+        level = sector.water_elevation(
+            (points[start]["x"], points[start]["y"]), (points[end]["x"], points[end]["y"]),
+        )
+        if level is not None and manual_waterline is not True:
             waterlines.append({
-                **points[start], "x2": points[end]["x"], "y2": points[end]["y"], "type": kind,
+                "x": points[start]["x"], "y": points[start]["y"],
+                "x2": points[end]["x"], "y2": points[end]["y"], "type": kind,
             })
+
+    if not waterlines and manual_water_elevation is not None and manual_waterline is not False:
+        x = [point["x"] for point in points.values()]
+        y = [point["y"] for point in points.values()]
+        if all(left <= right for left, right in zip(x, x[1:])):
+            section = WaterSection.from_surveyed_level(x, y, manual_water_elevation)
+            if section is not None:
+                waterlines.extend(
+                    {"x": sx[0], "x2": sx[-1], "y": manual_water_elevation,
+                     "y2": manual_water_elevation, "type": "УВ"}
+                    for sx, _, _ in section.segments if sx[0] < sx[-1]
+                )
 
     bottom = {"value": "height"}
     border_color = to_hex(config.COLOR["border"])
@@ -90,7 +109,7 @@ def situation_layers(
             },
             "encoding": {
                 "y2": bottom,
-                "strokeDash": {"condition": {"test": "datum.type === 'УВ'", "value": [1, 0]}, "value": [4, 3]},
+                "strokeDash": {"condition": {"test": "datum.water", "value": [1, 0]}, "value": [4, 3]},
             },
         }
         layers.append(edges)
