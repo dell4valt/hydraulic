@@ -66,13 +66,19 @@ def _level_style(name: str, index: int) -> tuple[str, str, float]:
         linestyle = ("-", "--", "-.", ":")[(index // len(_OTHER_COLORS)) % 4]
         width = 1.8
     if name.startswith("Обеспеченность "):
-        probability = name.removeprefix("Обеспеченность ").partition(" %")[0]
+        probability = name.removeprefix("Обеспеченность ").partition("%")[0].strip()
         color = config.LONGITUDINAL_PROBABILITY_COLORS.get(probability, color)
     elif name.startswith("Линия «"):
         color = config.LONGITUDINAL_LINE_COLORS.get(name, config.COLOR["top_limit_line"])
     else:
         color = config.LONGITUDINAL_LINE_COLORS.get(name, color)
     return to_hex(color), linestyle, width
+
+
+def normalize_probability_label(level: str) -> str:
+    if level.startswith("Обеспеченность ") and not level.startswith("Обеспеченность «"):
+        return level.replace(" %", "%", 1)
+    return level
 
 
 def longitudinal_level_colors(levels):
@@ -105,7 +111,7 @@ def _draw_sheet(stations, levels, styles, metric_axis, y_limits, y_ticks, page, 
     padding = (x[-1] - x[0]) * 0.055 or 0.5
     limits = (x[0] - padding, x[-1] + padding)
 
-    level_rows = [(fill(f"{level}, м", width=24), [
+    level_rows = [(fill(f"{normalize_probability_label(level)}, м", width=24), [
         f"{value:.2f}" if isfinite(value := station.elevations.get(level, np.nan)) else "—"
         for station in stations
     ], styles[level]) for level in levels]
@@ -177,7 +183,7 @@ def _draw_sheet(stations, levels, styles, metric_axis, y_limits, y_ticks, page, 
         color, linestyle, line_width = styles[level]
         axis.plot(
             x, values, color=color, linestyle=linestyle, linewidth=line_width,
-            marker="o", markersize=4, label=level, zorder=10 if level == "Низшее дно" else 5,
+            marker="o", markersize=4, label=normalize_probability_label(level), zorder=10 if level == "Низшее дно" else 5,
         )
         if bottom is not None and config.LONGITUDINAL_WATER_FILL and _water_level(level):
             axis.fill_between(

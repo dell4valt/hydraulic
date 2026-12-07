@@ -135,7 +135,7 @@ def generate_morfostvor_report(morfostvor, out_filename, rewrite=False):
         (f"Расчётные уровни, скорости и площади к заданным расходам {morfostvor.strings['type']}"),
         col_names=(
             "№",
-            "Обеспеченность P, %",
+            "Обеспеченность P (%)",
             "Расход Q, м³/сек",
             f"Уровень H, м {config.ALTITUDE_SYSTEM}",
             "Средняя скорость Vср, м/сек",

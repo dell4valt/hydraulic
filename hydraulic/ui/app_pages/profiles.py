@@ -191,7 +191,7 @@ def _edit_probabilities(data: dict, key: str) -> tuple[list, int | None]:
 
     editor_key = draft["editor_key"]
     rows = _edit_rows(editor_key, draft["rows"], {
-        "label": ("Обеспеченность, % или метка", "string"),
+        "label": ("Обеспеченность (%) или метка", "string"),
         "flow": ("Расход, м³/с", "Float64"),
         "ruvv": ("РУВВ", "boolean"),
     }, show_index=True)

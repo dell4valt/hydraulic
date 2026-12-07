@@ -11,7 +11,7 @@ from pathvalidate import sanitize_filename
 from hydraulic import config
 from hydraulic.lib import station_from_title
 from hydraulic.longitudinal_graph import (
-    LongitudinalStation, longitudinal_level_colors, longitudinal_profile_figures, profile_line_levels,
+    LongitudinalStation, normalize_probability_label, longitudinal_level_colors, longitudinal_profile_figures, profile_line_levels,
 )
 from hydraulic.profile_data import make_morfostvor
 from hydraulic.report import generate_longitudinal_report
@@ -41,7 +41,7 @@ def numeric_level(value):
 def probability_label(value):
     label = str(value).strip()
     number = numeric_level(label.removesuffix("%"))
-    return f"Обеспеченность {number:g} %" if number is not None else f"Обеспеченность «{label}»"
+    return f"Обеспеченность {number:g}%" if number is not None else f"Обеспеченность «{label}»"
 
 
 def source_levels(profile):
@@ -199,6 +199,8 @@ probabilities = {key: list(probability_series(profiles[key])) for key in row_ids
 calculated_options = [DESIGN, *dict.fromkeys(level for labels in probabilities.values() for level in labels)]
 options = [*dict.fromkeys(level for values in base_levels.values() for level in values), *calculated_options]
 level_key = f"{prefix}_levels"
+if "levels" in state:
+    state["levels"] = list(dict.fromkeys(map(normalize_probability_label, state["levels"])))
 visible_levels = [level for level in state.get("levels", [BOTTOM, WATERLINE]) if level in options]
 if st.session_state.get(level_key) != visible_levels:
     st.session_state[level_key] = visible_levels

@@ -97,7 +97,7 @@ def render_settings_form(key_prefix: str = "cfg_") -> bool:
                 help="Меняет параметр глубины, используемый в расчёте скорости.",
             )
             after_max_q = st.number_input(
-                "Расчёт после максимального расхода, %",
+                "Расчёт после максимального расхода (%)",
                 min_value=0,
                 max_value=100,
                 value=int(config.PRC_CALCS_AFTER_MAX_Q),
@@ -252,7 +252,7 @@ def render_settings_form(key_prefix: str = "cfg_") -> bool:
             colors = config.LONGITUDINAL_PROBABILITY_COLORS
             standard_colors = {
                 probability: column.color_picker(
-                    f"{probability} %", to_hex(colors[probability]), key=f"{key_prefix}prob_color_{probability}",
+                    f"{probability}%", to_hex(colors[probability]), key=f"{key_prefix}prob_color_{probability}",
                 )
                 for probability, column in zip(standard, st.columns(len(standard), gap="small"))
             }
@@ -268,7 +268,7 @@ def render_settings_form(key_prefix: str = "cfg_") -> bool:
                 row_key = f"{key_prefix}custom_probability_{revision}_{index}"
                 value_col, color_col, remove_col = st.columns([2, 1, 2], vertical_alignment="bottom")
                 probability = value_col.number_input(
-                    "Обеспеченность, %", min_value=0.0, max_value=100.0,
+                    "Обеспеченность (%)", min_value=0.0, max_value=100.0,
                     value=probability, format="%g", key=f"{row_key}_value",
                 )
                 color = color_col.color_picker("Цвет", value=color, key=f"{row_key}_color")
@@ -439,7 +439,7 @@ def render_settings_form(key_prefix: str = "cfg_") -> bool:
             for probability, color in custom_colors:
                 key = probability_color_key(probability)
                 if key in probability_colors:
-                    raise ValueError(f"Цвет для обеспеченности {key} % уже указан.")
+                    raise ValueError(f"Цвет для обеспеченности {key}% уже указан.")
                 probability_colors[key] = to_hex(color)
         except ValueError as exc:
             st.error(str(exc))
