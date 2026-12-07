@@ -49,6 +49,68 @@ def retreat_from_widths(maximum_width: float, section_width: float) -> float:
     return max(20.0, (maximum_width - section_width) / 2)
 
 
+
+def _cross(a: Point, b: Point) -> float:
+    return a[0] * b[1] - a[1] * b[0]
+
+
+def _intersection_parameters(start: Point, end: Point, ground_start: Point, ground_end: Point) -> list[float]:
+    """Параметры пересечения прямой размыва с отрезком профиля дна."""
+    direction = (end[0] - start[0], end[1] - start[1])
+    ground = (ground_end[0] - ground_start[0], ground_end[1] - ground_start[1])
+    offset = (ground_start[0] - start[0], ground_start[1] - start[1])
+    denominator = _cross(direction, ground)
+    if denominator:
+        position = _cross(offset, direction) / denominator
+        return [_cross(offset, ground) / denominator] if 0 <= position <= 1 else []
+    if _cross(offset, direction) or direction == (0, 0):
+        return []
+    axis = 0 if abs(direction[0]) >= abs(direction[1]) else 1
+    return [offset[axis] / direction[axis], (offset[axis] + ground[axis]) / direction[axis]]
+
+
+def join_scour_line_to_bed(
+    line: list[Point], bed_profile: list[Point], *, join_left: bool = True, join_right: bool = True,
+) -> list[Point]:
+    """Обрезает или продлевает выбранные края линии до фактического профиля."""
+    if len(line) < 2 or len(bed_profile) < 2 or not (join_left or join_right):
+        return line
+
+    bottom = min(y for _, y in line)
+    lowest = next(index for index, (_, y) in enumerate(line) if y == bottom)
+    last_lowest = lowest
+    while last_lowest + 1 < len(line) and line[last_lowest + 1][1] == bottom:
+        last_lowest += 1
+    center = (lowest + last_lowest) / 2
+    ground_segments = list(zip(bed_profile, bed_profile[1:]))
+    last_segment = len(line) - 2
+    left_hit = right_hit = None
+    for index, (start, end) in enumerate(zip(line, line[1:])):
+        if start == end:
+            continue
+        for ground_start, ground_end in ground_segments:
+            for fraction in _intersection_parameters(start, end, ground_start, ground_end):
+                # Только крайние отрезки разрешено продолжать за исходные вершины.
+                if (fraction < 0 and index != 0) or (fraction > 1 and index != last_segment):
+                    continue
+                position = index + fraction
+                point = (
+                    start[0] + fraction * (end[0] - start[0]),
+                    start[1] + fraction * (end[1] - start[1]),
+                )
+                if join_left and position < center and (left_hit is None or position > left_hit[0]):
+                    left_hit = (position, point)
+                elif join_right and position > center and (right_hit is None or position < right_hit[0]):
+                    right_hit = (position, point)
+
+    left_position, left_point = left_hit if left_hit is not None else (0, line[0])
+    right_position, right_point = right_hit if right_hit is not None else (len(line) - 1, line[-1])
+    return [
+        left_point,
+        *(point for index, point in enumerate(line[1:-1], 1) if left_position < index < right_position),
+        right_point,
+    ]
+
 def build_scour_line(
     left: Slope,
     right: Slope,
@@ -58,6 +120,7 @@ def build_scour_line(
     scour: float,
     *,
     elastic_bend: bool,
+    bed_profile: list[Point] | None = None,
 ) -> list[Point]:
     """Сопрягает смещённые склоны с горизонталью глубинного размыва."""
     values = (left_retreat, right_retreat, bed, scour, *(v for slope in (left, right) for point in slope for v in point))
@@ -92,4 +155,7 @@ def build_scour_line(
         else:
             vertices = [left_top, (left_bottom, scour), (right_bottom, scour), right_top]
 
-    return [point for index, point in enumerate(vertices) if index == 0 or point != vertices[index - 1]]
+    line = [point for index, point in enumerate(vertices) if index == 0 or point != vertices[index - 1]]
+    if bed_profile is None:
+        return line
+    return join_scour_line_to_bed(line, bed_profile, join_left=left_retreat > 0, join_right=right_retreat > 0)

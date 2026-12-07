@@ -6,6 +6,7 @@ import pytest
 from hydraulic import lib
 from hydraulic.models import ProfileSector, SituationSector, WaterSection
 from hydraulic.profile import Morfostvor
+from hydraulic.scour import build_scour_line, join_scour_line_to_bed
 
 
 def make_sector(name="русло", x=None, y=None, start=0, end=2):
@@ -188,3 +189,41 @@ def test_longitudinal_water_elevation_prefers_channel_then_deepest_wet_section()
 
     profile.manual_waterline = None
     assert profile.longitudinal_water_elevation == 9.0
+
+
+def test_scour_line_extends_its_slopes_to_the_existing_bed():
+    line = [(2, 1), (4, -1), (6, -1), (8, 1)]
+    bed = [(0, 2), (3, 2), (4, 0), (6, 0), (7, 2), (10, 2)]
+
+    assert join_scour_line_to_bed(line, bed) == [(1, 2), (4, -1), (6, -1), (9, 2)]
+
+
+def test_scour_line_is_trimmed_at_its_intersections_with_the_existing_bed():
+    line = [(0, 4), (4, 0), (6, 0), (10, 4)]
+    bed = [(0, 2), (10, 2)]
+
+    assert join_scour_line_to_bed(line, bed) == [(2, 2), (4, 0), (6, 0), (8, 2)]
+
+
+def test_scour_line_keeps_its_edges_when_the_survey_does_not_reach_an_intersection():
+    line = [(2, 1), (4, -1), (6, -1), (8, 1)]
+    bed = [(0, 5), (10, 5)]
+
+    assert join_scour_line_to_bed(line, bed) == line
+
+
+@pytest.mark.parametrize("elastic_bend", [False, True])
+def test_scour_line_keeps_each_unmoved_bank_crest(elastic_bend):
+    bed = [(0, 4), (2, 4), (4, 2), (5.5, 0), (6.5, 0), (8, 2), (10, 4), (14, 6)]
+    left, right = ((2, 4), (4, 2)), ((8, 2), (10, 4))
+    both_fixed = build_scour_line(left, right, 0, 0, 0, -1, elastic_bend=elastic_bend, bed_profile=bed)
+    assert both_fixed[0] == (2, 4)
+    assert both_fixed[-1] == (10, 4)
+
+    right_moved = build_scour_line(left, right, 0, 1, 0, -1, elastic_bend=elastic_bend, bed_profile=bed)
+    assert right_moved[0] == (2, 4)
+    assert right_moved[-1] == pytest.approx((12, 5))
+
+    left_moved = build_scour_line(left, right, 1, 0, 0, -1, elastic_bend=elastic_bend, bed_profile=bed)
+    assert left_moved[0] == pytest.approx((1, 4))
+    assert left_moved[-1] == (10, 4)

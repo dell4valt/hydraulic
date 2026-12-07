@@ -77,7 +77,7 @@ def _validate_deformations(value: object, profiles: dict) -> dict | None:
                 valid = is_number(item) and (not field.endswith("_retreat") or item >= 0)
                 if field == "maximum_width":
                     valid = valid and item > 0
-            elif field in {"mountain_slope", "mountain_turbidity", "mountain_deposits", "mountain_armor", "mountain_discharge", "mountain_water_level"}:
+            elif field in {"mountain_slope", "mountain_coefficient", "mountain_turbidity", "mountain_deposits", "mountain_armor", "mountain_discharge", "mountain_water_level"}:
                 valid = is_number(item) and (field == "mountain_water_level" or item >= 0)
             elif field in {"elastic_bend", "include_dunes", "reduced_survey"}:
                 valid = type(item) is bool

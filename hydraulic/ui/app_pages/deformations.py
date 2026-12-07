@@ -15,6 +15,7 @@ from hydraulic.scour import (
     REDUCED_SURVEY_PROCESSES,
     VERTICAL_PROCESSES,
     build_scour_line,
+    join_scour_line_to_bed,
     parse_scour_profile,
     retreat_from_widths,
 )
@@ -66,6 +67,12 @@ def save_parameter(field: str, widget_key: str, scale: float = 1) -> None:
     elif isinstance(value, (bool, list, str)) or is_number(value):
         parameters[field] = value
 
+
+
+def reset_crest(bank: str) -> None:
+    parameters.pop(crest_fields[bank], None)
+    if state.get(crest_mode_key) == bank:
+        state.pop(crest_mode_key)
 
 def number_parameter(field: str, label: str, *, scale: float = 1, **kwargs):
     widget_key = f"{key}_{field}"
@@ -120,12 +127,126 @@ if calculated is not None and result.get("calculation_key") == profile_calculati
         calculated_level = float(candidates[0])
 
 
-def render_mountain_method() -> tuple[float | None, list[dict]]:
+def render_mountain_references() -> None:
     st.caption(
         "Методические указания по расчёту устойчивых аллювиальных русел горных рек "
-        "при проектировании гидротехнических сооружений, 1972. Пп. 2.1, 2.8, "
-        "формулы (5), (28) и таблица 11."
+        "при проектировании гидротехнических сооружений. М., «Колос», 1972."
     )
+    st.subheader("Исходные данные расчёта глубин")
+    st.markdown(
+        "Для каждой обеспеченности программа берёт расход и соответствующую отметку воды "
+        "из гидравлического расчёта створа. Уклон свободной поверхности берётся с продольного профиля: "
+        "для внутреннего створа — между предыдущим и следующим, для крайнего — по ближайшей паре. "
+        "Ручной уклон продольного профиля заменяет автоматический. Поле уклона в разделе «Деформации» "
+        "позволяет задать значение именно для этого расчёта. Уклон вводится в м/м, например 0,002."
+    )
+    st.markdown(
+        "[Формула (5), с. 12](#mountain-formula-5) · "
+        "[Формула (28), с. 24](#mountain-formula-28) · "
+        "[Таблица 11, с. 24](#mountain-table-11) · "
+        "[Максимальная глубина, с. 24](#mountain-max-depth)"
+    )
+
+    st.subheader("Формула (5) · Диаметр зёрен отмостки", anchor="mountain-formula-5")
+    st.latex(r"d_{\mathrm{отм}} = K_2\,d_{\mathrm{отл}}")
+    st.markdown(
+        "**K₂ = 1,8** при мутности **0,5–10 г/л** (500–10 000 г/м³). "
+        "Он переводит средневзвешенный диаметр русловых отложений "
+        "в оценку диаметра крупных зёрен, образующих поверхностный слой дна. "
+        "Если диаметр отмостки измерен, программа берёт измеренное значение."
+    )
+
+    st.subheader("Формула (28) · Средняя глубина", anchor="mountain-formula-28")
+    st.latex(r"H=\frac{K}{i^{0{,}03}}\left(\frac{Q}{\sqrt{g}}\right)^{0{,}4}")
+    st.markdown(
+        "**K** учитывает влияние расхода и неоднородности влекомых наносов. "
+        "Чем больше K, тем больше расчётная глубина при тех же расходе и уклоне. "
+        "Ручной K применяется ко всем расходам створа. Пустое поле включает подбор по таблице 11.\n\n"
+        "**Q** — расчётный русловой расход, м³/с. **i** — уклон свободной поверхности, м/м. "
+        "**g** — ускорение свободного падения, 9,81 м/с². Показатели **0,4** и **0,03** заданы формулой."
+    )
+
+    st.subheader("Таблица 11 · Подбор K", anchor="mountain-table-11")
+    st.markdown(
+        "Столбец выбирается по мутности **μ** в г/л. Программа проверяет, "
+        "согласуется ли рассчитанная средняя глубина **H** с условием строки **H/dотм**. "
+        "Если подходящей строки нет, можно указать K вручную."
+    )
+    st.markdown(
+        "| H/dотм | 0–0,5 | 0,5–10 | 10–100 | 100–500 | 500–1000 | >1000 |\n"
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |\n"
+        "| > 3 | 0,35 | 0,33 | 0,35 | 0,37 | 0,40 | 0,45 |\n"
+        "| < 3 | 0,43 | 0,40 | 0,43 | 0,45 | 0,48 | 0,55 |"
+    )
+
+    st.subheader("Пункт 2.8 · Максимальная глубина", anchor="mountain-max-depth")
+    st.latex(r"H_{\max}=1{,}6H")
+    st.markdown(
+        "**1,6** — множитель для приближённой оценки максимальной глубины, "
+        "приведённый сразу после формулы (30). Программа вычитает эту глубину из отметки воды "
+        "для того же расхода и получает прогнозную отметку дна."
+    )
+
+    st.subheader("Отметка дна и величина размыва")
+    st.latex(r"Z_{\mathrm{пр}} = Z_{\mathrm{воды}}-H_{\max},\qquad "
+             r"\Delta=\max(0,\ Z_{\mathrm{низш.\ дна}}-Z_{\mathrm{пр}})")
+    st.markdown(
+        "Программа сравнивает прогнозную отметку со снятой наинизшей точкой дна. "
+        "Нулевой размыв означает, что прогнозная отметка не ниже существующего дна. "
+        "По умолчанию выбран расход, дающий самую низкую прогнозную отметку. "
+        "При построении линии размыва программа берёт меньшую из прогнозной и существующей отметок дна."
+    )
+
+
+def render_vsn_references() -> None:
+    st.subheader("Вертикальные деформации по ВСН 163-83")
+    st.markdown(
+        "На расчётной вертикали программа определяет две глубины: на дату съёмки и при уровне воды "
+        "5%-ной обеспеченности. Каждая глубина равна разности между отметкой воды и отметкой дна."
+    )
+    st.latex(r"\Delta_{\mathrm{г}}=0{,}1\,k_{\mathrm{г}}(H_{5\%}-H),"
+             r"\quad k_{\mathrm{г}}=1{,}3")
+    st.markdown(
+        "Коэффициент 1,3 учитывает возможное отклонение фактической высоты гряд от расчётной. "
+        "Когда включён учёт гряд, программа вычитает эту дополнительную деформацию "
+        "из заданной наинизшей отметки глубинного размыва. "
+        "[ВСН 163-83, п. 9.13, формула (27)](https://www.docload.ru/Basesdoc/2/2867/index.htm)"
+    )
+
+
+def render_scour_line_references(use_scheme: bool, width_retreat: bool) -> None:
+    st.subheader("Построение линии возможного размыва")
+    if not use_scheme:
+        st.markdown("Края введённой линии доводятся до пересечений с существующим профилем в пределах съёмки.")
+        st.markdown(
+            "Для выбранного руслового процесса программа строит на графике линию по введённым парам "
+            "пикетажа и отметки. Координаты получают по прогнозу, подготовленному для этого типа руслового процесса. "
+            "[ВСН 163-83, пп. 9.2–9.12](https://www.docload.ru/Basesdoc/2/2867/index.htm)"
+        )
+        return
+
+    st.markdown(
+        "На графике выбирают левую и правую бровки. Склоны определяются по первым нисходящим отрезкам "
+        "в сторону русла и смещаются наружу на расчётное отступление берегов. "
+        "При нулевом отступлении линия начинается или заканчивается на бровке, "
+        "а при положительном — на пересечении с существующим профилем в пределах съёмки. "
+        "Программа сопрягает склоны с горизонталью на принятой отметке размыва. "
+        "В схеме 9а склоны продолжаются до горизонтали или до их взаимного пересечения. "
+        "В схеме 9б сопряжение проходит через точки на отметке существующего дна. "
+        "[ВСН 163-83, пп. 9.8–9.9, рис. 9](https://www.docload.ru/Basesdoc/2/2867/index.htm)"
+    )
+    if width_retreat:
+        st.latex(r"L_{\mathrm{б}}=\max\left(20,\frac{B_{\max}-B_{\mathrm{ств}}}{2}\right)")
+        st.markdown(
+            "При сокращённом объёме изысканий для выбранного типа процесса отступление каждой бровки "
+            "считается по максимальной ширине на участке совмещения и ширине между выбранными бровками в створе. "
+            "[ВСН 163-83, п. 9.10, формула (26)](https://www.docload.ru/Basesdoc/2/2867/index.htm)"
+        )
+    else:
+        st.markdown("Расчётное отступление левого и правого берегов задаётся отдельно.")
+
+
+def render_mountain_method() -> tuple[float | None, list[dict]]:
     st.caption("Упрощённая зависимость для прямолинейного устойчивого аллювиального участка русла.")
     longitudinal = state.get("longitudinal_state", {})
     all_profiles = state["project_profiles"]
@@ -146,6 +267,7 @@ def render_mountain_method() -> tuple[float | None, list[dict]]:
     slopes = water_surface_slopes(observations)
     slopes.update(longitudinal.get("slopes", {}))
     profile_slope = slopes.get(profile_id)
+    st.subheader("Исходные данные")
     manual_slope = number_parameter(
         "mountain_slope", WATER_SLOPE, min_value=0.0, step=0.001, format="%.3f",
         placeholder=f"{profile_slope:.3f} с продольного профиля" if profile_slope is not None and profile_slope > 0 else "Введите уклон",
@@ -157,52 +279,71 @@ def render_mountain_method() -> tuple[float | None, list[dict]]:
             slope = profile_slope
         elif profile_slope is not None:
             st.warning("Уклон свободной поверхности неположительный. Проверьте направление пикетажа и отметки или введите уклон вручную.")
-    turbidity = number_parameter("mountain_turbidity", "Мутность, г/м³", min_value=0.0)
-    deposits = number_parameter("mountain_deposits", "Средневзвешенный диаметр русловых отложений, мм", min_value=0.0)
-    armor = number_parameter(
-        "mountain_armor", "Измеренный диаметр зёрен отмостки, мм", min_value=0.0,
-        help="При пустом поле используется формула (5) с K₂ = 1,8 для мутности 500–10 000 г/м³.",
-    )
-    manual_q = number_parameter("mountain_discharge", "Расчётный русловой расход вручную, м³/с", min_value=0.0)
-    manual_z = number_parameter("mountain_water_level", "Отметка воды при ручном расходе, м", format="%.2f")
-    if slope is None or turbidity is None:
-        return None, []
-    if armor is None and deposits is not None and 500 <= turbidity <= 10_000:
-        armor = 1.8 * deposits
-    if armor is None:
-        st.info("Укажите измеренный диаметр отмостки или исходные данные для формулы (5).")
-        return None, []
-
-    if manual_q is not None or manual_z is not None:
-        if manual_q is None or manual_z is None:
-            st.info("При ручном вводе укажите расход и соответствующую ему отметку воды.")
-            return None, []
-        scenarios = [("Ручной ввод", "Ручной ввод", manual_q, manual_z)]
-    elif levels is not None:
-        st.caption("Расходы и отметки воды взяты из суммарной кривой Q(H) створа.")
-        scenarios = [
-            (
-                f"{probability} · Q={discharge:g} м³/с · уровень {elevation:g} м",
-                f"{probability} · Q={discharge:g} м³/с · уровень {elevation:.2f} м",
-                discharge, elevation,
+    with st.container(border=True, key="mountain_coefficient_inputs"):
+        st.markdown("**Определение коэффициента K**")
+        automatic, separator, manual = st.columns([1.5, 0.3, 1], gap="medium")
+        with automatic:
+            st.markdown("**Подбор по таблице 11**")
+            turbidity = number_parameter("mountain_turbidity", "Мутность, г/м³", min_value=0.0)
+            armor = number_parameter(
+                "mountain_armor", "Измеренный диаметр зёрен отмостки, мм", min_value=0.0,
+                help="Если диаметр отмостки известен по измерениям, он применяется при подборе K.",
             )
-            for probability, discharge, elevation in levels[["P", "Q", "H"]].itertuples(index=False, name=None)
-            if isfinite(discharge) and discharge > 0 and isfinite(elevation)
-        ]
-    else:
-        st.info("Выполните гидравлический расчёт створа или введите расход и соответствующую отметку воды вручную.")
+            deposits = number_parameter(
+                "mountain_deposits", "Средневзвешенный диаметр русловых отложений, мм", min_value=0.0,
+                help="Заполните, если диаметр отмостки не измерен. Программа оценит его по формуле (5) "
+                "при мутности 500–10 000 г/м³.",
+            )
+        with separator:
+            st.markdown("**или**")
+        with manual:
+            st.markdown("**Ручной ввод**")
+            manual_coefficient = number_parameter(
+                "mountain_coefficient", "Коэффициент K", min_value=0.0, step=0.01, format="%.3f",
+                placeholder="Например, 0,38",
+                help="Применяется ко всем расчётным расходам створа.",
+            )
+            st.caption("Пустое поле включает подбор по таблице 11.")
+
+    if levels is None:
+        st.info("Выполните гидравлический расчёт створа на странице «Расчёт».")
         return None, []
+    if slope is None:
+        return None, []
+    if manual_coefficient is None and turbidity is None:
+        automatic.caption("Для подбора K укажите мутность.")
+        return None, []
+    if armor is None and deposits is not None and turbidity is not None and 500 <= turbidity <= 10_000:
+        armor = 1.8 * deposits
+    if manual_coefficient is None and armor is None:
+        automatic.caption("Укажите измеренный диаметр отмостки или исходные данные для формулы (5).")
+        return None, []
+    turbidity_g_per_l = turbidity / 1000 if turbidity is not None else None
+    armor_m = armor / 1000 if armor is not None else None
+
+    scenarios = [
+        (
+            f"{probability} · Q={discharge:g} м³/с · уровень {elevation:g} м",
+            f"{probability} · Q={discharge:g} м³/с · уровень {elevation:.2f} м",
+            discharge, elevation,
+        )
+        for probability, discharge, elevation in levels[["P", "Q", "H"]].itertuples(index=False, name=None)
+        if isfinite(discharge) and discharge > 0 and isfinite(elevation)
+    ]
     if not scenarios:
         st.info("В суммарной кривой нет расчётных случаев с положительным расходом и определённой отметкой воды.")
         return None, []
 
-    st.caption(f"Диаметр отмостки {armor:.3f} мм · мутность для таблицы 11 {turbidity / 1000:g} г/л")
+    if manual_coefficient is None:
+        st.caption(f"Диаметр отмостки {armor:.3f} мм · мутность для таблицы 11 {turbidity_g_per_l:g} г/л")
     rows = {}
     for label, display_label, discharge, elevation in scenarios:
         try:
             if not isfinite(elevation):
                 raise ValueError("Отметка воды должна быть конечной.")
-            coefficient, depth, maximum_depth = mountain_depths(discharge, slope, turbidity / 1000, armor / 1000)
+            coefficient, depth, maximum_depth = mountain_depths(
+                discharge, slope, turbidity_g_per_l, armor_m, coefficient=manual_coefficient,
+            )
         except ValueError as exc:
             st.warning(f"{display_label}. {exc}")
             continue
@@ -212,7 +353,7 @@ def render_mountain_method() -> tuple[float | None, list[dict]]:
             "Расход, м³/с": discharge,
             "Уровень, м": elevation,
             "K": coefficient,
-            "H/d отм": depth / (armor / 1000),
+            "H/d отм": depth / armor_m if armor_m is not None and armor_m > 0 else None,
             "Средняя глубина, м": depth,
             "Максимальная глубина, м": maximum_depth,
             "Прогнозная отметка дна, м": forecast,
@@ -220,6 +361,8 @@ def render_mountain_method() -> tuple[float | None, list[dict]]:
         }
     if not rows:
         return None, []
+    st.subheader("Результаты расчёта")
+    st.caption("Расходы и отметки воды взяты из суммарной кривой Q(H) створа.")
     table = pd.DataFrame(rows.values())
     elevation_columns = {"Уровень, м", "Прогнозная отметка дна, м"}
     st.dataframe(
@@ -255,8 +398,7 @@ def render_mountain_method() -> tuple[float | None, list[dict]]:
     return min(lowest_bed, rows[selected]["Прогнозная отметка дна, м"]), reference_lines
 
 
-inputs, chart = st.columns([1, 2])
-with inputs:
+with st.sidebar:
     methods = {"vsn": "ВСН 163-83", "mountain_1972": "Устойчивые аллювиальные русла горных рек, 1972"}
     method_key = f"{key}_vertical_method"
     vertical_method = st.selectbox(
@@ -280,33 +422,40 @@ with inputs:
             "Сокращённый объём изысканий", value=parameters.get("reduced_survey", False),
             key=reduced_key, on_change=save_parameter, args=("reduced_survey", reduced_key),
         )
+
+chart = st.container()
+inputs = st.container()
+survey_override = None
+vertical_anchor = None
+with inputs:
     use_scheme = process in (None, "free_meandering") or reduced_survey
     width_retreat = reduced_survey and process in VERTICAL_PROCESSES
     if not use_scheme:
         state.pop(crest_mode_key, None)
-    vertical_key = f"{key}_vertical"
-    vertical = saved_point("vertical")
-    index = st.selectbox(
-        "Расчётная вертикаль",
-        valid_indices,
-        index=valid_indices.index(lowest_indices[0] if vertical is None else vertical),
-        format_func=lambda i: f"Точка {i + 1} · {points[i]['x']:g} м · дно {points[i]['y']:.2f} м",
-        key=vertical_key, on_change=save_parameter, args=("vertical", vertical_key),
-    )
-    x, bed = source["points"][index]
-    survey_override = number_parameter(
-        "survey",
-        "Отметка уреза воды на дату съёмки, м",
-        placeholder=f"{profile_water_level:.2f} из створа" if profile_water_level is not None else "Введите отметку",
-        format="%.2f",
-        help="Введите другую отметку для текущего расчёта. Очистите поле, чтобы снова использовать отметку из створа.",
-    )
-    surveyed_level = survey_override if survey_override is not None else profile_water_level
     scour_levels = []
     if mountain_method:
         base, scour_levels = render_mountain_method()
         adjusted = None
     else:
+        vertical_key = f"{key}_vertical"
+        vertical = saved_point("vertical")
+        index = st.selectbox(
+            "Расчётная вертикаль",
+            valid_indices,
+            index=valid_indices.index(lowest_indices[0] if vertical is None else vertical),
+            format_func=lambda i: f"Точка {i + 1} · {points[i]['x']:g} м · дно {points[i]['y']:.2f} м",
+            key=vertical_key, on_change=save_parameter, args=("vertical", vertical_key),
+        )
+        x, bed = source["points"][index]
+        survey_override = number_parameter(
+            "survey",
+            "Отметка уреза воды на дату съёмки, м",
+            placeholder=f"{profile_water_level:.2f} из створа" if profile_water_level is not None else "Введите отметку",
+            format="%.2f",
+            help="Введите другую отметку для текущего расчёта. Очистите поле, чтобы снова использовать отметку из створа.",
+        )
+        surveyed_level = survey_override if survey_override is not None else profile_water_level
+        vertical_anchor = {"x": x, "y": bed}
         st.markdown(
             "Дополнительная деформация дна от переформирования гряд · "
             "[ВСН 163-83, п. 9.13, формула (27)](https://www.docload.ru/Basesdoc/2/2867/index.htm)"
@@ -341,6 +490,7 @@ with inputs:
 
     st.subheader("Линия возможного размыва")
     scour_line = []
+    bed_profile = [tuple(source["points"][index]) for index in valid_indices]
     if not use_scheme:
         if process in VERTICAL_PROCESSES:
             st.caption("Учитываются высотные деформации дна. Вставьте итоговый профиль глубинного размыва, полученный по совмещённым поперечникам с учётом сезонных деформаций и гряд.")
@@ -373,7 +523,7 @@ with inputs:
         )
         if profile_text.strip():
             try:
-                scour_line = parse_scour_profile(profile_text)
+                scour_line = join_scour_line_to_bed(parse_scour_profile(profile_text), bed_profile)
             except ValueError as exc:
                 st.warning(str(exc))
     else:
@@ -389,15 +539,7 @@ with inputs:
             key=scheme_key, on_change=save_parameter, args=("elastic_bend", scheme_key),
         )
         retreats = []
-        for bank, label, retreat_label, field in (
-            ("Левая", "Выбрать левую бровку", "левого", "left_retreat"),
-            ("Правая", "Выбрать правую бровку", "правого", "right_retreat"),
-        ):
-            st.button(label, key=f"{key}_{bank}_pick", on_click=state.__setitem__, args=(crest_mode_key, bank))
-            crest = crests[bank]
-            if crest is not None:
-                origin = "выбрана вручную" if saved_point(crest_fields[bank]) is not None else "из створа"
-                st.caption(f"Точка {crest + 1} · {points[crest]['x']:g} м · {origin}")
+        for retreat_label, field in (("левого", "left_retreat"), ("правого", "right_retreat")):
             if not width_retreat:
                 retreats.append(number_parameter(
                     field, f"Расчётное отступление {retreat_label} берега, м", min_value=0.0, step=0.1,
@@ -444,14 +586,31 @@ with inputs:
                 right = bank_slope(crests["Правая"], -1)
                 scour_line = build_scour_line(
                     left, right, *retreats, lowest_bed, adjusted if include_dunes else base,
-                    elastic_bend=elastic_bend,
+                    elastic_bend=elastic_bend, bed_profile=bed_profile,
                 )
             except ValueError as exc:
                 st.warning(str(exc))
 
 with chart:
     has_survey_override = survey_override is not None and isfinite(survey_override)
-    crest_mode = state.get(crest_mode_key)
+    st.subheader("Поперечный профиль")
+    crest_mode = None
+    if use_scheme:
+        with st.container(horizontal=True, vertical_alignment="bottom", gap="small"):
+            crest_mode = st.segmented_control(
+                "Выбор бровки", list(crest_fields), key=crest_mode_key,
+                format_func=lambda bank: f"{bank} бровка", wrap=True,
+            )
+            for bank, caption in (("Левая", "Сбросить левую бровку"), ("Правая", "Сбросить правую бровку")):
+                if crest_fields[bank] in parameters:
+                    st.button(caption, key=f"{key}_{crest_fields[bank]}_reset", on_click=reset_crest, args=(bank,))
+        captions = []
+        for bank, crest in crests.items():
+            if crest is not None:
+                origin = "выбрана вручную" if saved_point(crest_fields[bank]) is not None else "из створа"
+                captions.append(f"{bank} бровка — точка {crest + 1}, пикетаж {points[crest]['x']:g} м ({origin})")
+        if captions:
+            st.caption(" · ".join(captions))
     if crest_mode:
         st.info(f"Щёлкните точку на профиле. Выбор: {crest_mode.lower()} бровка.")
     selected_crest = render_profile_preview(
@@ -459,7 +618,7 @@ with chart:
         key=f"{key}_chart_{crest_mode}", view_key=key,
         top_limit_anchor=(
             {"x": points[lowest_indices[0]]["x"], "y": base}
-            if mountain_method and base is not None else {"x": x, "y": bed}
+            if mountain_method and base is not None else vertical_anchor
         ),
         manual_water_elevation=survey_override if has_survey_override else profile.legacy_water_elevation,
         manual_waterline=True if has_survey_override else profile.manual_waterline,
@@ -477,7 +636,7 @@ with chart:
             "Горизонтальный пунктир показывает прогнозные отметки дна по расчётным случаям. "
             "Выбранный случай выделен. Точка отмечает принятую отметку для построения профиля."
         )
-    else:
+    elif vertical_anchor is not None:
         st.caption("Точка показывает выбранную расчётную вертикаль.")
     if scour_line:
         st.markdown("**Красный пунктир — профиль возможного размыва**")
@@ -489,3 +648,11 @@ with chart:
                 "Отметка, м": st.column_config.NumberColumn(format="%.2f"),
             },
         )
+
+
+with st.expander("Методика расчёта"):
+    if mountain_method:
+        render_mountain_references()
+    else:
+        render_vsn_references()
+    render_scour_line_references(use_scheme, width_retreat)

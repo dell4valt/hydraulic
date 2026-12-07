@@ -3,8 +3,10 @@ import json
 from base64 import b64encode
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
+import pandas as pd
 import pytest
 from docx import Document
 from pyarrow.ipc import open_stream
@@ -13,7 +15,8 @@ from streamlit.testing.v1 import AppTest
 
 from hydraulic import config
 from hydraulic.profile_data import read_excel_profiles
-from hydraulic.project import DEFAULT_SETTINGS, load_project
+from hydraulic.project import DEFAULT_SETTINGS, Project, dump_project, load_project
+from hydraulic.ui.project_ui import profile_calculation_signature
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -54,6 +57,104 @@ def save_project(app):
     assert export["filename"].endswith(".hydraulic.json")
     assert "project_dialog" not in app.session_state
     return export["text"].encode("utf-8")
+
+
+def test_mountain_scour_uses_and_restores_manual_coefficient():
+    profile_id = "section"
+    source = read_excel_profiles((ROOT / "example/example_profile.xlsx").read_bytes())[0][1]
+    initial = Project("Размыв", DEFAULT_SETTINGS, {profile_id: source}, profile_id, deformations={
+        profile_id: {
+            "vertical_method": "mountain_1972",
+            "mountain_slope": 0.009,
+            "mountain_discharge": 230,
+            "mountain_water_level": 669.29,
+        },
+    })
+    page = "hydraulic/ui/app_pages/deformations.py"
+
+    def open_deformations(data):
+        app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
+        project_action(app, "open", text=data.decode("utf-8"))
+        app.switch_page(page).run()
+        assert not app.exception
+        assert not any(widget.key in {
+            f"deformations_{profile_id}_mountain_discharge",
+            f"deformations_{profile_id}_mountain_water_level",
+        } for widget in app.number_input)
+        assert any("Выполните гидравлический расчёт" in message.value for message in app.info) or not any(
+            "K" in frame.value.columns for frame in app.dataframe
+        )
+        data = app.session_state["project_profiles"][profile_id]
+        app.session_state["calculation_results_by_source"] = {
+            profile_id: {
+                "calculated": SimpleNamespace(levels_result=pd.DataFrame({
+                    "P": [1, 5], "Q": [230, 120], "H": [669.29, 668.72],
+                })),
+                "calculation_key": profile_calculation_signature(data, app.session_state["project_settings"]),
+            },
+        }
+        app.run()
+        assert not app.exception
+        return app
+
+    def result(app):
+        return next(frame.value for frame in app.dataframe if "K" in frame.value.columns)
+
+    app = open_deformations(dump_project(initial))
+    method_key = f"deformations_{profile_id}_vertical_method"
+    process_key = f"deformations_{profile_id}_channel_process"
+    vertical_key = f"deformations_{profile_id}_vertical"
+    survey_key = f"deformations_{profile_id}_survey"
+    assert app.sidebar.selectbox(key=process_key).label == "Тип руслового процесса"
+    assert not any(widget.key == vertical_key for widget in app.selectbox)
+    assert not any(widget.key == survey_key for widget in app.number_input)
+    assert app.expander[-1].label == "Методика расчёта"
+    crest_key = f"deformations_{profile_id}_crest_mode"
+    for bank, field, point_index in (("Левая", "left_crest", 0), ("Правая", "right_crest", len(source["points"]) - 1)):
+        app.segmented_control(key=crest_key).set_value(bank).run()
+        chart = app.get("vega_lite_chart")[0]
+        widgets = app._tree.get_widget_states()
+        widgets.widgets.add(id=chart.proto.id).string_value = json.dumps({
+            "selection": {"sector_point": [{"index": point_index}]},
+        })
+        app._run(widgets)
+        assert not app.exception
+        assert app.session_state["project_deformations"][profile_id][field] == source["points"][point_index]
+        assert app.segmented_control(key=crest_key).value is None
+
+    app.segmented_control(key=crest_key).set_value("Левая").run()
+    click(app, "Сбросить левую бровку")
+    assert app.segmented_control(key=crest_key).value is None
+    assert "left_crest" not in app.session_state["project_deformations"][profile_id]
+    assert app.session_state["project_deformations"][profile_id]["right_crest"] == source["points"][-1]
+    click(app, "Сбросить правую бровку")
+    assert "right_crest" not in app.session_state["project_deformations"][profile_id]
+
+    app.sidebar.selectbox(key=method_key).set_value("vsn").run()
+    assert app.selectbox(key=vertical_key).label == "Расчётная вертикаль"
+    app.number_input(key=survey_key).set_value(2.25).run()
+    app.sidebar.selectbox(key=method_key).set_value("mountain_1972").run()
+    assert not any(widget.key == vertical_key for widget in app.selectbox)
+    assert not any(widget.key == survey_key for widget in app.number_input)
+    app.sidebar.selectbox(key=method_key).set_value("vsn").run()
+    assert app.number_input(key=survey_key).value == 2.25
+    app.sidebar.selectbox(key=method_key).set_value("mountain_1972").run()
+
+    app.number_input(key=f"deformations_{profile_id}_mountain_coefficient").set_value(0.38).run()
+    assert result(app)["K"].tolist() == [0.38, 0.38]
+    assert result(app)["Расход, м³/с"].tolist() == [230, 120]
+    assert result(app)["Максимальная глубина, м"].iloc[0] == pytest.approx(3.905113284)
+
+    saved = save_project(app)
+    assert load_project(saved).deformations[profile_id]["mountain_coefficient"] == 0.38
+    reopened = open_deformations(saved)
+    assert result(reopened)["K"].tolist() == [0.38, 0.38]
+
+    reopened.number_input(key=f"deformations_{profile_id}_mountain_turbidity").set_value(750)
+    reopened.number_input(key=f"deformations_{profile_id}_mountain_armor").set_value(60)
+    reopened.number_input(key=f"deformations_{profile_id}_mountain_coefficient").set_value(None).run()
+    assert not reopened.exception
+    assert result(reopened)["K"].tolist() == [0.33, 0.33]
 
 
 def test_project_restores_manual_longitudinal_inputs_and_can_reset_them():
