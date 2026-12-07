@@ -32,7 +32,7 @@ def parameter_signature() -> tuple[object, ...]:
 profiles = st.session_state["project_profiles"]
 source_key = st.session_state["active_profile_id"]
 if source_key is None:
-    st.info("Создайте створ на странице «Створы» или импортируйте данные через «Проект» → «Настройки проекта».")
+    st.info("Создайте створ на странице «Створ» или импортируйте данные через «Проект» → «Настройки проекта».")
     st.stop()
 
 source = profiles[source_key]

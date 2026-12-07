@@ -172,7 +172,7 @@ def save_distances(widget_key, displayed_profiles):
 st.title("Продольный профиль")
 profiles = st.session_state["project_profiles"]
 if not profiles:
-    st.info("Добавьте створы на странице «Створы» или импортируйте их через меню «Проект».")
+    st.info("Добавьте створы на странице «Створ» или импортируйте их через меню «Проект».")
     st.stop()
 
 state = st.session_state.setdefault("longitudinal_state", {"stations": {}, "results": {}})

@@ -119,7 +119,7 @@ def test_profile_json_link_imports_into_empty_project():
 
 def test_page_menu_keeps_the_same_buttons_on_all_pages():
     app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
-    labels = ["Расчёт", "Створы", "Продольный профиль", "Настройки"]
+    labels = ["Расчёт", "Створ", "Продольный профиль", "Настройки"]
     for active, destination in zip(labels, labels[1:] + labels[:1]):
         menu = [button for button in app.button if button.key and button.key.startswith("page_menu_")]
         assert [button.label for button in menu] == labels

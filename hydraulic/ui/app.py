@@ -66,7 +66,7 @@ def run() -> None:
     )
     profiles_page = st.Page(
         pages_directory / "profiles.py",
-        title="Створы",
+        title="Створ",
         icon=":material/terrain:",
     )
 
