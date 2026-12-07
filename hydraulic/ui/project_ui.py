@@ -141,7 +141,7 @@ def replace_project(project: Project) -> None:
     state["project_profiles"] = project.profiles
     state["project_deformations"] = deepcopy(project.deformations) if project.deformations is not None else {}
     state["active_profile_id"] = project.selected_profile
-    longitudinal = {"stations": (project.longitudinal_stations or {}).copy(), "results": {}}
+    longitudinal = {"stations": project.longitudinal_stations.copy(), "results": {}}
     if project.longitudinal_profiles is not None:
         longitudinal["profiles"] = project.longitudinal_profiles.copy()
     if project.longitudinal_levels is not None:

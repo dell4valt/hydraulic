@@ -1944,7 +1944,7 @@ class GraphProfile(Graph):
             )
             y = np.interp(x, (start, end), (start_level, end_level)) if start < end else level
             anchors.append((x, y, level, name))
-        anchors.sort(key=lambda anchor: (anchor[0], -anchor[1]))
+        anchors.sort(key=lambda anchor: (-anchor[2], anchor[0]))
 
         axis = self.ax.get_position()
         axis_width = axis.width * self.fig.get_figwidth() * 72
@@ -1959,17 +1959,31 @@ class GraphProfile(Graph):
             self._y_limits.append(first_shelf + pitch)
             self._update_limit()
 
-        for index, (x, y, level, name) in enumerate(anchors):
-            shelf_y = first_shelf - index * pitch
+        shelves = []
+        for index, (x, _, level, name) in enumerate(anchors):
             text_width, _, _ = text_measure.get_text_width_height_descent(
                 self._water_level_label(name, level), font_properties, ismath=True,
             )
             shelf_width = width * text_width / axis_width
-            # Полка над следующими сносками проходит выше их вертикальных линий.
-            # У правого края полку можно развернуть в свободный промежуток слева.
-            left_neighbor = anchors[index - 1][0] if index else left
-            face_left = x + shelf_width > right and x - shelf_width > left_neighbor
-            shelf_end = x - shelf_width if face_left else x + shelf_width
+            # Только более высокие вертикальные выноски могут пересечь полку.
+            higher_x = [anchor[0] for anchor in anchors[:index]]
+            right_end = x + shelf_width
+            left_end = x - shelf_width
+            right_cost = (sum(x < other_x <= right_end for other_x in higher_x), right_end > right)
+            left_cost = (sum(left_end <= other_x < x for other_x in higher_x), left_end < left)
+            shelves.append(((right_end, right_cost), (left_end, left_cost)))
+
+        def direction_cost(direction):
+            costs = [shelf[direction][1] for shelf in shelves]
+            return sum(crossings > 0 for crossings, _ in costs), sum(outside for _, outside in costs)
+
+        preferred = min((0, 1), key=direction_cost)
+        for index, ((x, y, level, name), shelf) in enumerate(zip(anchors, shelves)):
+            shelf_y = first_shelf - index * pitch
+            # При равных условиях все полки сохраняют общее направление.
+            direction = min((preferred, 1 - preferred), key=lambda side: shelf[side][1])
+            shelf_end = shelf[direction][0]
+            face_left = direction == 1
             self.ax.plot(
                 [x, x, shelf_end], [y, shelf_y, shelf_y],
                 color=config.COLOR["water_reference_line"],

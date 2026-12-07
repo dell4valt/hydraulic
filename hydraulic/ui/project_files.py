@@ -55,8 +55,8 @@ def process_project_menu() -> dict | None:
                 if key in profiles and values
             } or None,
             longitudinal_stations={
-                key: value for key, value in longitudinal.get("stations", {}).items() if key in profiles
-            } or None,
+                key: distance for key, distance in longitudinal.get("stations", {}).items() if key in profiles
+            },
         )
         return {"id": request["id"], "filename": _project_filename(), "text": dump_project(project).decode("utf-8")}
     elif action == "error" and isinstance(request.get("message"), str):

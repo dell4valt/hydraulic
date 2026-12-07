@@ -56,6 +56,50 @@ def save_project(app):
     return export["text"].encode("utf-8")
 
 
+def test_project_restores_manual_longitudinal_distance_and_can_reset_it():
+    app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
+    app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
+    click(app, "Новый створ")
+    next(widget for widget in app.text_input if widget.label == "Название створа").set_value("ПК 1").run()
+    click(app, "Сохранить створ")
+    profile_id = app.session_state["active_profile_id"]
+
+    page = "hydraulic/ui/app_pages/longitudinal.py"
+    distance_column = "Расстояние вдоль русла, м"
+
+    def distance_table(instance):
+        return next(frame for frame in instance.dataframe if "_distance_table_" in frame.proto.id)
+
+    def set_distance(instance, value):
+        widgets = instance._tree.get_widget_states()
+        widget = widgets.widgets.add(id=distance_table(instance).proto.id)
+        widget.string_value = json.dumps({
+            "edited_rows": {"0": {distance_column: value}}, "added_rows": [], "deleted_rows": [],
+        })
+        instance._run(widgets)
+        assert not instance.exception
+
+    app.switch_page(page).run()
+    assert distance_table(app).value[distance_column].tolist() == [100.0]
+    set_distance(app, 0)
+    assert distance_table(app).value[distance_column].tolist() == [0.0]
+    saved = save_project(app)
+    assert load_project(saved).longitudinal_stations == {profile_id: 0}
+
+    reopened = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
+    project_action(reopened, "open", text=saved.decode("utf-8"))
+    reopened.switch_page(page).run()
+    assert distance_table(reopened).value[distance_column].tolist() == [0.0]
+
+    set_distance(reopened, None)
+    assert distance_table(reopened).value[distance_column].tolist() == [100.0]
+    assert load_project(save_project(reopened)).longitudinal_stations == {}
+
+    old_document = json.loads(saved)
+    del old_document["longitudinal_stations"]
+    assert load_project(json.dumps(old_document).encode("utf-8")).longitudinal_stations == {}
+
+
 def test_profile_selects_one_design_water_level_in_probability_table():
     app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
     app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
@@ -119,7 +163,7 @@ def test_profile_json_link_imports_into_empty_project():
 
 def test_page_menu_keeps_the_same_buttons_on_all_pages():
     app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
-    labels = ["Расчёт", "Створ", "Продольный профиль", "Настройки"]
+    labels = ["Расчёт", "Деформации", "Створ", "Продольный профиль", "Настройки"]
     for active, destination in zip(labels, labels[1:] + labels[:1]):
         menu = [button for button in app.button if button.key and button.key.startswith("page_menu_")]
         assert [button.label for button in menu] == labels

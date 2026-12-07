@@ -4,7 +4,7 @@ import json
 from math import isfinite
 from base64 import b64decode
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import PureWindowsPath
 from uuid import uuid4
 
@@ -58,7 +58,7 @@ class Project:
     longitudinal_profiles: list[str] | None = None
     longitudinal_levels: list[str] | None = None
     deformations: dict[str, dict] | None = None
-    longitudinal_stations: dict[str, float] | None = None
+    longitudinal_stations: dict[str, float] = field(default_factory=dict)
 
 
 def _validate_deformations(value: object, profiles: dict) -> dict | None:
@@ -223,15 +223,17 @@ def load_project(data: bytes) -> Project:
         ]
     deformations = _validate_deformations(document.get("deformations"), profiles)
     stations = document.get("longitudinal_stations")
-    if stations is not None and (
-        not isinstance(stations, dict) or any(
-            key not in profiles or not is_number(distance) or distance < 0 for key, distance in stations.items()
-        )
+    if stations is None:
+        stations = {}
+    if not isinstance(stations, dict) or any(
+        not key or not is_number(distance) or distance < 0 for key, distance in stations.items()
     ):
         raise ValueError("Неверные расстояния створов на продольном профиле.")
     return Project(
         name, settings, profiles, selected or next(iter(profiles), None),
-        **longitudinal, deformations=deformations, longitudinal_stations=stations,
+        longitudinal_stations={key: distance for key, distance in stations.items() if key in profiles},
+        deformations=deformations,
+        **longitudinal,
     )
 
 
