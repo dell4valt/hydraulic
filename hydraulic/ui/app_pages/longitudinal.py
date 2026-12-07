@@ -45,9 +45,10 @@ def probability_label(value):
 
 
 def source_levels(profile):
+    water_elevation = make_morfostvor(profile).longitudinal_water_elevation
     levels = {
         BOTTOM: min(y for _, y in profile["points"]),
-        WATERLINE: numeric_level(profile["waterline"]),
+        WATERLINE: round(water_elevation, 2) if water_elevation is not None else None,
         EROSION: profile["erosion_limit"],
         TOP: profile["top_limit"],
     }

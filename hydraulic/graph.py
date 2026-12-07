@@ -10,7 +10,9 @@ import pandas as pd
 import scipy.interpolate as interpolate
 from labellines import labelLines
 from matplotlib import gridspec
+from matplotlib.font_manager import FontProperties
 from matplotlib.patches import Rectangle
+from matplotlib.textpath import TextToPath
 
 # from hydraulic.profile import Morfostvor
 import hydraulic.config as config
@@ -1382,7 +1384,7 @@ class GraphProfile(Graph):
                     )
 
                 # Определение толщины и типа вертикальных линий
-                if sector.type == "УВ":
+                if sector.is_water(sector.type):
                     linestyle = "solid"
                 else:
                     linestyle = "--"
@@ -1724,16 +1726,23 @@ class GraphProfile(Graph):
         color=config.COLOR["water_line"],
         linestyle="--",
         linewidth=config.LINE_WIDTH["water_line"],
+        *,
+        surveyed=False,
     ):
         """
         Функция отрисовки уреза воды по границам водного объекта.
 
-        :param water: Исходный водный объект, содержащий координаты границ воды.
-        :return: урез на графике профиля (ax_profile).
+        :param h: Отметка воды.
+        :return: Границы отрисованных отрезков по оси X.
         """
+
+        spans = []
 
         def draw_line(self, water):
             for segment in water.segments:
+                if surveyed and segment[0][0] >= segment[0][-1]:
+                    continue
+                spans.append((segment[0][0], segment[0][-1]))
                 self.ax.plot(
                     [segment[0][0], segment[0][-1]],
                     [segment[1][0], segment[1][-1]],
@@ -1752,25 +1761,28 @@ class GraphProfile(Graph):
                         alpha=0.2,
                     )
 
-        if config.OVERFLOW:
-            min_sector = self.morfostvor.get_min_sector()
-            # Исходные сектора для расчёта (сектор, содержащий минимальную отметку)
-            calc_sectors = [min_sector[0]]
-
-            for i in calc_sectors:
-                waters, sectors = get_water_sections(self.morfostvor, h, config.OVERFLOW)
-                for water in waters:
-                    draw_line(self, water)
-
+        if surveyed:
+            section = WaterSection.from_surveyed_level(self.morfostvor.x, self.morfostvor.y, h)
+            if section is not None:
+                draw_line(self, section)
         else:
-            waters, sectors = get_water_sections(self.morfostvor, h, config.OVERFLOW)
+            waters, _ = get_water_sections(self.morfostvor, h, config.OVERFLOW)
             for water in waters:
                 draw_line(self, water)
 
         self._update_limit()
         self.set_style()
+        return spans
 
-    def draw_levels_on_profile(self, levels, water_line_level=None):
+    @staticmethod
+    def _water_level_label(name, level):
+        try:
+            prefix = f"P_{{{name:2g}\\%}}"
+        except ValueError:
+            prefix = str(name)
+        return f"${prefix} = {level:.2f}$"
+
+    def draw_levels_on_profile(self, levels):
         """
         Функция отрисовки полученных расчётных уровней воды на поперечном профиле.
 
@@ -1779,75 +1791,45 @@ class GraphProfile(Graph):
         """
         label = []
 
-        ylim = self.ax.get_ylim()
-        xlim = self.ax.get_xlim()
-        y_step = (ylim[1] - ylim[0]) / 100
-        x_step = (xlim[1] - xlim[0]) / 100
-        prev_y1 = None
-        prev_x0 = None
+        references = []
 
-        def insert_water_levels_label(self, x, y, padding):
-            try:
-                # Если обеспеченность записана цифрами
-                waterline_text = self.ax.text(
-                    x,
-                    y,
-                    f"$P_{{{row['P']:2g}\\%}} = {row['H']:.2f}$",
-                    color=config.COLOR["water_level_text"],
-                    fontsize=config.FONT_SIZE["water_level"],
-                    zorder=20,
-                )
-                waterline_text.set_path_effects(
-                    [
-                        path_effects.Stroke(linewidth=2.5, foreground="white", alpha=0.55),
-                        path_effects.Normal(),
-                    ]
-                )
-            except ValueError:
-                # Если обеспеченность записана строкой
-                waterline_text = self.ax.text(
-                    x,
-                    y,
-                    f"${row['P']} = {row['H']:.2f}$",
-                    color=config.COLOR["water_level_text"],
-                    fontsize=config.FONT_SIZE["water_level"],
-                    zorder=20,
-                )
+        def insert_water_levels_label(x, y, name, level, *, align="left", fontsize=None):
+            waterline_text = self.ax.text(
+                x, y, self._water_level_label(name, level),
+                color=config.COLOR["water_level_text"],
+                fontsize=fontsize if fontsize is not None else config.FONT_SIZE["water_level"],
+                ha=align,
+                zorder=46,
+            )
+            waterline_text.set_path_effects(
+                [
+                    path_effects.Stroke(linewidth=2.5, foreground="white", alpha=0.55),
+                    path_effects.Normal(),
+                ]
+            )
 
-                waterline_text.set_path_effects(
-                    [
-                        path_effects.Stroke(linewidth=2.5, foreground="white", alpha=0.55),
-                        path_effects.Normal(),
-                    ]
-                )
+        def label_surveyed_waterline(span, level, name, edge_levels=None):
+            start, end = span
+            center = (start + end) / 2
+            if config.PROFILE_LEVELS_TABLE_LINES:
+                references.append((span, edge_levels or (level, level), level, name, 0.5))
+            elif config.PROFILE_LEVELS_TITLE:
+                insert_water_levels_label(center, level + 0.01, name, level, align="center")
 
-        # Если задан урез воды, то добавляем его в список уровней
-        if self.morfostvor.waterline:
-            new_row = pd.DataFrame([{"P": "УВ", "H": water_line_level, "Q": 0, "V": 0, "F": 0}])
-            levels = pd.concat([levels, new_row], ignore_index=True)
-
-        # Сортируем по уровняем и проходим по каждому уровню
+        bottom_x = self.morfostvor.x[self.morfostvor.y.index(min(self.morfostvor.y))]
+        # Сортируем по уровням и проходим по каждому уровню
         levels_sorted = levels.sort_values(by="H", ascending=False)
-        for index, row in levels_sorted.iterrows():
+        for _, row in levels_sorted.iterrows():
             # Отрисовка уреза
             water_level = row["H"]
 
-            self.draw_waterline(water_level)
-
-            if config.PROFILE_LEVELS_TITLE:
-                # Подпись уровня воды на профиле
-                water = WaterSection(self.morfostvor.x, self.morfostvor.y, water_level)
-                try:
-                    water = WaterSection(self.morfostvor.x, self.morfostvor.y, water_level)
-                except:
-                    print("Ошибка! При отрисовке расчётных уровней на профиле. \n")
-
-                padding = 0.01
-                x = water.water_section_x[0] + 2 * padding
-                y = water_level + padding
-
-                if config.PROFILE_LEVELS_TABLE_LINES is False:
-                    insert_water_levels_label(self, x, y, padding)
+            spans = self.draw_waterline(water_level)
+            if spans:
+                start, end = min(spans, key=lambda span: max(span[0] - bottom_x, bottom_x - span[1], 0))
+                if config.PROFILE_LEVELS_TABLE_LINES:
+                    references.append(((start, end), (water_level, water_level), water_level, row["P"], 0.15))
+                elif config.PROFILE_LEVELS_TITLE:
+                    insert_water_levels_label(start + 0.02, water_level + 0.01, row["P"], water_level)
 
             # Подпись уровня воды в таблице справа
             # проверка чтобы не дублировать отметку уреза воды
@@ -1865,93 +1847,44 @@ class GraphProfile(Graph):
                     else:
                         label.append(f"${row['P']} = {water_level:.2f}$ м {config.ALTITUDE_SYSTEM}\n")
 
-            # Вывод линий сносок от уровней воды к таблице
-            if config.PROFILE_LEVELS_TABLE_LINES:
-                # Определяем параметры минимального сектора
-                # для корректного размещения выносок подписей уровней воды
-                min_sector = self.morfostvor.get_min_sector()[1]
-                min_sec_x = min_sector.coord[0]
-                min_sec_y = min_sector.coord[1]
-                min_sec_start_point = min_sector.coord[0][min_sector.coord[1].index(min(min_sector.coord[1]))]
-                # Сечение воды для корректного размещения выносок подписей уровней воды
-                __water = WaterSection(min_sec_x, min_sec_y, water_level, True, min_sec_start_point)
-
-                # Устанавливаем координаты по умолчанию
-                y0 = water_level
-                y1 = y0 + y_step * 30
-                x0 = __water.water_section_x[0] + (x_step * (index + 2))
-
-                # Проверяем чтобы отметки урезов не выходили за пределы графика
-                if y1 > max(self.ax.get_ylim()):
-                    y1 = max(self.ax.get_ylim()) - y_step * 4
-
-                # Проверяем координаты на пересечение
-                if prev_x0:
-                    x0 = prev_x0 + (x_step * 1)
-
-                # если координата x0 выходит за пределы сечения воды слева
-                if x0 < min(__water.water_section_x):
-                    x0 = min(__water.water_section_x) + x_step
-
-                # если координата x0 выходит за пределы сечения воды справа
-                if x0 > max(__water.water_section_x):
-                    x0 = max(__water.water_section_x) - x_step
-
-                # контрольная проверка
-                if x0 < min(__water.water_section_x) or x0 > max(__water.water_section_x):
-                    x0 = min(__water.water_section_x)
-
-                x1 = x0
-                if prev_x0 and x1 < prev_x0:
-                    x1 = prev_x0 + x_step * 2
-
-                # Множитель для расчета длины выноски аннотации
-                if water_level < 100:
-                    wl_multiplier = 7.3
-                elif 100 <= water_level < 1000:
-                    wl_multiplier = 8.3
-                else:
-                    wl_multiplier = 10
-
-                x2 = x1 + x_step * wl_multiplier
-
-                if prev_y1:
-                    y1 = prev_y1 - y_step * 4
-
-                # Устанавливаем параметры отображения линий сносок
-                color = config.COLOR["water_reference_line"]
-                linestyle = "-"
-                linewidth = config.LINE_WIDTH["water_line"] / 1.75
-                alpha = 0.6
-
-                # Рисуем линию аннотации
-                self.ax.plot(
-                    [x0, x1, x2],
-                    [y0, y1, y1],
-                    color=color,
-                    linestyle=linestyle,
-                    linewidth=linewidth,
-                    alpha=alpha,
-                    marker="o",
-                    markevery=[0],
-                    markersize=3,
-                    zorder=45,
+        surveyed_levels = self.morfostvor.surveyed_water_elevations
+        situation_lines = self.morfostvor.situation_waterlines
+        surveyed_names = [
+            f"УВ_{{{number}}}" if len(surveyed_levels) > 1 else "УВ"
+            for number in range(1, len(surveyed_levels) + 1)
+        ]
+        for (sector, level), name in zip(situation_lines, surveyed_names):
+            start, end = sector.start_point, sector.end_point
+            x = self.morfostvor.x[start:end + 1]
+            y = np.asarray(self.morfostvor.y[start:end + 1])
+            self.ax.plot(
+                [x[0], x[-1]], [y[0], y[-1]], color=config.COLOR["water_line"],
+                linewidth=config.LINE_WIDTH["water_line"], zorder=5,
+            )
+            if config.PROFILE_WATER_FILL:
+                surface = np.interp(x, (x[0], x[-1]), (y[0], y[-1]))
+                self.ax.fill_between(
+                    x, y, surface, where=y < surface, interpolate=True,
+                    facecolor=config.COLOR["water_fill"], alpha=0.2,
                 )
-                # Вставляем подписи урезов в аннотацию
-                insert_water_levels_label(self, x1, y1 + y_step * 0.9, 0)
-
-                # Устанавливаем предыдущие координаты для следующего цикла
-                prev_y1 = y1
-                prev_x0 = x0
-
-        if self.morfostvor.waterline and type(self.morfostvor.waterline) is not str:
-            label.append(f"\nУВ = {self.morfostvor.waterline:.2f} м {config.ALTITUDE_SYSTEM}\n")
+            label_surveyed_waterline((x[0], x[-1]), level, name, (y[0], y[-1]))
+        if surveyed_levels and not situation_lines:
+            level = surveyed_levels[0]
+            spans = self.draw_waterline(level, linestyle="-", surveyed=True)
+            if spans:
+                span = min(spans, key=lambda span: max(span[0] - bottom_x, bottom_x - span[1], 0))
+                label_surveyed_waterline(span, level, "УВ")
+        if surveyed_levels:
+            if label:
+                label.append("\n")
+            for name, level in zip(surveyed_names, surveyed_levels):
+                label.append(f"${name} = {level:.2f}$ м {config.ALTITUDE_SYSTEM}\n")
 
             if self.morfostvor.date:
                 label.append(f"({self.morfostvor.date})\n")
 
         if config.PROFILE_WATER_LEVEL_NOTE:
-            if self.morfostvor.waterline == "-" or self.morfostvor.waterline == "":
+            if not surveyed_levels and self.morfostvor.waterline in ("-", ""):
                 label.append("\nПримечание: на\nмомент съёмки\nсток отсутствует\n")
 
         # Вывод параметров РУВВ в таблицу справа
@@ -1975,6 +1908,9 @@ class GraphProfile(Graph):
                 f"${self.morfostvor.probability[self.morfostvor.design_water_level_index][0]} = {water_level:.2f}$ м {config.ALTITUDE_SYSTEM}\n"
             )
 
+        if references:
+            self._draw_level_references(references, insert_water_levels_label)
+
         # Вывод таблицы уровней с разными обеспеченностями (справа)
         self.ax.annotate(
             "".join(label).rstrip(),
@@ -1986,6 +1922,70 @@ class GraphProfile(Graph):
             color=config.COLOR["levels_table"],
             bbox={"boxstyle": "round", "fc": "white", "ec": "none"},
         )
+
+    def _draw_level_references(self, references, insert_label):
+        """Размещает сноски вертикальными подъёмами с горизонтальными полками."""
+        left, right = self.ax.get_xlim()
+        bottom, top = self.ax.get_ylim()
+        width, height = right - left, top - bottom
+        count = len(references)
+        anchor_spacing = width * 0.008
+        anchors = []
+        for (start, end), (start_level, end_level), level, name, position in references:
+            preferred_x = start + (end - start) * position
+            candidates = np.linspace(start * 0.95 + end * 0.05, start * 0.15 + end * 0.85, 2 * count + 1)
+            x = min(
+                candidates,
+                key=lambda candidate: (
+                    sum(abs(candidate - anchor[0]) < anchor_spacing for anchor in anchors),
+                    sum(candidate == anchor[0] for anchor in anchors),
+                    abs(candidate - preferred_x),
+                ),
+            )
+            y = np.interp(x, (start, end), (start_level, end_level)) if start < end else level
+            anchors.append((x, y, level, name))
+        anchors.sort(key=lambda anchor: (anchor[0], -anchor[1]))
+
+        axis = self.ax.get_position()
+        axis_width = axis.width * self.fig.get_figwidth() * 72
+        axis_height = axis.height * self.fig.get_figheight() * 72
+        font = config.FONT_SIZE["water_level"]
+        font_properties = FontProperties(size=font)
+        text_measure = TextToPath()
+        pitch = height * max(0.04, font * 1.45 / axis_height)
+        highest = max(y for _, y, _, _ in anchors)
+        first_shelf = highest + max(height * 0.30, pitch * count)
+        if top < first_shelf + pitch:
+            self._y_limits.append(first_shelf + pitch)
+            self._update_limit()
+
+        for index, (x, y, level, name) in enumerate(anchors):
+            shelf_y = first_shelf - index * pitch
+            text_width, _, _ = text_measure.get_text_width_height_descent(
+                self._water_level_label(name, level), font_properties, ismath=True,
+            )
+            shelf_width = width * text_width / axis_width
+            # Полка над следующими сносками проходит выше их вертикальных линий.
+            # У правого края полку можно развернуть в свободный промежуток слева.
+            left_neighbor = anchors[index - 1][0] if index else left
+            face_left = x + shelf_width > right and x - shelf_width > left_neighbor
+            shelf_end = x - shelf_width if face_left else x + shelf_width
+            self.ax.plot(
+                [x, x, shelf_end], [y, shelf_y, shelf_y],
+                color=config.COLOR["water_reference_line"],
+                linewidth=config.LINE_WIDTH["water_line"] / 1.75,
+                alpha=0.6,
+                marker="o",
+                markevery=[0],
+                markersize=3,
+                zorder=45,
+                clip_on=False,
+                scalex=False,
+                scaley=False,
+            )
+            insert_label(
+                x, shelf_y + pitch * 0.2, name, level, align="right" if face_left else "left",
+            )
 
     def draw_wet_perimeter(self):
         """Функция отрисовки смоченного периметра на графике поперечного профиля"""

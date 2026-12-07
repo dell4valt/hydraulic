@@ -254,7 +254,8 @@ class Morfostvor:
     ele_min: float = 0
     date: str = ""
     dh: int = 5
-    waterline: float = 0
+    waterline: float | str = ""
+    manual_waterline: bool | None = None
     erosion_limit: float = 0
     erosion_limit_coord: list = field(default_factory=list)
     top_limit: float = 0
@@ -287,6 +288,54 @@ class Morfostvor:
             sys.exit(0)
 
         self.qh_title = f"Кривая расхода {self.strings['type']} Q = f(H)"
+
+    @property
+    def situation_waterlines(self) -> list[tuple[SituationSector, float]]:
+        if self.manual_waterline is True:
+            return []
+        lines = []
+        for sector in sorted(self.situation, key=lambda sector: sector.start_point):
+            start, end = sector.start_point, sector.end_point
+            level = sector.water_elevation((self.x[start], self.y[start]), (self.x[end], self.y[end]))
+            if level is not None:
+                lines.append((sector, level))
+        return lines
+
+    @property
+    def legacy_water_elevation(self) -> float | None:
+        try:
+            level = float(str(self.waterline).strip().replace(",", "."))
+        except ValueError:
+            return None
+        return level if np.isfinite(level) else None
+
+    @property
+    def surveyed_water_elevations(self) -> list[float]:
+        levels = [level for _, level in self.situation_waterlines]
+        if levels or self.manual_waterline is False:
+            return levels
+        legacy = self.legacy_water_elevation
+        return [legacy] if legacy is not None else []
+
+    @property
+    def longitudinal_water_elevation(self) -> float | None:
+        """Выбирает отметку уреза для продольного профиля."""
+        lines = self.situation_waterlines
+        if not lines:
+            return self.legacy_water_elevation if self.manual_waterline is not False else None
+
+        channels = [sector for sector in self.sectors if "русло" in sector.name.lower()]
+        channel_lines = []
+        for water, level in lines:
+            for channel in channels:
+                start = max(water.start_point, channel.start_point)
+                end = min(water.end_point, channel.end_point)
+                if start < end and self.x[start] < self.x[end]:
+                    channel_lines.append((min(self.y[start:end + 1]), level))
+
+        if channel_lines:
+            return min(channel_lines, key=lambda line: line[0])[1]
+        return min(lines, key=lambda line: min(self.y[line[0].start_point:line[0].end_point + 1]))[1]
 
     def read_xls(self, file_path, page=0):
         """Функция чтения из xls файла."""
@@ -854,14 +903,8 @@ class Morfostvor:
             self.fig_profile.draw_erosion_limit(self.erosion_limit)
 
         # Отрисовка расчетных уровней воды на графике профиля
-        self.fig_profile.draw_levels_on_profile(self.levels_result, self.waterline)
+        self.fig_profile.draw_levels_on_profile(self.levels_result)
         self.fig_profile._update_limit()
-
-        # TODO: сделать отрисовку линий урезов воды по каждому
-        # участку УВ из описания ситуации исходного файла
-        # Отрисовка урез воды на графике профиля
-        if self.waterline and type(self.waterline) is not str:
-            self.fig_profile.draw_waterline(round(self.waterline, 2), color="blue", linestyle="-")
         return df
 
     @staticmethod

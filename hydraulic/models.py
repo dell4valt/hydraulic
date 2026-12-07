@@ -1,4 +1,6 @@
 from dataclasses import dataclass, field
+from math import isfinite
+import re
 from typing import ClassVar, Dict, List
 
 import numpy as np
@@ -118,10 +120,28 @@ class SituationSector:
         "reed": ["камыш", "кам", "кам.", "осока"],
         "wood": ["лес", "редкий лес", "поросль"],
         "bush": ["кустарник", "кусты"],
-        "water": ["вода", "ув", "протока", "ручей"],
+        "water": ["вода", "ув", "протока", "протка", "ручей", "урез воды", "уровень воды"],
         "sand": ["песок"],
         "gravel": ["гравий", "галька", "аллювий"],
     }
+
+    @classmethod
+    def is_water(cls, description: str) -> bool:
+        description = " ".join((description or "").lower().split())
+        return any(
+            re.search(rf"(?<![а-яёa-z]){keyword}(?![а-яёa-z])", description)
+            for keyword in cls.CATEGORIES["water"]
+        )
+
+    def water_elevation(self, start: tuple, end: tuple) -> float | None:
+        """Определяет отметку уреза по двум границам водного участка."""
+        if not self.is_water(self.type):
+            return None
+        x1, y1 = start
+        x2, y2 = end
+        if not all(value is not None and isfinite(value) for value in (x1, y1, x2, y2)) or x1 >= x2:
+            return None
+        return (y1 + y2) / 2
 
     def get_color(self) -> str:
         """Возвращает цвет сектора на основе его типа.
@@ -129,6 +149,8 @@ class SituationSector:
         Returns:
             str: Название цвета в CSS-формате или 'white' если тип не распознан
         """
+        if self.is_water(self.type):
+            return self.COLOR_MAPPING["water"]
         normalized_type = self._normalize_type(self.type)
 
         for category, keywords in self.CATEGORIES.items():
@@ -188,6 +210,13 @@ class WaterSection:
     max_depth: float = field(default=0.0, init=False)
     wet_perimeter: float = field(default=0.0, init=False)
     r_hydraulic: float = field(default=0.0, init=False)
+
+    @classmethod
+    def from_surveyed_level(cls, x, y, level):
+        """Строит водное сечение по геометрии створа и заданной отметке."""
+        if level is None or len(x) < 2 or level < min(y):
+            return None
+        return cls(x, y, level)
 
     def __post_init__(self):
         # Определяем все водные сечения

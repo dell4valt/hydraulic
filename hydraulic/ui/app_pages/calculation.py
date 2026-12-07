@@ -46,6 +46,8 @@ def render_source_preview(section: str) -> None:
         [{"x": x, "y": y} for x, y in source["points"]],
         source["sectors"], source["situation"], source["situation_borders"],
         key=key, view_key=key, top_limits=source["top_limits"],
+        manual_water_elevation=make_morfostvor(source).legacy_water_elevation,
+        manual_waterline=source.get("manual_waterline"),
     )
 
 

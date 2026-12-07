@@ -9,7 +9,7 @@ import pandas as pd
 import streamlit as st
 
 from hydraulic.models import SituationSector
-from hydraulic.profile_data import validate_profile_data
+from hydraulic.profile_data import make_morfostvor, validate_profile_data
 from hydraulic.profile_validation import is_index, is_number, validate_profile_sectors
 from hydraulic.ui.profile_json_links import render_profile_json_links
 from hydraulic.ui.profile_point_axis import lock_profile_point_axis
@@ -355,7 +355,7 @@ def _edit_situation_on_chart(
         sides = {}
         for index in occupied:
             row = situation[index]
-            water = row["type"].strip().lower() in SituationSector.CATEGORIES["water"]
+            water = SituationSector.is_water(row["type"])
             for field, kind in (("start_point", "бровка левая"), ("end_point", "бровка правая")):
                 sides.setdefault(row[field], []).append((water, kind))
         existing = {
@@ -533,10 +533,13 @@ def _edit_points_on_chart(preview, points, sectors, situation, borders, key, vie
 def _edit_profile_on_chart(
     points: list[dict], sectors: list[dict], situation: list[dict], borders: list[dict],
     key: str, situation_key: str, points_key: str, borders_key: str, view_key: str,
-    top_limits: list[dict], limits_key: str,
+    top_limits: list[dict], limits_key: str, manual_water_elevation: float | None, manual_waterline: bool,
 ) -> dict | None:
     st.subheader("Поперечный профиль")
-    preview = partial(render_profile_preview, points, sectors, situation, borders, view_key=view_key, top_limits=top_limits)
+    preview = partial(
+        render_profile_preview, points, sectors, situation, borders, view_key=view_key, top_limits=top_limits,
+        manual_water_elevation=manual_water_elevation, manual_waterline=manual_waterline,
+    )
     st.html(_SECTOR_TOOLBAR_STYLE)
     toolbar = st.container(horizontal=True, vertical_alignment="bottom", gap="medium", border=True)
     scope = toolbar.segmented_control(
@@ -683,7 +686,7 @@ def _edit_profile_on_chart(
     return {"sectors": updated}
 
 
-def _edit_profile(data: dict, key: str) -> dict:
+def _edit_profile(data: dict, key: str, initial_manual_waterline: bool) -> dict:
     st.subheader("Общие данные")
     title = st.text_input("Название створа", data["title"], key=f"{key}_title")
     left, right = st.columns(2)
@@ -694,10 +697,17 @@ def _edit_profile(data: dict, key: str) -> dict:
         )
         survey_date = _edit_survey_date(data["date"], f"{key}_date")
     with right:
-        waterline = st.text_input(
-            "Урез воды", str(data["waterline"]), key=f"{key}_waterline",
-            help="Введите отметку уреза в метрах или текстовое обозначение.",
-        )
+        waterline_column, mode_column = st.columns(2, vertical_alignment="bottom")
+        with mode_column:
+            manual_waterline = st.checkbox(
+                "Использовать ручную отметку", value=initial_manual_waterline, key=f"{key}_manual_waterline",
+                help="Снимите галочку, чтобы определять урез автоматически по участкам ситуации.",
+            )
+        with waterline_column:
+            waterline = st.text_input(
+                "Урез воды вручную, м", str(data["waterline"]), key=f"{key}_waterline",
+                disabled=not manual_waterline,
+            )
         saved_step = data["dh"]
         whole_step = round(saved_step)
         dh = st.number_input("Расчётный шаг, см", min_value=1, value=whole_step, step=1, key=f"{key}_dh")
@@ -767,6 +777,7 @@ def _edit_profile(data: dict, key: str) -> dict:
             )
 
         st.markdown("**Участки ситуации**")
+        st.caption("Урез определяется по среднему отметок двух границ участков «УВ», «вода», «протока» или «ручей».")
         situation = _edit_rows(situation_draft["editor_key"], situation_draft["rows"], {
             "type": ("Тип", "string"),
             "start_point": ("Начальная точка", "Int64"),
@@ -786,11 +797,13 @@ def _edit_profile(data: dict, key: str) -> dict:
         })
         top_limits = [{**line, "description": line["description"] or ""} for line in top_limits]
 
+    manual_water_elevation = _number_or_text(waterline.strip())
     with preview:
         chart_edit = _edit_profile_on_chart(
             points, sectors, situation, borders,
             sector_draft["editor_key"], situation_draft["editor_key"],
             point_draft["editor_key"], border_draft["editor_key"], key, top_limits, top_limit_draft["editor_key"],
+            manual_water_elevation if is_number(manual_water_elevation) else None, manual_waterline,
         )
 
     with probability_section:
@@ -830,7 +843,8 @@ def _edit_profile(data: dict, key: str) -> dict:
         "title": title,
         "date": survey_date,
         "coords": coords,
-        "waterline": data["waterline"] if waterline == str(data["waterline"]) else _number_or_text(waterline),
+        "waterline": data["waterline"] if waterline == str(data["waterline"]) else manual_water_elevation,
+        "manual_waterline": manual_waterline,
         "dh": dh,
         "points": [[row["x"], row["y"]] for row in points],
         "sectors": sectors,
@@ -923,9 +937,14 @@ def render_profiles() -> None:
 
     revision = state.get("profile_editor_revision", 0)
     key = f"profile_editor_{state.get('project_generation', 0)}_{profile_id}_{revision}"
-    payload = _edit_profile(data, key)
+    initial_manual_waterline = data.get("manual_waterline")
+    if initial_manual_waterline is None:
+        source = make_morfostvor(data)
+        initial_manual_waterline = source.legacy_water_elevation is not None and not source.situation_waterlines
+    payload = _edit_profile(data, key, initial_manual_waterline)
     baseline = {
         **data,
+        "manual_waterline": initial_manual_waterline,
         "dh": round(data["dh"]),
         "probability": [[_number_or_text(str(label)), flow] for label, flow in data["probability"]],
     }
