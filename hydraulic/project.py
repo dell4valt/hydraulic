@@ -12,6 +12,8 @@ from matplotlib.colors import is_color_like
 
 from hydraulic import config
 from hydraulic.profile_data import read_excel_profiles, validate_profile_data
+from hydraulic.profile_validation import is_number
+from hydraulic.scour import CHANNEL_PROCESSES
 
 
 FORMAT = "hydraulic-project"
@@ -55,6 +57,44 @@ class Project:
     selected_profile: str | None = None
     longitudinal_profiles: list[str] | None = None
     longitudinal_levels: list[str] | None = None
+    deformations: dict[str, dict] | None = None
+    longitudinal_stations: dict[str, float] | None = None
+
+
+def _validate_deformations(value: object, profiles: dict) -> dict | None:
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise ValueError("Неверные параметры деформаций в проекте.")
+    for profile_id, parameters in value.items():
+        if profile_id not in profiles or not isinstance(parameters, dict):
+            raise ValueError("Параметры деформаций должны относиться к створу проекта.")
+        for field, item in parameters.items():
+            if field in {"vertical", "left_crest", "right_crest"}:
+                valid = isinstance(item, list) and len(item) == 2 and all(map(is_number, item))
+            elif field in {"survey", "five_percent", "base", "left_retreat", "right_retreat", "maximum_width"}:
+                valid = is_number(item) and (not field.endswith("_retreat") or item >= 0)
+                if field == "maximum_width":
+                    valid = valid and item > 0
+            elif field in {"mountain_slope", "mountain_turbidity", "mountain_deposits", "mountain_armor", "mountain_discharge", "mountain_water_level"}:
+                valid = is_number(item) and (field == "mountain_water_level" or item >= 0)
+            elif field in {"elastic_bend", "include_dunes", "reduced_survey"}:
+                valid = type(item) is bool
+            elif field == "channel_process":
+                valid = isinstance(item, str) and item in CHANNEL_PROCESSES
+            elif field == "vertical_method":
+                valid = isinstance(item, str) and item in {"vsn", "mountain_1972"}
+            elif field == "mountain_scenario":
+                valid = isinstance(item, str)
+            elif field == "scour_profile":
+                valid = isinstance(item, dict) and all(
+                    process in CHANNEL_PROCESSES and isinstance(text, str) for process, text in item.items()
+                )
+            else:
+                valid = False
+            if not valid:
+                raise ValueError(f"Недопустимый параметр деформаций «{field}».")
+    return value
 
 
 def _validate_setting(value, default, name: str, group: str) -> None:
@@ -121,6 +161,8 @@ def dump_project(project: Project) -> bytes:
             "selected_profile": project.selected_profile,
             "longitudinal_profiles": project.longitudinal_profiles,
             "longitudinal_levels": project.longitudinal_levels,
+            "deformations": project.deformations,
+            "longitudinal_stations": project.longitudinal_stations,
         },
         ensure_ascii=False,
         allow_nan=False,
@@ -179,7 +221,18 @@ def load_project(data: bytes) -> Project:
         longitudinal["longitudinal_profiles"] = [
             key for key in longitudinal["longitudinal_profiles"] if key in profiles
         ]
-    return Project(name, settings, profiles, selected or next(iter(profiles), None), **longitudinal)
+    deformations = _validate_deformations(document.get("deformations"), profiles)
+    stations = document.get("longitudinal_stations")
+    if stations is not None and (
+        not isinstance(stations, dict) or any(
+            key not in profiles or not is_number(distance) or distance < 0 for key, distance in stations.items()
+        )
+    ):
+        raise ValueError("Неверные расстояния створов на продольном профиле.")
+    return Project(
+        name, settings, profiles, selected or next(iter(profiles), None),
+        **longitudinal, deformations=deformations, longitudinal_stations=stations,
+    )
 
 
 def _migrate_workbook_project(document: dict, settings: dict) -> Project:

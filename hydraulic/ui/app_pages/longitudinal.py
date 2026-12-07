@@ -9,9 +9,10 @@ import streamlit as st
 from pathvalidate import sanitize_filename
 
 from hydraulic import config
-from hydraulic.lib import station_from_title
+from hydraulic.longitudinal import station_distance, water_surface_slopes
 from hydraulic.longitudinal_graph import (
-    LongitudinalStation, normalize_probability_label, longitudinal_level_colors, longitudinal_profile_figures, profile_line_levels,
+    WATER_SLOPE, LongitudinalStation, normalize_probability_label, longitudinal_level_colors,
+    longitudinal_profile_figures, profile_line_levels,
 )
 from hydraulic.profile_data import make_morfostvor
 from hydraulic.report import generate_longitudinal_report
@@ -48,7 +49,7 @@ def source_levels(profile):
     water_elevation = make_morfostvor(profile).longitudinal_water_elevation
     levels = {
         BOTTOM: min(y for _, y in profile["points"]),
-        WATERLINE: round(water_elevation, 2) if water_elevation is not None else None,
+        WATERLINE: water_elevation,
         EROSION: profile["erosion_limit"],
         TOP: profile["top_limit"],
     }
@@ -66,7 +67,7 @@ def probability_series(profile):
 
 def render_chart(table, levels, axis):
     data = table.melt(
-        id_vars=[ORDER, TITLE, DISTANCE],
+        id_vars=[ORDER, TITLE, DISTANCE, WATER_SLOPE],
         value_vars=levels,
         var_name="Уровень",
         value_name="Отметка, м",
@@ -97,6 +98,7 @@ def render_chart(table, levels, axis):
             alt.Tooltip(field=axis, type="quantitative"),
             alt.Tooltip(field="Уровень", type="nominal"),
             alt.Tooltip(field="Отметка, м", type="quantitative", format=".2f"),
+            alt.Tooltip(field=WATER_SLOPE, type="quantitative", format=".3f"),
         ],
     ).properties(height=420)
     st.altair_chart(chart, width="stretch")
@@ -114,6 +116,7 @@ def render_report_controls(table, levels, settings):
                     int(row[ORDER]),
                     None if pd.isna(row[DISTANCE]) else float(row[DISTANCE]),
                     {level: float(row[level]) for level in levels},
+                    water_slope=None if pd.isna(row[WATER_SLOPE]) else float(row[WATER_SLOPE]),
                 )
                 for row in table.to_dict("records")
             ]
@@ -195,6 +198,8 @@ if not selected:
 
 row_ids = tuple(key for key in profiles if key in selected)
 base_levels = {key: source_levels(profiles[key]) for key in row_ids}
+distances = {key: station_distance(key, profiles[key], state["stations"]) for key in row_ids}
+slopes = water_surface_slopes({key: (distances[key], base_levels[key][WATERLINE]) for key in row_ids})
 probabilities = {key: list(probability_series(profiles[key])) for key in row_ids}
 calculated_options = [DESIGN, *dict.fromkeys(level for labels in probabilities.values() for level in labels)]
 options = [*dict.fromkeys(level for values in base_levels.values() for level in values), *calculated_options]
@@ -243,12 +248,12 @@ for key in row_ids:
     else:
         missing.append(str(numbers[key]))
     rows.append({
-        ORDER: numbers[key], TITLE: source["title"], DISTANCE: state["stations"].get(key, station_from_title(source["title"])),
+        ORDER: numbers[key], TITLE: source["title"], DISTANCE: distances[key], WATER_SLOPE: slopes.get(key),
         **base_levels[key], **elevations,
     })
 
-table = pd.DataFrame.from_records(rows, columns=[ORDER, TITLE, DISTANCE, *levels])
-table[[DISTANCE, *levels]] = table[[DISTANCE, *levels]].astype(float)
+table = pd.DataFrame.from_records(rows, columns=[ORDER, TITLE, DISTANCE, WATER_SLOPE, *levels])
+table[[DISTANCE, WATER_SLOPE, *levels]] = table[[DISTANCE, WATER_SLOPE, *levels]].astype(float)
 axis = ORDER
 if table[DISTANCE].notna().all():
     if table[DISTANCE].is_unique:
@@ -271,12 +276,16 @@ if table[DISTANCE].isna().any():
     st.caption("Заполните пустые расстояния, чтобы построить график по метрам вдоль русла.")
 editor_key = f"{prefix}_distance_table_{state.get('distance_editor_revision', 0)}"
 st.data_editor(
-    table, hide_index=True, width="stretch", disabled=[ORDER, TITLE, *levels],
+    table, hide_index=True, width="stretch", disabled=[ORDER, TITLE, WATER_SLOPE, *levels],
     key=editor_key, on_change=save_distances, args=(editor_key, displayed_profiles),
     column_config={
         DISTANCE: st.column_config.NumberColumn(
             "Расстояние, м", min_value=0.0, format="%.3f",
             help="Считывается из названия створа. Чтобы вернуть распознанное значение, очистите ячейку.",
+        ),
+        WATER_SLOPE: st.column_config.NumberColumn(
+            WATER_SLOPE, format="%.3f",
+            help="Падение уреза до следующего створа на единицу расстояния. Для последнего створа используется предыдущий участок.",
         ),
         **{level: st.column_config.NumberColumn(f"{level}, м", format="%.2f") for level in levels},
     },

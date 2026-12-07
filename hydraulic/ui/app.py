@@ -80,7 +80,12 @@ def run() -> None:
         title="Проект",
         visibility="hidden",
     )
-    menu_pages = [calculation_page, profiles_page, longitudinal_page, settings_page]
+    deformations_page = st.Page(
+        pages_directory / "deformations.py",
+        title="Деформации",
+        icon=":material/landslide:",
+    )
+    menu_pages = [calculation_page, deformations_page, profiles_page, longitudinal_page, settings_page]
     pages = [*menu_pages, project_page]
     page = st.navigation(pages, position="hidden")
 

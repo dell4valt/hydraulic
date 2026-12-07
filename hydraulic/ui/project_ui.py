@@ -129,7 +129,7 @@ def replace_project(project: Project) -> None:
     state = st.session_state
     for key in tuple(state):
         if (
-            key.startswith(("cfg_", "project_cfg_", "project_page_", "profile_json_"))
+            key.startswith(("cfg_", "project_cfg_", "project_page_", "profile_json_", "deformations_"))
             or key == "project_name_input"
             or key in _CALCULATION_STATE_KEYS
         ):
@@ -139,8 +139,9 @@ def replace_project(project: Project) -> None:
     sync_sidebar_settings(project.settings, replace=True)
     state["project_name"] = project.name
     state["project_profiles"] = project.profiles
+    state["project_deformations"] = deepcopy(project.deformations) if project.deformations is not None else {}
     state["active_profile_id"] = project.selected_profile
-    longitudinal = {"stations": {}, "results": {}}
+    longitudinal = {"stations": (project.longitudinal_stations or {}).copy(), "results": {}}
     if project.longitudinal_profiles is not None:
         longitudinal["profiles"] = project.longitudinal_profiles.copy()
     if project.longitudinal_levels is not None:

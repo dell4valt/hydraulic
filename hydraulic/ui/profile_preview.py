@@ -17,6 +17,7 @@ def render_profile_preview(
     select_situation=False, select_multiple=False, drag_below=False,
     drag_points=False, insert_points=False, border_targets=(), highlight_sectors=False, highlight_situation=False,
     top_limits=(), top_limit_anchor=None, manual_water_elevation=None, manual_waterline=None,
+    scour_line=(), scour_levels=(), bank_crests=None,
 ) -> int | tuple[int, int] | tuple[int, float, float] | list[int] | None:
     plot_points = [
         {"index": index, **point}
@@ -407,12 +408,55 @@ def render_profile_preview(
                 "text": {"field": "description", "type": "nominal"},
             },
         })
+    if scour_levels:
+        interaction_data["scour_levels"] = list(scour_levels)
+        layers.append({
+            "data": {"name": "scour_levels"},
+            "mark": {"type": "rule", "color": "#a65b12", "strokeDash": [4, 4], "clip": True},
+            "encoding": {
+                "x2": {"field": "x2"},
+                "strokeWidth": {"condition": {"test": "datum.selected", "value": 2.5}, "value": 1.5},
+                "opacity": {"condition": {"test": "datum.selected", "value": 1}, "value": 0.6},
+                "tooltip": [
+                    {"field": "scenario", "type": "nominal", "title": "Расчётный случай"},
+                    {"field": "y", "type": "quantitative", "title": "Прогнозная отметка дна, м", "format": ".3f"},
+                ],
+            },
+        })
+    if scour_line:
+        interaction_data["scour_line"] = [
+            {"x": x, "y": y, "index": index} for index, (x, y) in enumerate(scour_line)
+        ]
+        layers.append({
+            "data": {"name": "scour_line"},
+            "mark": {"type": "line", "color": "#c52d32", "strokeWidth": 3, "strokeDash": [7, 5], "clip": True},
+            "encoding": {"tooltip": [
+                {"field": "x", "type": "quantitative", "title": "Пикетаж, м", "format": ".3f"},
+                {"field": "y", "type": "quantitative", "title": "Отметка линии размыва, м", "format": ".3f"},
+            ]},
+        })
+    if bank_crests:
+        interaction_data["scour_bank_crests"] = [
+            {**points_by_index[index], "bank": bank}
+            for bank, index in bank_crests.items() if index in points_by_index
+        ]
+        layers.append({
+            "data": {"name": "scour_bank_crests"},
+            "mark": {"type": "point", "shape": "diamond", "filled": True, "size": 115, "color": "#8f4521"},
+            "encoding": {"tooltip": [{"field": "bank", "title": "Бровка"}, *coordinates]},
+        })
     if top_limit_anchor is not None:
         interaction_data["profile_top_limit_anchor"] = [top_limit_anchor]
         layers.append({
             "data": {"name": "profile_top_limit_anchor"},
             "mark": {"type": "point", "filled": True, "color": "#da6200", "clip": True, "size": 70},
         })
+    if targets and bank_crests:
+        # Оставляем маркеры выбора поверх подписей и символов бровок.
+        for index, layer in enumerate(layers):
+            if layer.get("name") == "sector_selection_points":
+                layers.append(layers.pop(index))
+                break
     if drag_points:
         interaction_data["profile_point_handles"] = point_handles
     if insert_points:

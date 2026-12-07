@@ -15,11 +15,15 @@ from hydraulic.graph import style_profile_axes
 from hydraulic.lib import get_pk
 
 
+WATER_SLOPE = "Уклон свободной поверхности, ‰"
+
+
 @dataclass(frozen=True)
 class LongitudinalStation:
     number: int
     distance: float | None
     elevations: Mapping[str, float]
+    water_slope: float | None = None
 
 
 _LEVEL_STYLES = {
@@ -126,6 +130,10 @@ def _draw_sheet(stations, levels, styles, metric_axis, y_limits, y_ticks, page, 
         ], None),
         *level_rows,
     ]
+    if any(station.water_slope is not None for station in stations):
+        rows.insert(3, (fill(WATER_SLOPE, width=22), [
+            f"{station.water_slope:.2f}" if station.water_slope is not None else "—" for station in stations
+        ], None))
     width, height = config.PROFILE_SIZE
     # Extend the station area when the whole profile is placed on one sheet.
     label_width = width * 0.20
