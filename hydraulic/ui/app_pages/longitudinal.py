@@ -15,6 +15,7 @@ from hydraulic.longitudinal_graph import (
     longitudinal_profile_figures, profile_line_levels,
 )
 from hydraulic.profile_data import make_morfostvor
+from hydraulic.profile_validation import is_number
 from hydraulic.report import generate_longitudinal_report
 from hydraulic.ui.project_ui import calculation_signature, profile_calculation_signature
 
@@ -158,17 +159,19 @@ def save_selection(widget_key, state_key):
     state[state_key] = st.session_state[widget_key]
 
 
-def save_distances(widget_key, displayed_profiles):
+def save_longitudinal_inputs(widget_key, displayed_profiles):
     edited_rows = st.session_state[widget_key]["edited_rows"]
     for row, changes in edited_rows.items():
-        if DISTANCE not in changes:
-            continue
         profile_id = displayed_profiles[row]
-        distance = changes[DISTANCE]
-        if distance is None:
-            state["stations"].pop(profile_id, None)
-        elif isfinite(distance) and distance >= 0:
-            state["stations"][profile_id] = distance
+        for column, state_key in ((DISTANCE, "stations"), (WATER_SLOPE, "slopes")):
+            if column not in changes:
+                continue
+            overrides = state.setdefault(state_key, {})
+            value = changes[column]
+            if value is None:
+                overrides.pop(profile_id, None)
+            elif is_number(value) and (column == WATER_SLOPE or value >= 0):
+                overrides[profile_id] = value
     # The next render can reorder rows. Discard edits indexed by the old order.
     state["distance_editor_revision"] = state.get("distance_editor_revision", 0) + 1
 
@@ -200,6 +203,7 @@ row_ids = tuple(key for key in profiles if key in selected)
 base_levels = {key: source_levels(profiles[key]) for key in row_ids}
 distances = {key: station_distance(key, profiles[key], state["stations"]) for key in row_ids}
 slopes = water_surface_slopes({key: (distances[key], base_levels[key][WATERLINE]) for key in row_ids})
+slopes.update(state.get("slopes", {}))
 probabilities = {key: list(probability_series(profiles[key])) for key in row_ids}
 calculated_options = [DESIGN, *dict.fromkeys(level for labels in probabilities.values() for level in labels)]
 options = [*dict.fromkeys(level for values in base_levels.values() for level in values), *calculated_options]
@@ -276,8 +280,8 @@ if table[DISTANCE].isna().any():
     st.caption("Заполните пустые расстояния, чтобы построить график по метрам вдоль русла.")
 editor_key = f"{prefix}_distance_table_{state.get('distance_editor_revision', 0)}"
 st.data_editor(
-    table, hide_index=True, width="stretch", disabled=[ORDER, TITLE, WATER_SLOPE, *levels],
-    key=editor_key, on_change=save_distances, args=(editor_key, displayed_profiles),
+    table, hide_index=True, width="stretch", disabled=[ORDER, TITLE, *levels],
+    key=editor_key, on_change=save_longitudinal_inputs, args=(editor_key, displayed_profiles),
     column_config={
         DISTANCE: st.column_config.NumberColumn(
             "Расстояние, м", min_value=0.0, format="%.3f",
@@ -285,7 +289,7 @@ st.data_editor(
         ),
         WATER_SLOPE: st.column_config.NumberColumn(
             WATER_SLOPE, format="%.3f",
-            help="Падение уреза до следующего створа на единицу расстояния. Для последнего створа используется предыдущий участок.",
+            help="Очистите ручное значение, чтобы вернуть уклон по урезам соседних створов.",
         ),
         **{level: st.column_config.NumberColumn(f"{level}, м", format="%.2f") for level in levels},
     },

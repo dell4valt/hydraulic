@@ -54,6 +54,9 @@ def process_project_menu() -> dict | None:
                 key: values for key, values in state.get("project_deformations", {}).items()
                 if key in profiles and values
             } or None,
+            longitudinal_slopes={
+                key: slope for key, slope in longitudinal.get("slopes", {}).items() if key in profiles
+            },
             longitudinal_stations={
                 key: distance for key, distance in longitudinal.get("stations", {}).items() if key in profiles
             },

@@ -9,6 +9,7 @@ p = Path(__file__).parents[1].absolute()
 
 sys.path.append(str(p.absolute()))
 from hydraulic import lib
+from hydraulic.longitudinal import water_surface_slopes
 
 
 # Тесты для функции poly_area
@@ -209,3 +210,9 @@ def test_rmdir(temp_dir):
 
     # Проверяем что директория была удалена
     assert not temp_dir.exists()
+
+
+def test_water_surface_slope_is_a_dimensionless_ratio():
+    slopes = water_surface_slopes({"downstream": (500, 100), "upstream": (0, 101)})
+
+    assert slopes == pytest.approx({"upstream": 0.002, "downstream": 0.002})

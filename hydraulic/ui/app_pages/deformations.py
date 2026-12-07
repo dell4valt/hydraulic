@@ -143,17 +143,19 @@ def render_mountain_method() -> tuple[float | None, list[dict]]:
                     selected_profile
                 ).longitudinal_water_elevation
                 observations[selected_id] = (distance, water)
-    auto_slope = water_surface_slopes(observations).get(profile_id)
+    slopes = water_surface_slopes(observations)
+    slopes.update(longitudinal.get("slopes", {}))
+    profile_slope = slopes.get(profile_id)
     manual_slope = number_parameter(
-        "mountain_slope", WATER_SLOPE, scale=1000, min_value=0.0, format="%.3f",
-        placeholder=f"{auto_slope:.3f} с продольного профиля" if auto_slope is not None and auto_slope > 0 else "Введите уклон",
+        "mountain_slope", WATER_SLOPE, min_value=0.0, step=0.001, format="%.3f",
+        placeholder=f"{profile_slope:.3f} с продольного профиля" if profile_slope is not None and profile_slope > 0 else "Введите уклон",
         help="Ручное значение заменяет уклон с продольного профиля. Очистите поле, чтобы вернуть автоподстановку.",
     )
     slope = manual_slope
     if slope is None:
-        if auto_slope is not None and auto_slope > 0:
-            slope = auto_slope / 1000
-        elif auto_slope is not None:
+        if profile_slope is not None and profile_slope > 0:
+            slope = profile_slope
+        elif profile_slope is not None:
             st.warning("Уклон свободной поверхности неположительный. Проверьте направление пикетажа и отметки или введите уклон вручную.")
     turbidity = number_parameter("mountain_turbidity", "Мутность, г/м³", min_value=0.0)
     deposits = number_parameter("mountain_deposits", "Средневзвешенный диаметр русловых отложений, мм", min_value=0.0)

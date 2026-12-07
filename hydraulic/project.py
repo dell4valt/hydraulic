@@ -59,6 +59,7 @@ class Project:
     longitudinal_levels: list[str] | None = None
     deformations: dict[str, dict] | None = None
     longitudinal_stations: dict[str, float] = field(default_factory=dict)
+    longitudinal_slopes: dict[str, float] = field(default_factory=dict)
 
 
 def _validate_deformations(value: object, profiles: dict) -> dict | None:
@@ -163,6 +164,7 @@ def dump_project(project: Project) -> bytes:
             "longitudinal_levels": project.longitudinal_levels,
             "deformations": project.deformations,
             "longitudinal_stations": project.longitudinal_stations,
+            "longitudinal_slopes": project.longitudinal_slopes,
         },
         ensure_ascii=False,
         allow_nan=False,
@@ -229,8 +231,14 @@ def load_project(data: bytes) -> Project:
         not key or not is_number(distance) or distance < 0 for key, distance in stations.items()
     ):
         raise ValueError("Неверные расстояния створов на продольном профиле.")
+    slopes = document.get("longitudinal_slopes", {})
+    if not isinstance(slopes, dict) or any(
+        not key or not is_number(slope) for key, slope in slopes.items()
+    ):
+        raise ValueError("Неверные уклоны створов на продольном профиле.")
     return Project(
         name, settings, profiles, selected or next(iter(profiles), None),
+        longitudinal_slopes={key: slope for key, slope in slopes.items() if key in profiles},
         longitudinal_stations={key: distance for key, distance in stations.items() if key in profiles},
         deformations=deformations,
         **longitudinal,

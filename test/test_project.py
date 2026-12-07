@@ -56,7 +56,7 @@ def save_project(app):
     return export["text"].encode("utf-8")
 
 
-def test_project_restores_manual_longitudinal_distance_and_can_reset_it():
+def test_project_restores_manual_longitudinal_inputs_and_can_reset_them():
     app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
     app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
     click(app, "Новый створ")
@@ -66,38 +66,48 @@ def test_project_restores_manual_longitudinal_distance_and_can_reset_it():
 
     page = "hydraulic/ui/app_pages/longitudinal.py"
     distance_column = "Расстояние вдоль русла, м"
+    slope_column = "Уклон свободной поверхности, м/м"
 
     def distance_table(instance):
         return next(frame for frame in instance.dataframe if "_distance_table_" in frame.proto.id)
 
-    def set_distance(instance, value):
+    def edit_inputs(instance, changes):
         widgets = instance._tree.get_widget_states()
         widget = widgets.widgets.add(id=distance_table(instance).proto.id)
         widget.string_value = json.dumps({
-            "edited_rows": {"0": {distance_column: value}}, "added_rows": [], "deleted_rows": [],
+            "edited_rows": {"0": changes}, "added_rows": [], "deleted_rows": [],
         })
         instance._run(widgets)
         assert not instance.exception
 
     app.switch_page(page).run()
     assert distance_table(app).value[distance_column].tolist() == [100.0]
-    set_distance(app, 0)
+    edit_inputs(app, {distance_column: 0, slope_column: 0.00256})
     assert distance_table(app).value[distance_column].tolist() == [0.0]
     saved = save_project(app)
     assert load_project(saved).longitudinal_stations == {profile_id: 0}
+    assert load_project(saved).longitudinal_slopes == {profile_id: 0.00256}
 
     reopened = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
     project_action(reopened, "open", text=saved.decode("utf-8"))
     reopened.switch_page(page).run()
     assert distance_table(reopened).value[distance_column].tolist() == [0.0]
 
-    set_distance(reopened, None)
+    assert distance_table(reopened).value[slope_column].tolist() == [0.00256]
+
+    edit_inputs(reopened, {distance_column: None, slope_column: None})
     assert distance_table(reopened).value[distance_column].tolist() == [100.0]
-    assert load_project(save_project(reopened)).longitudinal_stations == {}
+    assert distance_table(reopened).value[slope_column].isna().all()
+    cleared_project = load_project(save_project(reopened))
+    assert cleared_project.longitudinal_stations == {}
+    assert cleared_project.longitudinal_slopes == {}
 
     old_document = json.loads(saved)
     del old_document["longitudinal_stations"]
-    assert load_project(json.dumps(old_document).encode("utf-8")).longitudinal_stations == {}
+    del old_document["longitudinal_slopes"]
+    old_project = load_project(json.dumps(old_document).encode("utf-8"))
+    assert old_project.longitudinal_stations == {}
+    assert old_project.longitudinal_slopes == {}
 
 
 def test_profile_selects_one_design_water_level_in_probability_table():
