@@ -164,7 +164,7 @@ def render_mountain_method() -> tuple[float | None, list[dict]]:
         help="При пустом поле используется формула (5) с K₂ = 1,8 для мутности 500–10 000 г/м³.",
     )
     manual_q = number_parameter("mountain_discharge", "Расчётный русловой расход вручную, м³/с", min_value=0.0)
-    manual_z = number_parameter("mountain_water_level", "Отметка воды при ручном расходе, м", format="%.3f")
+    manual_z = number_parameter("mountain_water_level", "Отметка воды при ручном расходе, м", format="%.2f")
     if slope is None or turbidity is None:
         return None, []
     if armor is None and deposits is not None and 500 <= turbidity <= 10_000:
@@ -177,11 +177,15 @@ def render_mountain_method() -> tuple[float | None, list[dict]]:
         if manual_q is None or manual_z is None:
             st.info("При ручном вводе укажите расход и соответствующую ему отметку воды.")
             return None, []
-        scenarios = [("Ручной ввод", manual_q, manual_z)]
+        scenarios = [("Ручной ввод", "Ручной ввод", manual_q, manual_z)]
     elif levels is not None:
         st.caption("Расходы и отметки воды взяты из суммарной кривой Q(H) створа.")
         scenarios = [
-            (f"{probability} · Q={discharge:g} м³/с · уровень {elevation:g} м", discharge, elevation)
+            (
+                f"{probability} · Q={discharge:g} м³/с · уровень {elevation:g} м",
+                f"{probability} · Q={discharge:g} м³/с · уровень {elevation:.2f} м",
+                discharge, elevation,
+            )
             for probability, discharge, elevation in levels[["P", "Q", "H"]].itertuples(index=False, name=None)
             if isfinite(discharge) and discharge > 0 and isfinite(elevation)
         ]
@@ -194,17 +198,17 @@ def render_mountain_method() -> tuple[float | None, list[dict]]:
 
     st.caption(f"Диаметр отмостки {armor:.3f} мм · мутность для таблицы 11 {turbidity / 1000:g} г/л")
     rows = {}
-    for label, discharge, elevation in scenarios:
+    for label, display_label, discharge, elevation in scenarios:
         try:
             if not isfinite(elevation):
                 raise ValueError("Отметка воды должна быть конечной.")
             coefficient, depth, maximum_depth = mountain_depths(discharge, slope, turbidity / 1000, armor / 1000)
         except ValueError as exc:
-            st.warning(f"{label}. {exc}")
+            st.warning(f"{display_label}. {exc}")
             continue
         forecast = elevation - maximum_depth
         rows[label] = {
-            "Расчётный случай": label,
+            "Расчётный случай": display_label,
             "Расход, м³/с": discharge,
             "Уровень, м": elevation,
             "K": coefficient,
@@ -216,13 +220,23 @@ def render_mountain_method() -> tuple[float | None, list[dict]]:
         }
     if not rows:
         return None, []
-    st.dataframe(pd.DataFrame(rows.values()).round(3), hide_index=True)
+    table = pd.DataFrame(rows.values())
+    elevation_columns = {"Уровень, м", "Прогнозная отметка дна, м"}
+    st.dataframe(
+        table,
+        hide_index=True,
+        column_config={
+            column: st.column_config.NumberColumn(format="%.2f" if column in elevation_columns else "%.3f")
+            for column in table.select_dtypes(include="number").columns
+        },
+    )
     labels = sorted(rows, key=lambda label: rows[label]["Прогнозная отметка дна, м"])
     scenario_key = f"{key}_mountain_scenario"
     saved = parameters.get("mountain_scenario")
     selected = st.selectbox(
         "Расчётный случай для линии размыва", labels,
         index=labels.index(saved) if saved in rows else 0,
+        format_func=lambda label: rows[label]["Расчётный случай"],
         key=scenario_key, on_change=save_parameter, args=("mountain_scenario", scenario_key),
     )
     st.metric("Размыв относительно наинизшей отметки дна", f"{rows[selected]['Вертикальный размыв, м']:.3f} м")
@@ -233,7 +247,8 @@ def render_mountain_method() -> tuple[float | None, list[dict]]:
     reference_lines = [
         {
             "x": points[left]["x"], "x2": points[right]["x"],
-            "y": row["Прогнозная отметка дна, м"], "scenario": label, "selected": label == selected,
+            "y": row["Прогнозная отметка дна, м"],
+            "scenario": row["Расчётный случай"], "selected": label == selected,
         }
         for label, row in rows.items()
     ]
@@ -275,15 +290,15 @@ with inputs:
         "Расчётная вертикаль",
         valid_indices,
         index=valid_indices.index(lowest_indices[0] if vertical is None else vertical),
-        format_func=lambda i: f"Точка {i + 1} · {points[i]['x']:g} м · дно {points[i]['y']:g} м",
+        format_func=lambda i: f"Точка {i + 1} · {points[i]['x']:g} м · дно {points[i]['y']:.2f} м",
         key=vertical_key, on_change=save_parameter, args=("vertical", vertical_key),
     )
     x, bed = source["points"][index]
     survey_override = number_parameter(
         "survey",
         "Отметка уреза воды на дату съёмки, м",
-        placeholder=f"{profile_water_level:.3f} из створа" if profile_water_level is not None else "Введите отметку",
-        format="%.3f",
+        placeholder=f"{profile_water_level:.2f} из створа" if profile_water_level is not None else "Введите отметку",
+        format="%.2f",
         help="Введите другую отметку для текущего расчёта. Очистите поле, чтобы снова использовать отметку из створа.",
     )
     surveyed_level = survey_override if survey_override is not None else profile_water_level
@@ -299,14 +314,14 @@ with inputs:
         manual_level = number_parameter(
             "five_percent",
             "Отметка воды 5%-ной обеспеченности, м",
-            placeholder=f"{calculated_level:.3f} из расчёта" if calculated_level is not None else "Введите отметку",
-            format="%.3f",
+            placeholder=f"{calculated_level:.2f} из расчёта" if calculated_level is not None else "Введите отметку",
+            format="%.2f",
         )
         water_level = manual_level if manual_level is not None else calculated_level
         base = number_parameter(
             "base",
             "Наинизшая отметка глубинного размыва до учёта гряд, м",
-            format="%.3f",
+            format="%.2f",
             help="Введите наинизшую прогнозную отметку по результатам оценки многолетних и сезонных деформаций.",
         ) if use_scheme else None
         adjusted = None
@@ -322,7 +337,7 @@ with inputs:
                 st.metric("Дополнительная деформация дна", f"{deformation:.3f} м")
                 if base is not None and isfinite(base) and base <= lowest_bed:
                     adjusted = base - deformation
-                    st.metric("Наинизшая отметка размыва с учётом гряд", f"{adjusted:.3f} м")
+                    st.metric("Наинизшая отметка размыва с учётом гряд", f"{adjusted:.2f} м")
 
     st.subheader("Линия возможного размыва")
     scour_line = []
@@ -467,6 +482,10 @@ with chart:
     if scour_line:
         st.markdown("**Красный пунктир — профиль возможного размыва**")
         st.dataframe(
-            pd.DataFrame(scour_line, columns=["Пикетаж, м", "Отметка, м"]).round(3),
+            pd.DataFrame(scour_line, columns=["Пикетаж, м", "Отметка, м"]),
             hide_index=True,
+            column_config={
+                "Пикетаж, м": st.column_config.NumberColumn(format="%.3f"),
+                "Отметка, м": st.column_config.NumberColumn(format="%.2f"),
+            },
         )

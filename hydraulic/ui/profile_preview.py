@@ -419,7 +419,7 @@ def render_profile_preview(
                 "opacity": {"condition": {"test": "datum.selected", "value": 1}, "value": 0.6},
                 "tooltip": [
                     {"field": "scenario", "type": "nominal", "title": "Расчётный случай"},
-                    {"field": "y", "type": "quantitative", "title": "Прогнозная отметка дна, м", "format": ".3f"},
+                    {"field": "y", "type": "quantitative", "title": "Прогнозная отметка дна, м", "format": ".2f"},
                 ],
             },
         })
@@ -432,7 +432,7 @@ def render_profile_preview(
             "mark": {"type": "line", "color": "#c52d32", "strokeWidth": 3, "strokeDash": [7, 5], "clip": True},
             "encoding": {"tooltip": [
                 {"field": "x", "type": "quantitative", "title": "Пикетаж, м", "format": ".3f"},
-                {"field": "y", "type": "quantitative", "title": "Отметка линии размыва, м", "format": ".3f"},
+                {"field": "y", "type": "quantitative", "title": "Отметка линии размыва, м", "format": ".2f"},
             ]},
         })
     if bank_crests:
