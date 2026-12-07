@@ -1944,7 +1944,7 @@ class GraphProfile(Graph):
             )
             y = np.interp(x, (start, end), (start_level, end_level)) if start < end else level
             anchors.append((x, y, level, name))
-        anchors.sort(key=lambda anchor: (anchor[0], -anchor[1]))
+        anchors.sort(key=lambda anchor: (-anchor[2], anchor[0]))
 
         axis = self.ax.get_position()
         axis_width = axis.width * self.fig.get_figwidth() * 72
@@ -1965,10 +1965,13 @@ class GraphProfile(Graph):
                 self._water_level_label(name, level), font_properties, ismath=True,
             )
             shelf_width = width * text_width / axis_width
-            # Полка над следующими сносками проходит выше их вертикальных линий.
-            # У правого края полку можно развернуть в свободный промежуток слева.
-            left_neighbor = anchors[index - 1][0] if index else left
-            face_left = x + shelf_width > right and x - shelf_width > left_neighbor
+            # Только выноски, расположенные выше, могут пересечь эту полку.
+            higher_x = [anchor[0] for anchor in anchors[:index]]
+            right_obstacles = sum(x < other_x <= x + shelf_width for other_x in higher_x)
+            left_obstacles = sum(x - shelf_width <= other_x < x for other_x in higher_x)
+            face_left = (left_obstacles, x - shelf_width < left) < (
+                right_obstacles, x + shelf_width > right,
+            )
             shelf_end = x - shelf_width if face_left else x + shelf_width
             self.ax.plot(
                 [x, x, shelf_end], [y, shelf_y, shelf_y],
