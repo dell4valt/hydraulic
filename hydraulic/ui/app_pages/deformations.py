@@ -242,12 +242,11 @@ def render_scour_line_references(use_scheme: bool, width_retreat: bool) -> None:
         st.markdown("Расчётное отступление левого и правого берегов задаётся отдельно.")
 
 
-def render_mountain_method() -> tuple[float | None, list[dict]]:
+def render_mountain_method(results, scour_case) -> float | None:
     st.caption("Упрощённая зависимость для прямолинейного устойчивого аллювиального участка русла.")
     profile_slope = mountain_profile_slope(
         profile_id, profile_water_level, state["project_profiles"], state.get("longitudinal_state", {}),
     )
-    st.subheader("Исходные данные")
     manual_slope = number_parameter(
         "mountain_slope", "Уклон свободной поверхности, м/м", min_value=0.0, step=0.001, format="%.3f",
         placeholder=f"{profile_slope:.3f} с продольного профиля" if profile_slope is not None and profile_slope > 0 else "Введите уклон",
@@ -287,23 +286,23 @@ def render_mountain_method() -> tuple[float | None, list[dict]]:
 
     if levels is None:
         st.info("Выполните гидравлический расчёт створа на странице «Расчёт».")
-        return None, []
+        return None
     if slope is None:
-        return None, []
+        return None
     if manual_coefficient is None and turbidity is None:
         automatic.caption("Для подбора K укажите мутность.")
-        return None, []
+        return None
     armor = armor_diameter(armor, deposits, turbidity)
     if manual_coefficient is None and armor is None:
         automatic.caption("Укажите измеренный диаметр отмостки или исходные данные для формулы (5).")
-        return None, []
+        return None
     turbidity_g_per_l = turbidity / 1000 if turbidity is not None else None
     armor_m = armor / 1000 if armor is not None else None
 
     scenarios = list(mountain_scenarios(levels))
     if not scenarios:
         st.info("В суммарной кривой нет расчётных случаев с положительным расходом и определённой отметкой воды.")
-        return None, []
+        return None
 
     if manual_coefficient is None:
         st.caption(f"Диаметр отмостки {armor:.3f} мм · мутность для таблицы 11 {turbidity_g_per_l:g} г/л")
@@ -328,12 +327,11 @@ def render_mountain_method() -> tuple[float | None, list[dict]]:
             "Вертикальный размыв, м": max(0, lowest_bed - forecast),
         }
     if not rows:
-        return None, []
-    st.subheader("Результаты расчёта")
-    st.caption("Расходы и отметки воды взяты из суммарной кривой Q(H) створа.")
+        return None
+    results.caption("Расходы и отметки воды взяты из суммарной кривой Q(H) створа.")
     table = pd.DataFrame(rows.values())
     elevation_columns = {"Уровень, м", "Прогнозная отметка дна, м"}
-    st.dataframe(
+    results.dataframe(
         table,
         hide_index=True,
         column_config={
@@ -344,26 +342,14 @@ def render_mountain_method() -> tuple[float | None, list[dict]]:
     labels = sorted(rows, key=lambda label: rows[label]["Прогнозная отметка дна, м"])
     scenario_key = f"{key}_mountain_scenario"
     saved = parameters.get("mountain_scenario")
-    selected = st.selectbox(
+    selected = scour_case.selectbox(
         "Расчётный случай для линии размыва", labels,
         index=labels.index(saved) if saved in rows else 0,
         format_func=lambda label: rows[label]["Расчётный случай"],
         key=scenario_key, on_change=save_parameter, args=("mountain_scenario", scenario_key),
     )
-    st.metric("Размыв относительно наинизшей отметки дна", f"{rows[selected]['Вертикальный размыв, м']:.3f} м")
-    left = crests["Левая"]
-    right = crests["Правая"]
-    if left is None or right is None or points[left]["x"] >= points[right]["x"]:
-        left, right = valid_indices[0], valid_indices[-1]
-    reference_lines = [
-        {
-            "x": points[left]["x"], "x2": points[right]["x"],
-            "y": row["Прогнозная отметка дна, м"],
-            "scenario": row["Расчётный случай"], "selected": label == selected,
-        }
-        for label, row in rows.items()
-    ]
-    return min(lowest_bed, rows[selected]["Прогнозная отметка дна, м"]), reference_lines
+    results.metric("Размыв относительно наинизшей отметки дна", f"{rows[selected]['Вертикальный размыв, м']:.3f} м")
+    return min(lowest_bed, rows[selected]["Прогнозная отметка дна, м"])
 
 
 with st.sidebar:
@@ -393,19 +379,25 @@ with st.sidebar:
         )
 
 chart = st.container()
-inputs = st.container()
+inputs_column, scour_column = st.columns(2, gap="medium")
+scour_inputs = scour_column.container(border=True)
+scour_inputs.subheader("Линия возможного размыва")
+scour_parameters = scour_inputs.container()
+scour_case = scour_inputs.container()
+results = st.container(border=True)
+results.subheader("Результаты расчёта")
 survey_override = None
 vertical_anchor = None
 water_level = None
-with inputs:
+with inputs_column.container(border=True):
+    st.subheader("Исходные данные")
     use_scheme = process in (None, "free_meandering") or reduced_survey
     width_retreat = reduced_survey and process in VERTICAL_PROCESSES
     active_mode = state.get(crest_mode_key)
     if (active_mode == "vertical" and mountain_method) or (active_mode in crest_fields and not use_scheme):
         state.pop(crest_mode_key, None)
-    scour_levels = []
     if mountain_method:
-        base, scour_levels = render_mountain_method()
+        base = render_mountain_method(results, scour_case)
         adjusted = None
     else:
         vertical = saved_point(source["points"], parameters.get("vertical"))
@@ -458,15 +450,15 @@ with inputs:
             elif not bed <= surveyed_level <= water_level:
                 st.warning("На расчётной вертикали отметка дна должна быть не выше уровня съёмки, а уровень съёмки — не выше уровня 5%-ной обеспеченности.")
             else:
-                st.latex(r"\Delta_{\mathrm{г}} = 0{,}1 \cdot 1{,}3 \cdot (H_{5\%} - H)")
-                st.caption(f"Глубина при съёмке {surveyed_level - bed:.3f} м · при уровне 5% {water_level - bed:.3f} м")
+                results.latex(r"\Delta_{\mathrm{г}} = 0{,}1 \cdot 1{,}3 \cdot (H_{5\%} - H)")
+                results.caption(f"Глубина при съёмке {surveyed_level - bed:.3f} м · при уровне 5% {water_level - bed:.3f} м")
                 deformation = dune_deformation(bed, surveyed_level, water_level)
-                st.metric("Дополнительная деформация дна", f"{deformation:.3f} м")
+                results.metric("Дополнительная деформация дна", f"{deformation:.3f} м")
                 if base is not None and isfinite(base) and base <= lowest_bed:
                     adjusted = base - deformation
-                    st.metric("Наинизшая отметка размыва с учётом гряд", f"{adjusted:.2f} м")
+                    results.metric("Наинизшая отметка размыва с учётом гряд", f"{adjusted:.2f} м")
 
-    st.subheader("Линия возможного размыва")
+with scour_parameters:
     scour_line = []
     bed_profile = [tuple(source["points"][index]) for index in valid_indices]
     if not use_scheme:
@@ -514,15 +506,20 @@ with inputs:
             [False, True],
             index=int(parameters.get("elastic_bend", True)),
             format_func=lambda elastic: "9б · Естественный упругий изгиб" if elastic else "9а · Искусственное гнутьё",
+            horizontal=True,
             key=scheme_key, on_change=save_parameter, args=("elastic_bend", scheme_key),
         )
         retreats = []
-        for retreat_label, field in (("левого", "left_retreat"), ("правого", "right_retreat")):
-            if not width_retreat:
-                retreats.append(number_parameter(
-                    field, f"Расчётное отступление {retreat_label} берега, м", min_value=0.0, step=0.1,
-                    help="Введите 0, если отступление этого берега отсутствует.",
-                ))
+        if not width_retreat:
+            left_bank, right_bank = st.columns(2, gap="small")
+            for column, side, field in (
+                (left_bank, "левого", "left_retreat"), (right_bank, "правого", "right_retreat"),
+            ):
+                with column:
+                    retreats.append(number_parameter(
+                        field, f"Расчётное отступление {side} берега, м", min_value=0.0, step=0.1,
+                        help="Введите 0, если отступление этого берега отсутствует.",
+                    ))
         if width_retreat:
             maximum_width = number_parameter(
                 "maximum_width", "Максимальная ширина между бровками на участке совмещения, м",
@@ -539,7 +536,7 @@ with inputs:
                         st.warning(str(exc))
                     else:
                         retreats = [retreat, retreat]
-                        st.metric("Отступление каждой бровки по формуле (26)", f"{retreat:.3f} м")
+                        results.metric("Отступление каждой бровки по формуле (26)", f"{retreat:.3f} м")
         include_dunes = False
         if not mountain_method:
             dunes_key = f"{key}_include_dunes"
@@ -601,8 +598,6 @@ with chart:
             st.caption("Щёлкните точку расчётной вертикали на профиле.")
         elif point_mode:
             st.caption(f"Щёлкните точку на профиле. Выбор: {point_mode.lower()} бровка.")
-        else:
-            st.caption("Нажмите кнопку выбора, затем щёлкните нужную точку на профиле.")
     render_profile_preview(
         points, source["sectors"], source["situation"], source["situation_borders"],
         key=f"{key}_chart", view_key=key,
@@ -612,18 +607,12 @@ with chart:
         manual_water_elevation=survey_override if has_survey_override else profile.legacy_water_elevation,
         manual_waterline=True if has_survey_override else profile.manual_waterline,
         scour_line=scour_line,
-        scour_levels=scour_levels,
         bank_crests=crests,
         targets=valid_indices if point_mode else (),
         on_point_select=save_profile_point,
     )
-    if mountain_method and base is not None:
-        st.caption(
-            "Горизонтальный пунктир показывает прогнозные отметки дна по расчётным случаям. "
-            "Выбранный случай выделен. Точка отмечает принятую отметку для построения профиля."
-        )
-    if scour_line:
-        st.markdown("**Красный пунктир — профиль возможного размыва**")
+if scour_line:
+    with st.expander("Профиль возможного размыва"):
         st.dataframe(
             pd.DataFrame(scour_line, columns=["Пикетаж, м", "Отметка, м"]),
             hide_index=True,

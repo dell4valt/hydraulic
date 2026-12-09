@@ -39,7 +39,7 @@ def render_profile_preview(
     select_situation=False, select_multiple=False, drag_below=False,
     drag_points=False, insert_points=False, border_targets=(), highlight_sectors=False, highlight_situation=False,
     top_limits=(), top_limit_anchor=None, manual_water_elevation=None, manual_waterline=None,
-    scour_line=(), scour_levels=(), bank_crests=None, on_point_select=None,
+    scour_line=(), bank_crests=None, on_point_select=None,
     calculation_vertical=None, design_water_level=None,
 ) -> int | tuple[int, int] | tuple[int, float, float] | list[int] | None:
     plot_points = [
@@ -431,21 +431,6 @@ def render_profile_preview(
             "encoding": {
                 "x": {"field": "center_x", "type": "quantitative"},
                 "text": {"field": "description", "type": "nominal"},
-            },
-        })
-    if scour_levels:
-        interaction_data["scour_levels"] = list(scour_levels)
-        layers.append({
-            "data": {"name": "scour_levels"},
-            "mark": {"type": "rule", "color": "#a65b12", "strokeDash": [4, 4], "clip": True},
-            "encoding": {
-                "x2": {"field": "x2"},
-                "strokeWidth": {"condition": {"test": "datum.selected", "value": 2.5}, "value": 1.5},
-                "opacity": {"condition": {"test": "datum.selected", "value": 1}, "value": 0.6},
-                "tooltip": [
-                    {"field": "scenario", "type": "nominal", "title": "Расчётный случай"},
-                    {"field": "y", "type": "quantitative", "title": "Прогнозная отметка дна, м", "format": ".2f"},
-                ],
             },
         })
     if scour_line:
