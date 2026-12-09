@@ -1619,7 +1619,7 @@ class GraphProfile(Graph):
 
     def _draw_erosion_artists(self, x, y, label_x, h, text, *, gid=None):
         label = self.ax.text(
-            label_x - 1, h + 0.01, text.format(h=h),
+            label_x, h, text.format(h=h), ha="center", va="bottom",
             color=config.COLOR["erosion_limit_text"], fontsize=config.FONT_SIZE["erosion_limit"],
             weight="bold", zorder=20, gid=gid,
         )
@@ -1636,7 +1636,8 @@ class GraphProfile(Graph):
     def draw_scour_line(self, scour_line):
         x, y = zip(*scour_line)
         bottom = min(y)
-        label_x = max(point_x for point_x, point_y in scour_line if point_y == bottom)
+        bottom_x = [point_x for point_x, point_y in scour_line if point_y == bottom]
+        label_x = (min(bottom_x) + max(bottom_x)) / 2
         self._draw_erosion_artists(x, y, label_x, bottom, EROSION_LIMIT_TEXT)
         self._y_limits.extend((bottom, max(y)))
         self._update_limit()
@@ -1669,7 +1670,7 @@ class GraphProfile(Graph):
         if config.PROFILE_EROSION_LIMIT and not isinstance(self.morfostvor.erosion_limit, str):
             # Ограничение линии предельного размыва
             # по всему профилю если параметр config.PROFILE_EROSION_LIMIT_FULL = true
-            if config.PROFILE_EROSION_LIMIT_FULL:
+            if config.PROFILE_EROSION_LIMIT_FULL or all(x is None for x in (x1, x2, x3, x4)):
                 x1 = min(self.morfostvor.x)
                 x2 = max(self.morfostvor.x)
             # Если координаты начала и конца линии не заданы, устанавливаем по границе профиля
@@ -1702,7 +1703,9 @@ class GraphProfile(Graph):
                 y4 = f(float(x4))
 
             # Отрисовка линии предельного размыва
-            self._draw_erosion_artists([x3, x1, x2, x4], [y3, h, h, y4], x2, h, text, gid=LEGACY_EROSION_LIMIT)
+            self._draw_erosion_artists(
+                [x3, x1, x2, x4], [y3, h, h, y4], (x1 + x2) / 2, h, text, gid=LEGACY_EROSION_LIMIT,
+            )
             # Добавляем в список границ отметку
             self._y_limits.append(h)
             self._update_limit()

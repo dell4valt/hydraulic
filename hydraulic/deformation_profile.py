@@ -14,6 +14,7 @@ from hydraulic.scour import (
     REDUCED_SURVEY_PROCESSES,
     VERTICAL_PROCESSES,
     build_scour_line,
+    horizontal_scour_line,
     join_scour_line_to_bed,
     parse_scour_profile,
     retreat_from_widths,
@@ -199,29 +200,28 @@ def profile_scour(profile_id, calculated, parameters, profiles, longitudinal) ->
     process = parameters.get("channel_process")
     reduced_survey = process in REDUCED_SURVEY_PROCESSES and parameters.get("reduced_survey")
     use_scheme = process in (None, "free_meandering") or reduced_survey
+    mountain = parameters.get("vertical_method") == "mountain_1972"
     try:
         if not use_scheme:
             text = parameters.get("scour_profile", {}).get(process)
             if text:
                 return ScourProfile(join_scour_line_to_bed(parse_scour_profile(text), points))
-            if process in VERTICAL_PROCESSES and parameters.get("vertical_method") != "mountain_1972":
-                return ScourProfile(_saved_alignment_forecast(profile_id, parameters, profiles))
-            return ScourProfile([])
+            if process in VERTICAL_PROCESSES and not mountain:
+                aligned = _saved_alignment_forecast(profile_id, parameters, profiles)
+                if aligned:
+                    return ScourProfile(aligned)
 
-        left, right = bank_crests(points, source.get("situation_borders", []), parameters).values()
-        if left is None or right is None:
-            return ScourProfile([])
         lowest_bed = min(y for _, y in points)
-        if parameters.get("vertical_method") == "mountain_1972":
+        if mountain:
             base = _mountain_base(profile_id, calculated, parameters, profiles, longitudinal, lowest_bed)
         else:
             base = parameters.get("base")
-            if base is None:
+            if base is None and use_scheme:
                 aligned = _saved_alignment_forecast(profile_id, parameters, profiles)
                 base = min((y for _, y in aligned), default=None)
             if base is None or base > lowest_bed:
                 return ScourProfile([])
-            if parameters.get("include_dunes", True):
+            if use_scheme and parameters.get("include_dunes", True):
                 vertical = saved_point(points, parameters.get("vertical"))
                 bed = points[vertical][1] if vertical is not None else lowest_bed
                 surveyed = parameters.get("survey", calculated.longitudinal_water_elevation)
@@ -233,16 +233,22 @@ def profile_scour(profile_id, calculated, parameters, profiles, longitudinal) ->
         if base is None or base > lowest_bed:
             return ScourProfile([])
 
+        horizontal = ScourProfile(horizontal_scour_line(points, base))
+        if not use_scheme:
+            return horizontal
+        left, right = bank_crests(points, source.get("situation_borders", []), parameters).values()
+        if left is None or right is None:
+            return horizontal
         if reduced_survey and process in VERTICAL_PROCESSES:
             maximum_width = parameters.get("maximum_width")
             if maximum_width is None:
-                return ScourProfile([])
+                return horizontal
             retreat = retreat_from_widths(maximum_width, points[right][0] - points[left][0])
             retreats = (retreat, retreat)
         else:
             retreats = (parameters.get("left_retreat"), parameters.get("right_retreat"))
             if None in retreats:
-                return ScourProfile([])
+                return horizontal
         line = build_scour_line(
             bank_slope(points, left, 1), bank_slope(points, right, -1), *retreats, lowest_bed, base,
             elastic_bend=parameters.get("elastic_bend", True), bed_profile=points,

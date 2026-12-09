@@ -59,7 +59,7 @@ def test_report_profile_labels_scour_elevation_on_the_line_and_in_the_levels_blo
         label = next(item for item in ax.texts if item.get_text() == r"▼$H_{\mathrm{ППР}} = 89.50$")
         assert label.get_color() == config.COLOR["erosion_limit_text"]
         assert label.get_fontweight() == "bold"
-        assert label.get_position() == (14, 89.51)
+        assert label.get_position() == (10, 89.5)
         assert all(guide.get_ydata()[1] == ax.get_ylim()[0] for guide in ax.lines if guide.get_gid() == PROFILE_POINT_GUIDE)
 
     _insert_profile_figure(

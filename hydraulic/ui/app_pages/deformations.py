@@ -28,6 +28,7 @@ from hydraulic.scour import (
     REDUCED_SURVEY_PROCESSES,
     VERTICAL_PROCESSES,
     build_scour_line,
+    horizontal_scour_line,
     join_scour_line_to_bed,
     parse_scour_profile,
     retreat_from_widths,
@@ -675,7 +676,7 @@ with inputs_column.container(border=True):
             format="%.2f",
             placeholder=f"{aligned_minimum:.2f} из совмещения" if aligned_minimum is not None else "Введите отметку",
             help="Ручная отметка заменяет минимум огибающей с сезонной поправкой.",
-        ) if use_scheme else None
+        )
         if use_scheme and base is None:
             base = aligned_minimum
         adjusted = None
@@ -734,6 +735,8 @@ with scour_parameters:
         elif process in VERTICAL_PROCESSES and aligned_forecast:
             scour_line = aligned_forecast
             st.caption("Показана нижняя огибающая с сезонным понижением в пределах общей части съёмок.")
+        else:
+            scour_line = horizontal_scour_line(bed_profile, base)
     else:
         if reduced_survey:
             st.caption("При сокращённом объёме изысканий построение выполняется по п. 9.9 аналогично п. 9.8.")
@@ -785,6 +788,7 @@ with scour_parameters:
         if base is not None and (not isfinite(base) or base > lowest_bed):
             st.warning("Отметка глубинного размыва должна быть конечной и не выше наинизшей отметки существующего дна.")
         elif base is None or any(value is None for value in (*crests.values(), *retreats)):
+            scour_line = horizontal_scour_line(bed_profile, adjusted if include_dunes else base)
             depth_instruction = "Рассчитайте отметку размыва" if mountain_method else "Укажите отметку глубинного размыва"
             bank_instruction = (
                 "укажите обе бровки и максимальную ширину участка" if width_retreat

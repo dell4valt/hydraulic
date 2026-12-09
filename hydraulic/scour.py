@@ -23,6 +23,16 @@ VERTICAL_PROCESSES = {"ribbon_ridge", "alternate_bar"}
 REDUCED_SURVEY_PROCESSES = VERTICAL_PROCESSES | {"limited_meandering"}
 
 
+def horizontal_scour_line(points: list[Point], elevation: float | None) -> list[Point]:
+    """Горизонталь ППР между крайними пикетами съёмки."""
+    if elevation is None or not isfinite(elevation) or len(points) < 2:
+        return []
+    start, end = points[0][0], points[-1][0]
+    if start >= end or elevation > min(y for _, y in points):
+        return []
+    return [(start, elevation), (end, elevation)]
+
+
 def parse_scour_profile(text: str) -> list[Point]:
     """Читает пары пикетажа и отметки из двух колонок."""
     points = []
