@@ -5,10 +5,12 @@ from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from zipfile import ZipFile
 
 import pandas as pd
 import pytest
 from docx import Document
+from PIL import Image
 from pyarrow.ipc import open_stream
 from streamlit.components.v2.bidi_component.main import _make_trigger_id
 from streamlit.testing.v1 import AppTest
@@ -110,8 +112,27 @@ def test_mountain_scour_uses_and_restores_manual_coefficient():
     assert not any(widget.key == survey_key for widget in app.number_input)
     assert app.expander[-1].label == "Методика расчёта"
     crest_key = f"deformations_{profile_id}_crest_mode"
-    for bank, field, point_index in (("Левая", "left_crest", 0), ("Правая", "right_crest", len(source["points"]) - 1)):
-        app.segmented_control(key=crest_key).set_value(bank).run()
+    def crest_control(side):
+        return next(
+            item.proto for item in app.get("bidi_component")
+            if item.proto.component_name.endswith("hydraulic_crest_control")
+            and json.loads(item.proto.json)["label"] == f"Выбрать точку {side} бровки"
+        )
+
+    def crest_action(side, action):
+        widgets = app._tree.get_widget_states()
+        trigger = widgets.widgets.add(id=_make_trigger_id(crest_control(side).id, "events"))
+        trigger.json_trigger_value = json.dumps([{"event": "action", "value": action}])
+        app._run(widgets)
+        assert not app.exception
+
+    for bank, side, field, point_index in (
+        ("Левая", "левой", "left_crest", 0),
+        ("Правая", "правой", "right_crest", len(source["points"]) - 1),
+    ):
+        assert not json.loads(crest_control(side).json)["canReset"]
+        crest_action(side, "pick")
+        assert app.session_state[crest_key] == bank
         chart = app.get("vega_lite_chart")[0]
         widgets = app._tree.get_widget_states()
         widgets.widgets.add(id=chart.proto.id).string_value = json.dumps({
@@ -120,14 +141,16 @@ def test_mountain_scour_uses_and_restores_manual_coefficient():
         app._run(widgets)
         assert not app.exception
         assert app.session_state["project_deformations"][profile_id][field] == source["points"][point_index]
-        assert app.segmented_control(key=crest_key).value is None
+        assert crest_key not in app.session_state
+        assert json.loads(crest_control(side).json)["canReset"]
 
-    app.segmented_control(key=crest_key).set_value("Левая").run()
-    click(app, "Сбросить левую бровку")
-    assert app.segmented_control(key=crest_key).value is None
+    crest_action("левой", "pick")
+    crest_action("левой", "reset")
+    assert crest_key not in app.session_state
     assert "left_crest" not in app.session_state["project_deformations"][profile_id]
     assert app.session_state["project_deformations"][profile_id]["right_crest"] == source["points"][-1]
-    click(app, "Сбросить правую бровку")
+    assert not json.loads(crest_control("левой").json)["canReset"]
+    crest_action("правой", "reset")
     assert "right_crest" not in app.session_state["project_deformations"][profile_id]
 
     app.sidebar.selectbox(key=method_key).set_value("vsn").run()
@@ -167,7 +190,7 @@ def test_project_restores_manual_longitudinal_inputs_and_can_reset_them():
 
     page = "hydraulic/ui/app_pages/longitudinal.py"
     distance_column = "Расстояние вдоль русла, м"
-    slope_column = "Уклон свободной поверхности, м/м"
+    slope_column = "Уклон свободной поверхности, ‰"
 
     def distance_table(instance):
         return next(frame for frame in instance.dataframe if "_distance_table_" in frame.proto.id)
@@ -183,7 +206,7 @@ def test_project_restores_manual_longitudinal_inputs_and_can_reset_them():
 
     app.switch_page(page).run()
     assert distance_table(app).value[distance_column].tolist() == [100.0]
-    edit_inputs(app, {distance_column: 0, slope_column: 0.00256})
+    edit_inputs(app, {distance_column: 0, slope_column: 2.56})
     assert distance_table(app).value[distance_column].tolist() == [0.0]
     saved = save_project(app)
     assert load_project(saved).longitudinal_stations == {profile_id: 0}
@@ -194,7 +217,7 @@ def test_project_restores_manual_longitudinal_inputs_and_can_reset_them():
     reopened.switch_page(page).run()
     assert distance_table(reopened).value[distance_column].tolist() == [0.0]
 
-    assert distance_table(reopened).value[slope_column].tolist() == [0.00256]
+    assert distance_table(reopened).value[slope_column].tolist() == [2.56]
 
     edit_inputs(reopened, {distance_column: None, slope_column: None})
     assert distance_table(reopened).value[distance_column].tolist() == [100.0]
@@ -927,6 +950,12 @@ def test_project_restores_native_profiles_and_settings_without_excel():
     app.switch_page("hydraulic/ui/app_pages/calculation.py").run()
     app.selectbox(key="profile_select").set_value(manual_id)
     app.slider(key="sidebar_smoothing_window").set_value(35).run()
+    app.session_state["project_deformations"] = {
+        manual_id: {
+            "channel_process": "limited_meandering",
+            "scour_profile": {"limited_meandering": "1 1.5\n5 -1.5\n9 1.5"},
+        },
+    }
     data = save_project(app)
     project = load_project(data)
     document = json.loads(data)
@@ -987,8 +1016,28 @@ def test_project_restores_native_profiles_and_settings_without_excel():
     assert_source_preview()
     reopened.session_state["calculation_result_tabs"] = "Обзор"
     reopened.run()
+    def has_scour_line(report_bytes):
+        with ZipFile(io.BytesIO(report_bytes)) as archive:
+            for name in archive.namelist():
+                if name.startswith("word/media/") and name.endswith(".png"):
+                    with Image.open(io.BytesIO(archive.read(name))) as image:
+                        colors = image.convert("RGB").getcolors(maxcolors=65536) or []
+                        if any(color == (197, 45, 50) and count > 10 for count, color in colors):
+                            return True
+        return False
+
+    current = reopened.session_state["calculation_results_by_source"][manual_id]
+    profile_axes = current["calculated"].fig_profile.ax
+    initial_limits = profile_axes.get_ylim()
+    initial_lines = len(profile_axes.lines)
+    click(reopened, "Создать отчёт по текущему профилю")
+    assert not reopened.error, [error.value for error in reopened.error]
+    assert has_scour_line(current["report"])
+    assert profile_axes.get_ylim() == initial_limits and len(profile_axes.lines) == initial_lines
+
     click(reopened, "Рассчитать все профили и создать отчёт")
     assert not reopened.error, [error.value for error in reopened.error]
+    assert has_scour_line(reopened.session_state["all_profiles_report"])
     report = Document(io.BytesIO(reopened.session_state["all_profiles_report"]))
     summary = report.tables[-3]
     assert summary.rows[1].cells[4].text == "0.123"

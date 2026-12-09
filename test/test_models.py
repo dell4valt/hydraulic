@@ -1,9 +1,11 @@
 from types import SimpleNamespace
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from hydraulic import lib
+from hydraulic.deformation_profile import profile_scour
 from hydraulic.models import ProfileSector, SituationSector, WaterSection
 from hydraulic.profile import Morfostvor
 from hydraulic.scour import build_scour_line, join_scour_line_to_bed
@@ -227,3 +229,27 @@ def test_scour_line_keeps_each_unmoved_bank_crest(elastic_bend):
     left_moved = build_scour_line(left, right, 1, 0, 0, -1, elastic_bend=elastic_bend, bed_profile=bed)
     assert left_moved[0] == pytest.approx((1, 4))
     assert left_moved[-1] == (10, 4)
+
+
+def test_report_scour_line_uses_the_saved_mountain_scenario_and_bank_crests():
+    points = [[0, 4], [2, 4], [4, 2], [6, 0], [8, 0], [10, 2], [12, 4], [14, 4]]
+    profiles = {"a": {"points": points, "situation_borders": [
+        {"type": "бровка левая", "point": 1}, {"type": "бровка правая", "point": 6},
+    ]}}
+    calculated = SimpleNamespace(
+        longitudinal_water_elevation=1.0,
+        levels_result=pd.DataFrame({"P": [1, 5], "Q": [230, 120], "H": [1.0, 1.0]}),
+    )
+    parameters = {
+        "vertical_method": "mountain_1972", "mountain_slope": 0.009, "mountain_coefficient": 0.38,
+        "mountain_scenario": "5 · Q=120 м³/с · уровень 1 м",
+        "left_retreat": 0, "right_retreat": 0,
+    }
+
+    line, retreats = profile_scour("a", calculated, parameters, profiles, {})
+    assert retreats == (0, 0)
+    assert line[0] == tuple(points[1]) and line[-1] == tuple(points[6])
+    assert min(y for _, y in line) == pytest.approx(-2.0103365, abs=1e-5)
+    parameters.pop("mountain_scenario")
+    default_line = profile_scour("a", calculated, parameters, profiles, {}).line
+    assert min(y for _, y in default_line) < min(y for _, y in line)

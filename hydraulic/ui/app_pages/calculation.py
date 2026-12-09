@@ -11,10 +11,12 @@ import streamlit as st
 from pathvalidate import sanitize_filename
 
 from hydraulic import config
+from hydraulic.deformation_profile import profile_scour
 from hydraulic.profile_data import make_morfostvor
 from hydraulic.project import SETTING_RANGES
 from hydraulic.ui.project_ui import (
     CALC_LABELS,
+    calculation_signature,
     SIDEBAR_SETTINGS,
     profile_calculation_signature,
     sync_sidebar_settings,
@@ -217,6 +219,12 @@ with st.sidebar:
     all_profiles_clicked = st.button("Рассчитать все профили и создать отчёт", width="stretch")
     st.divider()
 
+deformations = st.session_state.get("project_deformations", {})
+longitudinal = st.session_state.get("longitudinal_state", {})
+longitudinal_inputs = {key: longitudinal[key] for key in ("profiles", "stations", "slopes") if key in longitudinal}
+report_context = calculation_signature([list(profiles.items()), deformations, longitudinal_inputs])
+report_key = (calculation_key, report_context)
+
 if report_clicked:
     report_name = f"{sanitize_filename(profile_name) or 'profile'}_профиль.docx"
     calculated = current_result["calculated"]
@@ -224,17 +232,18 @@ if report_clicked:
         with tempfile.TemporaryDirectory(prefix="hydraulic_report_") as temp_dir:
             output_path = Path(temp_dir) / "report.docx"
             config.TEMP_DIR_NAME = str(Path(temp_dir) / "images")
-            generate_morfostvor_report(calculated, str(output_path))
+            scour = profile_scour(source_key, calculated, deformations.get(source_key), profiles, longitudinal_inputs)
+            generate_morfostvor_report(calculated, str(output_path), scour_line=scour.line, bank_retreats=scour.retreats)
             report_bytes = output_path.read_bytes()
         current_result["report"] = report_bytes
         current_result["report_name"] = Path(report_name).name
-        current_result["report_calculation_key"] = calculation_key
+        current_result["report_calculation_key"] = report_key
     except Exception as exc:
         st.error(f"Не удалось создать отчёт: {exc}")
 
 if current_result.get("report"):
     with st.sidebar:
-        if current_result.get("report_calculation_key") != calculation_key:
+        if current_result.get("report_calculation_key") != report_key:
             st.caption("Отчёт сформирован по предыдущим результатам расчёта.")
         st.download_button(
             "Скачать отчёт по текущему профилю",
@@ -246,7 +255,7 @@ if current_result.get("report"):
         )
 
 if all_profiles_clicked or st.session_state.get("all_profiles_report"):
-    all_calculation_key = profile_calculation_signature(list(profiles.items()), settings)
+    all_calculation_key = (profile_calculation_signature(list(profiles.items()), settings), report_context)
 
 if all_profiles_clicked:
     project_name = sanitize_filename(st.session_state["project_name"]) or "project"
@@ -258,10 +267,13 @@ if all_profiles_clicked:
                 output_path = Path(temp_dir) / "report.docx"
                 config.TEMP_DIR_NAME = str(Path(temp_dir) / "images")
                 calculated_profiles = []
-                for data in profiles.values():
+                for profile_id, data in profiles.items():
                     morfostvor = make_morfostvor(data)
                     morfostvor.calculate()
-                    generate_morfostvor_report(morfostvor, str(output_path))
+                    scour = profile_scour(
+                        profile_id, morfostvor, deformations.get(profile_id), profiles, longitudinal_inputs,
+                    )
+                    generate_morfostvor_report(morfostvor, str(output_path), scour_line=scour.line, bank_retreats=scour.retreats)
                     calculated_profiles.append(morfostvor)
                 insert_summary_QV_tables(calculated_profiles, str(output_path))
                 all_report_bytes = output_path.read_bytes()

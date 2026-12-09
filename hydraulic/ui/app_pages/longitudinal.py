@@ -171,7 +171,7 @@ def save_longitudinal_inputs(widget_key, displayed_profiles):
             if value is None:
                 overrides.pop(profile_id, None)
             elif is_number(value) and (column == WATER_SLOPE or value >= 0):
-                overrides[profile_id] = value
+                overrides[profile_id] = value / 1000 if column == WATER_SLOPE else value
     # The next render can reorder rows. Discard edits indexed by the old order.
     state["distance_editor_revision"] = state.get("distance_editor_revision", 0) + 1
 
@@ -252,7 +252,8 @@ for key in row_ids:
     else:
         missing.append(str(numbers[key]))
     rows.append({
-        ORDER: numbers[key], TITLE: source["title"], DISTANCE: distances[key], WATER_SLOPE: slopes.get(key),
+        ORDER: numbers[key], TITLE: source["title"], DISTANCE: distances[key],
+        WATER_SLOPE: 1000 * slopes[key] if key in slopes else None,
         **base_levels[key], **elevations,
     })
 

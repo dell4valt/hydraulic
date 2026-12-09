@@ -5,11 +5,21 @@ from math import isfinite
 import pandas as pd
 import streamlit as st
 
-from hydraulic.longitudinal import station_distance, water_surface_slopes
-from hydraulic.longitudinal_graph import WATER_SLOPE
-from hydraulic.mountain_scour import mountain_depths
+from hydraulic.deformation_profile import (
+    CREST_FIELDS,
+    armor_diameter,
+    bank_crests,
+    bank_slope,
+    dune_deformation,
+    five_percent_elevation,
+    mountain_forecast,
+    mountain_profile_slope,
+    mountain_scenarios,
+    saved_point,
+)
 from hydraulic.profile_data import make_morfostvor
 from hydraulic.profile_validation import is_number
+from hydraulic.ui.crest_control import render_crest_control
 from hydraulic.scour import (
     CHANNEL_PROCESSES,
     REDUCED_SURVEY_PROCESSES,
@@ -46,14 +56,8 @@ if not valid_indices:
 lowest_bed = min(points[i]["y"] for i in valid_indices)
 valid_points = set(valid_indices)
 lowest_indices = [i for i in valid_indices if points[i]["y"] == lowest_bed]
-bank_types = {"Левая": "бровка левая", "Правая": "бровка правая"}
-crest_fields = {"Левая": "left_crest", "Правая": "right_crest"}
+crest_fields = CREST_FIELDS
 crest_mode_key = f"{key}_crest_mode"
-
-
-def saved_point(field: str) -> int | None:
-    coords = parameters.get(field)
-    return next((i for i in valid_indices if list(source["points"][i]) == coords), None)
 
 
 def save_parameter(field: str, widget_key: str, scale: float = 1) -> None:
@@ -74,6 +78,17 @@ def reset_crest(bank: str) -> None:
     if state.get(crest_mode_key) == bank:
         state.pop(crest_mode_key)
 
+
+def change_crest_action(bank: str, action: str) -> None:
+    if action == "reset" and crest_fields[bank] in parameters:
+        reset_crest(bank)
+    elif action == "pick":
+        if state.get(crest_mode_key) == bank:
+            state.pop(crest_mode_key)
+        else:
+            state[crest_mode_key] = bank
+
+
 def number_parameter(field: str, label: str, *, scale: float = 1, **kwargs):
     widget_key = f"{key}_{field}"
     if widget_key not in state:
@@ -85,28 +100,7 @@ def number_parameter(field: str, label: str, *, scale: float = 1, **kwargs):
     return value / scale if value is not None else None
 
 
-crests = {}
-for bank, border_type in bank_types.items():
-    candidates = [
-        border["point"] for border in source["situation_borders"]
-        if border["type"].strip().casefold() == border_type and border["point"] in valid_points
-    ]
-    bottom = lowest_indices[0 if bank == "Левая" else -1]
-    automatic = min(candidates, key=lambda i: abs(points[i]["x"] - points[bottom]["x"]), default=None)
-    override = saved_point(crest_fields[bank])
-    crests[bank] = override if override is not None else automatic
-
-
-def bank_slope(crest: int, step: int):
-    """Берёт первый нисходящий отрезок от бровки в сторону русла, пропуская площадку."""
-    end = crest + step
-    while end in valid_points and points[end]["y"] == points[crest]["y"]:
-        end += step
-    if end not in valid_points or points[end]["y"] >= points[crest]["y"]:
-        raise ValueError("От каждой бровки в направлении русла должен идти нисходящий склон.")
-    start, end = sorted((crest, end))
-    return source["points"][start], source["points"][end]
-
+crests = bank_crests(source["points"], source["situation_borders"], parameters)
 profile = make_morfostvor(source)
 profile_water_level = profile.longitudinal_water_elevation
 
@@ -119,12 +113,7 @@ if calculated is not None and result.get("calculation_key") == profile_calculati
     source, state["project_settings"]
 ):
     levels = calculated.levels_result
-    probabilities = levels["P"].astype(str).str.strip().str.rstrip("%").str.replace(",", ".", regex=False)
-    is_five_percent = pd.to_numeric(probabilities, errors="coerce").eq(5)
-    five_percent = pd.to_numeric(levels.loc[is_five_percent, "H"], errors="coerce")
-    candidates = five_percent[five_percent.map(isfinite)].unique()
-    if len(candidates) == 1:
-        calculated_level = float(candidates[0])
+    calculated_level = five_percent_elevation(levels)
 
 
 def render_mountain_references() -> None:
@@ -248,28 +237,12 @@ def render_scour_line_references(use_scheme: bool, width_retreat: bool) -> None:
 
 def render_mountain_method() -> tuple[float | None, list[dict]]:
     st.caption("Упрощённая зависимость для прямолинейного устойчивого аллювиального участка русла.")
-    longitudinal = state.get("longitudinal_state", {})
-    all_profiles = state["project_profiles"]
-    selection = longitudinal.get("profiles", all_profiles)
-    distances = longitudinal.get("stations", {})
-    observations = {}
-    if profile_id in selection:
-        for selected_id in selection:
-            if selected_id not in all_profiles:
-                continue
-            selected_profile = all_profiles[selected_id]
-            distance = station_distance(selected_id, selected_profile, distances)
-            if distance is not None:
-                water = profile_water_level if selected_id == profile_id else make_morfostvor(
-                    selected_profile
-                ).longitudinal_water_elevation
-                observations[selected_id] = (distance, water)
-    slopes = water_surface_slopes(observations)
-    slopes.update(longitudinal.get("slopes", {}))
-    profile_slope = slopes.get(profile_id)
+    profile_slope = mountain_profile_slope(
+        profile_id, profile_water_level, state["project_profiles"], state.get("longitudinal_state", {}),
+    )
     st.subheader("Исходные данные")
     manual_slope = number_parameter(
-        "mountain_slope", WATER_SLOPE, min_value=0.0, step=0.001, format="%.3f",
+        "mountain_slope", "Уклон свободной поверхности, м/м", min_value=0.0, step=0.001, format="%.3f",
         placeholder=f"{profile_slope:.3f} с продольного профиля" if profile_slope is not None and profile_slope > 0 else "Введите уклон",
         help="Ручное значение заменяет уклон с продольного профиля. Очистите поле, чтобы вернуть автоподстановку.",
     )
@@ -313,23 +286,14 @@ def render_mountain_method() -> tuple[float | None, list[dict]]:
     if manual_coefficient is None and turbidity is None:
         automatic.caption("Для подбора K укажите мутность.")
         return None, []
-    if armor is None and deposits is not None and turbidity is not None and 500 <= turbidity <= 10_000:
-        armor = 1.8 * deposits
+    armor = armor_diameter(armor, deposits, turbidity)
     if manual_coefficient is None and armor is None:
         automatic.caption("Укажите измеренный диаметр отмостки или исходные данные для формулы (5).")
         return None, []
     turbidity_g_per_l = turbidity / 1000 if turbidity is not None else None
     armor_m = armor / 1000 if armor is not None else None
 
-    scenarios = [
-        (
-            f"{probability} · Q={discharge:g} м³/с · уровень {elevation:g} м",
-            f"{probability} · Q={discharge:g} м³/с · уровень {elevation:.2f} м",
-            discharge, elevation,
-        )
-        for probability, discharge, elevation in levels[["P", "Q", "H"]].itertuples(index=False, name=None)
-        if isfinite(discharge) and discharge > 0 and isfinite(elevation)
-    ]
+    scenarios = list(mountain_scenarios(levels))
     if not scenarios:
         st.info("В суммарной кривой нет расчётных случаев с положительным расходом и определённой отметкой воды.")
         return None, []
@@ -339,15 +303,12 @@ def render_mountain_method() -> tuple[float | None, list[dict]]:
     rows = {}
     for label, display_label, discharge, elevation in scenarios:
         try:
-            if not isfinite(elevation):
-                raise ValueError("Отметка воды должна быть конечной.")
-            coefficient, depth, maximum_depth = mountain_depths(
-                discharge, slope, turbidity_g_per_l, armor_m, coefficient=manual_coefficient,
+            coefficient, depth, maximum_depth, forecast = mountain_forecast(
+                discharge, elevation, slope, turbidity_g_per_l, armor_m, manual_coefficient,
             )
         except ValueError as exc:
             st.warning(f"{display_label}. {exc}")
             continue
-        forecast = elevation - maximum_depth
         rows[label] = {
             "Расчётный случай": display_label,
             "Расход, м³/с": discharge,
@@ -438,7 +399,7 @@ with inputs:
         adjusted = None
     else:
         vertical_key = f"{key}_vertical"
-        vertical = saved_point("vertical")
+        vertical = saved_point(source["points"], parameters.get("vertical"))
         index = st.selectbox(
             "Расчётная вертикаль",
             valid_indices,
@@ -482,7 +443,7 @@ with inputs:
             else:
                 st.latex(r"\Delta_{\mathrm{г}} = 0{,}1 \cdot 1{,}3 \cdot (H_{5\%} - H)")
                 st.caption(f"Глубина при съёмке {surveyed_level - bed:.3f} м · при уровне 5% {water_level - bed:.3f} м")
-                deformation = 0.1 * 1.3 * (water_level - surveyed_level)
+                deformation = dune_deformation(bed, surveyed_level, water_level)
                 st.metric("Дополнительная деформация дна", f"{deformation:.3f} м")
                 if base is not None and isfinite(base) and base <= lowest_bed:
                     adjusted = base - deformation
@@ -582,8 +543,8 @@ with inputs:
             st.info("Укажите уровни воды для расчёта деформации от гряд или отключите её учёт в линии размыва.")
         else:
             try:
-                left = bank_slope(crests["Левая"], 1)
-                right = bank_slope(crests["Правая"], -1)
+                left = bank_slope(source["points"], crests["Левая"], 1)
+                right = bank_slope(source["points"], crests["Правая"], -1)
                 scour_line = build_scour_line(
                     left, right, *retreats, lowest_bed, adjusted if include_dunes else base,
                     elastic_bend=elastic_bend, bed_profile=bed_profile,
@@ -593,21 +554,22 @@ with inputs:
 
 with chart:
     has_survey_override = survey_override is not None and isfinite(survey_override)
-    st.subheader("Поперечный профиль")
     crest_mode = None
     if use_scheme:
-        with st.container(horizontal=True, vertical_alignment="bottom", gap="small"):
-            crest_mode = st.segmented_control(
-                "Выбор бровки", list(crest_fields), key=crest_mode_key,
-                format_func=lambda bank: f"{bank} бровка", wrap=True,
-            )
-            for bank, caption in (("Левая", "Сбросить левую бровку"), ("Правая", "Сбросить правую бровку")):
-                if crest_fields[bank] in parameters:
-                    st.button(caption, key=f"{key}_{crest_fields[bank]}_reset", on_click=reset_crest, args=(bank,))
+        crest_mode = state.get(crest_mode_key)
+        with st.container(horizontal=True, gap="medium"):
+            for bank, side in (("Левая", "левой"), ("Правая", "правой")):
+                field = crest_fields[bank]
+                render_crest_control(
+                    key=f"{key}_{field}_actions", label=f"Выбрать точку {side} бровки",
+                    reset_label=f"Сбросить ручной выбор {side} бровки",
+                    active=crest_mode == bank, can_reset=field in parameters,
+                    on_change=change_crest_action, args=(bank,),
+                )
         captions = []
         for bank, crest in crests.items():
             if crest is not None:
-                origin = "выбрана вручную" if saved_point(crest_fields[bank]) is not None else "из створа"
+                origin = "выбрана вручную" if saved_point(source["points"], parameters.get(crest_fields[bank])) is not None else "из створа"
                 captions.append(f"{bank} бровка — точка {crest + 1}, пикетаж {points[crest]['x']:g} м ({origin})")
         if captions:
             st.caption(" · ".join(captions))
