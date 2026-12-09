@@ -315,7 +315,8 @@ def test_profile_json_link_imports_into_empty_project():
 
 def test_page_menu_keeps_the_same_buttons_on_all_pages():
     app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
-    labels = ["Расчёт", "Деформации", "Створ", "Продольный профиль", "Настройки"]
+    labels = ["Створ", "Расчёт", "Деформации", "Продольный профиль", "Настройки"]
+    click(app, "Створ")
     for active, destination in zip(labels, labels[1:] + labels[:1]):
         menu = [button for button in app.button if button.key and button.key.startswith("page_menu_")]
         assert [button.label for button in menu] == labels
@@ -1010,15 +1011,15 @@ def test_project_restores_native_profiles_and_settings_without_excel():
         assert datasets["situation_labels"][0]["type"] == "луг"
         assert list(chart.proto.selection_mode) == ["profile_zoom"]
 
+    assert [tab.label for tab in reopened.tabs] == ["Обзор", "Графики", "Таблицы"]
     assert_source_preview()
     reopened.session_state["calculation_result_tabs"] = "Графики"
     reopened.run()
     assert_source_preview()
     reopened.session_state["calculation_result_tabs"] = "Исходные данные"
     reopened.run()
+    assert reopened.session_state["calculation_result_tabs"] == "Обзор"
     assert_source_preview()
-    reopened.session_state["calculation_result_tabs"] = "Обзор"
-    reopened.run()
 
     click(reopened, "Рассчитать текущий профиль")
     assert not reopened.error
@@ -1029,9 +1030,6 @@ def test_project_restores_native_profiles_and_settings_without_excel():
     assert not reopened.get("vega_lite_chart")
     assert {"#### Поперечный профиль", "#### Гидравлическая кривая Q(H)", "#### Расход и скорость Q(V)",
             "#### Расход, площадь и скорость от уровня"} <= {element.value for element in reopened.markdown}
-    reopened.session_state["calculation_result_tabs"] = "Исходные данные"
-    reopened.run()
-    assert_source_preview()
     reopened.session_state["calculation_result_tabs"] = "Обзор"
     reopened.run()
     def has_scour_line(report_bytes):

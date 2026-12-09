@@ -39,7 +39,6 @@ if source_key is None:
 
 source = profiles[source_key]
 profile_name = source["title"]
-points = pd.DataFrame(source["points"], columns=["Пикетаж", "Отметка"])
 
 
 def render_source_preview(section: str) -> None:
@@ -344,7 +343,7 @@ with st.container(horizontal=True, vertical_alignment="center", gap="small"):
             width="content",
         )
 
-result_sections = ["Обзор", "Графики", "Таблицы", "Исходные данные"]
+result_sections = ["Обзор", "Графики", "Таблицы"]
 section_state_key = "active_calculation_section"
 section_widget_key = "calculation_result_tabs"
 
@@ -354,10 +353,11 @@ def save_active_section() -> None:
     st.session_state[section_state_key] = st.session_state[section_widget_key]
 
 
-if section_widget_key not in st.session_state:
-    st.session_state[section_widget_key] = st.session_state.get(section_state_key, result_sections[0])
+if st.session_state.get(section_widget_key) not in result_sections:
+    saved_section = st.session_state.get(section_state_key)
+    st.session_state[section_widget_key] = saved_section if saved_section in result_sections else result_sections[0]
 
-overview_tab, charts_tab, tables_tab, source_tab = st.tabs(
+overview_tab, charts_tab, tables_tab = st.tabs(
     result_sections,
     key=section_widget_key,
     on_change=save_active_section,
@@ -455,22 +455,3 @@ if tables_tab.open:
                 st.dataframe(calculated.hydraulic_table.reset_index(), use_container_width=True, hide_index=True)
         else:
             st.info("Таблицы результатов появятся после расчёта профиля.")
-
-if source_tab.open:
-    with source_tab:
-        st.caption(f"Створ: {profile_name}")
-        with st.container(border=True):
-            render_source_preview("source")
-        st.markdown("#### Координаты профиля")
-        st.dataframe(points, hide_index=True)
-        st.markdown("#### Расчётные участки")
-        st.dataframe(pd.DataFrame(source["sectors"]).rename(columns={
-            "name": "Участок", "start_point": "Первая точка", "end_point": "Последняя точка",
-            "roughness": "Шероховатость n", "slope": "Уклон, ‰",
-        }), hide_index=True)
-        st.markdown("#### Обеспеченности")
-        probabilities = pd.DataFrame(
-            [(str(label), flow) for label, flow in source["probability"]],
-            columns=["Обеспеченность", "Расход, м³/с"],
-        )
-        st.dataframe(probabilities, hide_index=True)

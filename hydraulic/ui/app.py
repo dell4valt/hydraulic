@@ -85,7 +85,7 @@ def run() -> None:
         title="Деформации",
         icon=":material/landslide:",
     )
-    menu_pages = [calculation_page, deformations_page, profiles_page, longitudinal_page, settings_page]
+    menu_pages = [profiles_page, calculation_page, deformations_page, longitudinal_page, settings_page]
     pages = [*menu_pages, project_page]
     page = st.navigation(pages, position="hidden")
 
