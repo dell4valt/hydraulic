@@ -192,7 +192,7 @@ def _mountain_base(profile_id, calculated, parameters, profiles, longitudinal, l
 
 
 def profile_scour(profile_id, calculated, parameters, profiles, longitudinal) -> ScourProfile:
-    """Восстанавливает линию размыва и отступления бровок для отчёта."""
+    """Восстанавливает линию размыва и отступления бровок по параметрам деформаций."""
     if not parameters:
         return ScourProfile([])
     source = profiles[profile_id]
@@ -213,6 +213,8 @@ def profile_scour(profile_id, calculated, parameters, profiles, longitudinal) ->
 
         lowest_bed = min(y for _, y in points)
         if mountain:
+            if calculated is None:
+                return ScourProfile([])
             base = _mountain_base(profile_id, calculated, parameters, profiles, longitudinal, lowest_bed)
         else:
             base = parameters.get("base")
@@ -224,8 +226,15 @@ def profile_scour(profile_id, calculated, parameters, profiles, longitudinal) ->
             if use_scheme and parameters.get("include_dunes", True):
                 vertical = saved_point(points, parameters.get("vertical"))
                 bed = points[vertical][1] if vertical is not None else lowest_bed
-                surveyed = parameters.get("survey", calculated.longitudinal_water_elevation)
-                water = parameters.get("five_percent", five_percent_elevation(calculated.levels_result))
+                surveyed = parameters.get("survey")
+                if surveyed is None:
+                    profile = calculated if calculated is not None else make_morfostvor(source)
+                    surveyed = profile.longitudinal_water_elevation
+                water = parameters.get("five_percent")
+                if water is None and calculated is not None:
+                    water = five_percent_elevation(calculated.levels_result)
+                if water is None:
+                    water = calculate_five_percent_elevation(source)
                 deformation = dune_deformation(bed, surveyed, water)
                 if deformation is None:
                     return ScourProfile([])

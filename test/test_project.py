@@ -226,6 +226,11 @@ def test_project_restores_manual_longitudinal_inputs_and_can_reset_them():
     assert distance_table(app).value[distance_column].tolist() == [100.0]
     edit_inputs(app, {distance_column: 0, slope_column: 2.56})
     assert distance_table(app).value[distance_column].tolist() == [0.0]
+    erosion_column = "Предельный размыв"
+    app.session_state["project_profiles"][profile_id]["erosion_limit"] = -0.5
+    app.session_state["project_deformations"] = {
+        profile_id: {"channel_process": "limited_meandering", "scour_profile": {"limited_meandering": "1 -2\n4 -2"}},
+    }
     saved = save_project(app)
     assert load_project(saved).longitudinal_stations == {profile_id: 0}
     assert load_project(saved).longitudinal_slopes == {profile_id: 0.00256}
@@ -236,6 +241,17 @@ def test_project_restores_manual_longitudinal_inputs_and_can_reset_them():
     assert distance_table(reopened).value[distance_column].tolist() == [0.0]
 
     assert distance_table(reopened).value[slope_column].tolist() == [2.56]
+
+    next(widget for widget in reopened.multiselect if widget.label == "Уровни на графике").select(erosion_column).run()
+    assert distance_table(reopened).value[erosion_column].tolist() == [-2.0]
+    reopened.session_state["project_deformations"] = {
+        profile_id: {"base": -1.0, "survey": 0.0, "five_percent": 1.0},
+    }
+    reopened.run()
+    assert distance_table(reopened).value[erosion_column].tolist() == pytest.approx([-1.13])
+    reopened.session_state["project_deformations"] = {}
+    reopened.run()
+    assert distance_table(reopened).value[erosion_column].tolist() == [-0.5]
 
     edit_inputs(reopened, {distance_column: None, slope_column: None})
     assert distance_table(reopened).value[distance_column].tolist() == [100.0]

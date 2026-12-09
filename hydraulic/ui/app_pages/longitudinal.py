@@ -9,6 +9,7 @@ import streamlit as st
 from pathvalidate import sanitize_filename
 
 from hydraulic import config
+from hydraulic.deformation_profile import profile_scour
 from hydraulic.longitudinal import station_distance, water_surface_slopes
 from hydraulic.longitudinal_graph import (
     WATER_SLOPE, LongitudinalStation, normalize_probability_label, longitudinal_level_colors,
@@ -221,6 +222,7 @@ levels = st.multiselect(
 settings = st.session_state["project_settings"]
 results = state["results"]
 existing_results = st.session_state.get("calculation_results_by_source", {})
+deformations = st.session_state.get("project_deformations", {})
 signatures = {key: profile_calculation_signature(profiles[key], settings) for key in row_ids}
 for key in row_ids:
     existing = existing_results.get(key, {})
@@ -246,8 +248,14 @@ for key in row_ids:
     source = profiles[key]
     result = results.get(key)
     elevations = {}
+    if EROSION in levels and key in deformations:
+        existing = existing_results.get(key, {})
+        calculated = existing["calculated"] if existing.get("calculation_key") == signatures[key] else None
+        scour = profile_scour(key, calculated, deformations[key], profiles, state)
+        if scour.line:
+            elevations[EROSION] = min(y for _, y in scour.line)
     if result and result[0] == signatures[key]:
-        elevations = dict(zip(probabilities[key], result[1]))
+        elevations.update(zip(probabilities[key], result[1]))
         elevations[DESIGN] = result[1][source["design_water_level_index"]]
     else:
         missing.append(str(numbers[key]))
