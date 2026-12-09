@@ -57,11 +57,33 @@ def bank_slope(points, crest, step):
     return points[start], points[end]
 
 
+def _five_percent_mask(probabilities):
+    labels = probabilities.astype(str).str.strip().str.rstrip("%").str.replace(",", ".", regex=False)
+    return pd.to_numeric(labels, errors="coerce").eq(5)
+
+
 def five_percent_elevation(levels):
-    labels = levels["P"].astype(str).str.strip().str.rstrip("%").str.replace(",", ".", regex=False)
-    five_percent = pd.to_numeric(levels.loc[pd.to_numeric(labels, errors="coerce").eq(5), "H"], errors="coerce")
+    five_percent = pd.to_numeric(levels.loc[_five_percent_mask(levels["P"]), "H"], errors="coerce")
     candidates = five_percent[five_percent.map(is_number)].unique()
     return float(candidates[0]) if len(candidates) == 1 else None
+
+
+def calculate_five_percent_elevation(source):
+    probabilities = pd.DataFrame(source["probability"], columns=["P", "Q"])
+    discharges = probabilities.loc[_five_percent_mask(probabilities["P"]), "Q"].unique()
+    if len(discharges) == 0:
+        raise ValueError("Добавьте расход 5%-ной обеспеченности в исходные данные створа или введите отметку вручную.")
+    if len(discharges) > 1:
+        raise ValueError("В створе задано несколько разных расходов 5%-ной обеспеченности. Уточните расход или введите отметку вручную.")
+    discharge = float(discharges[0])
+    if discharge == 0:
+        return min(y for _, y in source["points"])
+    profile = make_morfostvor({**source, "probability": [[5, discharge]], "design_water_level_index": 0})
+    profile.calculate(levels_only=True)
+    elevation = five_percent_elevation(profile.levels_result)
+    if elevation is None:
+        raise ValueError("Гидравлический расчёт не вернул отметку для расхода 5%-ной обеспеченности.")
+    return elevation
 
 
 def dune_deformation(bed, surveyed, water):

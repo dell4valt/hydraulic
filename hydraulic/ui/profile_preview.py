@@ -11,13 +11,36 @@ from hydraulic.ui.profile_point_click import click_anchors
 from hydraulic.ui.profile_situation import situation_layers
 
 
+def _submerged_spans(points, level):
+    """Возвращает интервалы пикетажа, на которых дно ниже уровня воды."""
+    spans = []
+    for left, right in zip(points, points[1:]):
+        x1, y1 = left["x"], left["y"]
+        x2, y2 = right["x"], right["y"]
+        if x1 >= x2 or min(y1, y2) >= level:
+            continue
+        start, end = x1, x2
+        if max(y1, y2) >= level:
+            crossing = x1 + (x2 - x1) * (level - y1) / (y2 - y1)
+            if y1 >= level:
+                start = crossing
+            else:
+                end = crossing
+        if spans and start == spans[-1][1] and y1 < level:
+            spans[-1] = (spans[-1][0], end)
+        else:
+            spans.append((start, end))
+    return spans
+
+
 def render_profile_preview(
     points: list[dict], sectors: list[dict], situation: list[dict], borders: list[dict], *,
     key: str, view_key: str, targets=(), select_sector=False, drag_targets: dict[int, list[int]] | None = None,
     select_situation=False, select_multiple=False, drag_below=False,
     drag_points=False, insert_points=False, border_targets=(), highlight_sectors=False, highlight_situation=False,
     top_limits=(), top_limit_anchor=None, manual_water_elevation=None, manual_waterline=None,
-    scour_line=(), scour_levels=(), bank_crests=None,
+    scour_line=(), scour_levels=(), bank_crests=None, on_point_select=None,
+    calculation_vertical=None, design_water_level=None,
 ) -> int | tuple[int, int] | tuple[int, float, float] | list[int] | None:
     plot_points = [
         {"index": index, **point}
@@ -171,7 +194,7 @@ def render_profile_preview(
         manual_water_elevation=manual_water_elevation, manual_waterline=manual_waterline,
     )
     layers.extend(situation_overlays)
-    if targets:
+    if targets or on_point_select is not None:
         hit_filter = {"filter": {"field": "index", "oneOf": list(targets)}}
         click_targets = "@sector_selection_points_marks:click"
         if border_targets:
@@ -185,7 +208,7 @@ def render_profile_preview(
         layers.append({
             "name": "sector_selection_points",
             "mark": {"type": "point", "filled": True, "size": 110, "clip": True, "cursor": "pointer"},
-            "transform": [hit_filter],
+            **({"data": {"name": "selection_targets"}} if on_point_select is not None else {"transform": [hit_filter]}),
             "params": [{
                 "name": "sector_point",
                 "select": {
@@ -363,9 +386,11 @@ def render_profile_preview(
         selections.extend(["profile_point_grab", "profile_point_x", "profile_point_y"])
     elif drag_targets:
         selections.extend(["sector_boundary_grab", "sector_boundary_drag"])
-    elif targets:
+    elif targets or on_point_select is not None:
         selections.append("sector_point")
     interaction_data = {"drag_candidates": drag_candidates} if drag_candidates else {}
+    if on_point_select is not None:
+        interaction_data["selection_targets"] = [points_by_index[index] for index in targets if index in points_by_index]
     if top_limits:
         interaction_data["profile_top_limits"] = [
             {
@@ -437,21 +462,87 @@ def render_profile_preview(
         })
     if bank_crests:
         interaction_data["scour_bank_crests"] = [
-            {**points_by_index[index], "bank": bank}
+            {
+                **points_by_index[index], "label": f"{bank} бровка",
+                "color": "#7042a6" if bank == "Левая" else "#007568",
+            }
             for bank, index in bank_crests.items() if index in points_by_index
         ]
-        layers.append({
-            "data": {"name": "scour_bank_crests"},
-            "mark": {"type": "point", "shape": "diamond", "filled": True, "size": 115, "color": "#8f4521"},
-            "encoding": {"tooltip": [{"field": "bank", "title": "Бровка"}, *coordinates]},
-        })
+        crest_colors = {"field": "color", "type": "nominal", "scale": None, "legend": None}
+        layers.extend([
+            {
+                "data": {"name": "scour_bank_crests"},
+                "mark": {
+                    "type": "point", "shape": "diamond", "filled": True, "opacity": 1,
+                    "size": 255, "stroke": "white", "strokeWidth": 2, "clip": True,
+                },
+                "encoding": {"color": crest_colors, "tooltip": [{"field": "label", "title": "Бровка"}, *coordinates]},
+            },
+            {
+                "data": {"name": "scour_bank_crests"},
+                "mark": {"type": "text", "dy": -14, "baseline": "bottom", "fontSize": 12, "fontWeight": "bold"},
+                "encoding": {
+                    "text": {"field": "label", "type": "nominal"},
+                    "color": crest_colors,
+                },
+            },
+        ])
+    design_spans = _submerged_spans(plot_points, design_water_level) if design_water_level is not None else []
+    if design_spans:
+        interaction_data["design_water_level"] = [
+            {"x": start, "x2": end, "y": design_water_level} for start, end in design_spans
+        ]
+        start, end = max(design_spans, key=lambda span: span[1] - span[0])
+        interaction_data["design_water_level_label"] = [{
+            "x": (start + end) / 2, "y": design_water_level, "label": f"Уровень 5% · {design_water_level:.2f} м",
+        }]
+        layers.extend([
+            {
+                "data": {"name": "design_water_level"},
+                "mark": {"type": "rule", "color": "#1677a5", "strokeWidth": 2, "strokeDash": [8, 4], "clip": True},
+                "encoding": {"x2": {"field": "x2"}},
+            },
+            {
+                "data": {"name": "design_water_level_label"},
+                "mark": {"type": "text", "color": "#1677a5", "baseline": "bottom", "dy": -5},
+                "encoding": {"text": {"field": "label", "type": "nominal"}},
+            },
+        ])
+    if calculation_vertical is not None:
+        interaction_data["calculation_vertical"] = [{
+            **calculation_vertical, "y2": design_water_level, "label": "Расчётная вертикаль",
+        }]
+        vertical_end = (
+            {"field": "y2"}
+            if design_water_level is not None and design_water_level > calculation_vertical["y"]
+            else {"value": 0}
+        )
+        layers.extend([
+            {
+                "data": {"name": "calculation_vertical"},
+                "mark": {"type": "rule", "color": "#a65b12", "strokeWidth": 2, "strokeDash": [4, 3], "clip": True},
+                "encoding": {"y2": vertical_end},
+            },
+            {
+                "data": {"name": "calculation_vertical"},
+                "mark": {"type": "point", "color": "#a65b12", "filled": True, "size": 115, "stroke": "white"},
+            },
+            {
+                "data": {"name": "calculation_vertical"},
+                "mark": {
+                    "type": "text", "color": "#a65b12", "baseline": "top",
+                    "dy": 9, "fontWeight": "bold",
+                },
+                "encoding": {"text": {"field": "label", "type": "nominal"}},
+            },
+        ])
     if top_limit_anchor is not None:
         interaction_data["profile_top_limit_anchor"] = [top_limit_anchor]
         layers.append({
             "data": {"name": "profile_top_limit_anchor"},
             "mark": {"type": "point", "filled": True, "color": "#da6200", "clip": True, "size": 70},
         })
-    if targets and bank_crests:
+    if (targets or on_point_select is not None) and bank_crests:
         # Оставляем маркеры выбора поверх подписей и символов бровок.
         for index, layer in enumerate(layers):
             if layer.get("name") == "sector_selection_points":
@@ -470,6 +561,13 @@ def render_profile_preview(
             },
         })
     surface = st.container(key="profile_chart_surface")
+    widget_key = f"{key}_{view['instance']}"
+
+    def handle_point_selection() -> None:
+        selected = st.session_state[widget_key]["selection"].get("sector_point", [])
+        if selected and selected[0].get("index") in targets:
+            on_point_select(selected[0]["index"])
+
     chart = surface.vega_lite_chart(spec={
         "height": 450,
         "data": {"name": "profile_points"},
@@ -488,7 +586,8 @@ def render_profile_preview(
         },
         "layer": [*situation_marks, *layers],
         **({"usermeta": {"embedOptions": {"renderer": "svg"}}} if insert_points or drag_points else {}),
-    }, width="stretch", key=f"{key}_{view['instance']}", on_select="rerun", selection_mode=selections)
+    }, width="stretch", key=widget_key,
+       on_select=handle_point_selection if on_point_select is not None else "rerun", selection_mode=selections)
     with surface:
         keep_profile_chart_visible()
     if "profile_zoom" in chart.selection:

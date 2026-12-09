@@ -105,19 +105,21 @@ def test_mountain_scour_uses_and_restores_manual_coefficient():
     app = open_deformations(dump_project(initial))
     method_key = f"deformations_{profile_id}_vertical_method"
     process_key = f"deformations_{profile_id}_channel_process"
-    vertical_key = f"deformations_{profile_id}_vertical"
+    vertical_label = "Выбрать расчётную вертикаль"
     survey_key = f"deformations_{profile_id}_survey"
     assert app.sidebar.selectbox(key=process_key).label == "Тип руслового процесса"
-    assert not any(widget.key == vertical_key for widget in app.selectbox)
+    def profile_controls():
+        return {
+            json.loads(item.proto.json)["label"]: item.proto for item in app.get("bidi_component")
+            if item.proto.component_name.endswith("hydraulic_crest_control")
+        }
+
+    assert vertical_label not in profile_controls()
     assert not any(widget.key == survey_key for widget in app.number_input)
     assert app.expander[-1].label == "Методика расчёта"
     crest_key = f"deformations_{profile_id}_crest_mode"
     def crest_control(side):
-        return next(
-            item.proto for item in app.get("bidi_component")
-            if item.proto.component_name.endswith("hydraulic_crest_control")
-            and json.loads(item.proto.json)["label"] == f"Выбрать точку {side} бровки"
-        )
+        return profile_controls()[f"Выбрать точку {side} бровки"]
 
     def crest_action(side, action):
         widgets = app._tree.get_widget_states()
@@ -126,6 +128,7 @@ def test_mountain_scour_uses_and_restores_manual_coefficient():
         app._run(widgets)
         assert not app.exception
 
+    chart_id = app.get("vega_lite_chart")[0].proto.id
     for bank, side, field, point_index in (
         ("Левая", "левой", "left_crest", 0),
         ("Правая", "правой", "right_crest", len(source["points"]) - 1),
@@ -134,6 +137,7 @@ def test_mountain_scour_uses_and_restores_manual_coefficient():
         crest_action(side, "pick")
         assert app.session_state[crest_key] == bank
         chart = app.get("vega_lite_chart")[0]
+        assert chart.proto.id == chart_id
         widgets = app._tree.get_widget_states()
         widgets.widgets.add(id=chart.proto.id).string_value = json.dumps({
             "selection": {"sector_point": [{"index": point_index}]},
@@ -143,6 +147,7 @@ def test_mountain_scour_uses_and_restores_manual_coefficient():
         assert app.session_state["project_deformations"][profile_id][field] == source["points"][point_index]
         assert crest_key not in app.session_state
         assert json.loads(crest_control(side).json)["canReset"]
+        assert app.get("vega_lite_chart")[0].proto.id == chart_id
 
     crest_action("левой", "pick")
     crest_action("левой", "reset")
@@ -154,10 +159,23 @@ def test_mountain_scour_uses_and_restores_manual_coefficient():
     assert "right_crest" not in app.session_state["project_deformations"][profile_id]
 
     app.sidebar.selectbox(key=method_key).set_value("vsn").run()
-    assert app.selectbox(key=vertical_key).label == "Расчётная вертикаль"
+    controls = profile_controls()
+    assert list(controls)[-1] == vertical_label
+    widgets = app._tree.get_widget_states()
+    trigger = widgets.widgets.add(id=_make_trigger_id(controls[vertical_label].id, "events"))
+    trigger.json_trigger_value = json.dumps([{"event": "action", "value": "pick"}])
+    app._run(widgets)
+    assert app.session_state[crest_key] == "vertical"
+    widgets = app._tree.get_widget_states()
+    widgets.widgets.add(id=chart_id).string_value = json.dumps({
+        "selection": {"sector_point": [{"index": 1}]},
+    })
+    app._run(widgets)
+    assert not app.exception
+    assert app.session_state["project_deformations"][profile_id]["vertical"] == source["points"][1]
     app.number_input(key=survey_key).set_value(2.25).run()
     app.sidebar.selectbox(key=method_key).set_value("mountain_1972").run()
-    assert not any(widget.key == vertical_key for widget in app.selectbox)
+    assert vertical_label not in profile_controls()
     assert not any(widget.key == survey_key for widget in app.number_input)
     app.sidebar.selectbox(key=method_key).set_value("vsn").run()
     assert app.number_input(key=survey_key).value == 2.25

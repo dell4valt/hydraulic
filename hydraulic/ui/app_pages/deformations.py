@@ -10,6 +10,7 @@ from hydraulic.deformation_profile import (
     armor_diameter,
     bank_crests,
     bank_slope,
+    calculate_five_percent_elevation,
     dune_deformation,
     five_percent_elevation,
     mountain_forecast,
@@ -43,7 +44,6 @@ if profile_id is None:
 source = state["project_profiles"][profile_id]
 key = f"deformations_{profile_id}"
 parameters = state.setdefault("project_deformations", {}).setdefault(profile_id, {})
-st.caption(f"Створ: {source['title']}")
 
 points = [{"x": x, "y": y} for x, y in source["points"]]
 valid_indices = [
@@ -54,7 +54,6 @@ if not valid_indices:
     st.info("Укажите пикетаж и отметку точки поперечного профиля.")
     st.stop()
 lowest_bed = min(points[i]["y"] for i in valid_indices)
-valid_points = set(valid_indices)
 lowest_indices = [i for i in valid_indices if points[i]["y"] == lowest_bed]
 crest_fields = CREST_FIELDS
 crest_mode_key = f"{key}_crest_mode"
@@ -62,8 +61,6 @@ crest_mode_key = f"{key}_crest_mode"
 
 def save_parameter(field: str, widget_key: str, scale: float = 1) -> None:
     value = state[widget_key]
-    if field == "vertical":
-        value = list(source["points"][value])
     if value is None:
         parameters.pop(field, None)
     elif scale != 1 and is_number(value):
@@ -80,13 +77,24 @@ def reset_crest(bank: str) -> None:
 
 
 def change_crest_action(bank: str, action: str) -> None:
-    if action == "reset" and crest_fields[bank] in parameters:
+    if action == "reset" and crest_fields.get(bank) in parameters:
         reset_crest(bank)
     elif action == "pick":
-        if state.get(crest_mode_key) == bank:
-            state.pop(crest_mode_key)
-        else:
-            state[crest_mode_key] = bank
+        toggle_profile_point_mode(bank)
+
+
+def toggle_profile_point_mode(mode: str) -> None:
+    if state.get(crest_mode_key) == mode:
+        state.pop(crest_mode_key)
+    else:
+        state[crest_mode_key] = mode
+
+
+def save_profile_point(index: int) -> None:
+    mode = state.pop(crest_mode_key, None)
+    field = "vertical" if mode == "vertical" else crest_fields.get(mode)
+    if field is not None:
+        parameters[field] = list(source["points"][index])
 
 
 def number_parameter(field: str, label: str, *, scale: float = 1, **kwargs):
@@ -109,9 +117,8 @@ result = state.get("calculation_results_by_source", {}).get(profile_id, {})
 calculated = result.get("calculated")
 calculated_level = None
 levels = None
-if calculated is not None and result.get("calculation_key") == profile_calculation_signature(
-    source, state["project_settings"]
-):
+calculation_key = profile_calculation_signature(source, state["project_settings"])
+if calculated is not None and result.get("calculation_key") == calculation_key:
     levels = calculated.levels_result
     calculated_level = five_percent_elevation(levels)
 
@@ -382,31 +389,27 @@ with st.sidebar:
         reduced_survey = st.checkbox(
             "Сокращённый объём изысканий", value=parameters.get("reduced_survey", False),
             key=reduced_key, on_change=save_parameter, args=("reduced_survey", reduced_key),
+            help="Включите, если изыскания выполнены в сокращённом объёме. Линия размыва строится по п. 9.9 ВСН 163-83 по схеме рис. 9. Для ленточногрядового и побочневого типов отступление бровок рассчитывается по формуле (26).",
         )
 
 chart = st.container()
 inputs = st.container()
 survey_override = None
 vertical_anchor = None
+water_level = None
 with inputs:
     use_scheme = process in (None, "free_meandering") or reduced_survey
     width_retreat = reduced_survey and process in VERTICAL_PROCESSES
-    if not use_scheme:
+    active_mode = state.get(crest_mode_key)
+    if (active_mode == "vertical" and mountain_method) or (active_mode in crest_fields and not use_scheme):
         state.pop(crest_mode_key, None)
     scour_levels = []
     if mountain_method:
         base, scour_levels = render_mountain_method()
         adjusted = None
     else:
-        vertical_key = f"{key}_vertical"
         vertical = saved_point(source["points"], parameters.get("vertical"))
-        index = st.selectbox(
-            "Расчётная вертикаль",
-            valid_indices,
-            index=valid_indices.index(lowest_indices[0] if vertical is None else vertical),
-            format_func=lambda i: f"Точка {i + 1} · {points[i]['x']:g} м · дно {points[i]['y']:.2f} м",
-            key=vertical_key, on_change=save_parameter, args=("vertical", vertical_key),
-        )
+        index = lowest_indices[0] if vertical is None else vertical
         x, bed = source["points"][index]
         survey_override = number_parameter(
             "survey",
@@ -421,12 +424,26 @@ with inputs:
             "Дополнительная деформация дна от переформирования гряд · "
             "[ВСН 163-83, п. 9.13, формула (27)](https://www.docload.ru/Basesdoc/2/2867/index.htm)"
         )
+        auto_level_error = None
+        if calculated_level is None and parameters.get("five_percent") is None:
+            cached = state.get(f"{key}_auto_five_percent")
+            if cached is None or cached[0] != calculation_key:
+                try:
+                    elevation = calculate_five_percent_elevation(source)
+                except Exception as exc:
+                    cached = (calculation_key, None, str(exc))
+                else:
+                    cached = (calculation_key, elevation, None)
+                state[f"{key}_auto_five_percent"] = cached
+            _, calculated_level, auto_level_error = cached
         manual_level = number_parameter(
             "five_percent",
             "Отметка воды 5%-ной обеспеченности, м",
             placeholder=f"{calculated_level:.2f} из расчёта" if calculated_level is not None else "Введите отметку",
             format="%.2f",
         )
+        if manual_level is None and auto_level_error:
+            st.info(f"Автоматическая отметка 5% недоступна. {auto_level_error}")
         water_level = manual_level if manual_level is not None else calculated_level
         base = number_parameter(
             "base",
@@ -554,52 +571,57 @@ with inputs:
 
 with chart:
     has_survey_override = survey_override is not None and isfinite(survey_override)
-    crest_mode = None
-    if use_scheme:
-        crest_mode = state.get(crest_mode_key)
+    point_mode = state.get(crest_mode_key)
+    if use_scheme or not mountain_method:
         with st.container(horizontal=True, gap="medium"):
-            for bank, side in (("Левая", "левой"), ("Правая", "правой")):
+            for bank, side in (("Левая", "левой"), ("Правая", "правой")) if use_scheme else ():
                 field = crest_fields[bank]
                 render_crest_control(
                     key=f"{key}_{field}_actions", label=f"Выбрать точку {side} бровки",
                     reset_label=f"Сбросить ручной выбор {side} бровки",
-                    active=crest_mode == bank, can_reset=field in parameters,
+                    active=point_mode == bank, can_reset=field in parameters,
                     on_change=change_crest_action, args=(bank,),
                 )
+            if not mountain_method:
+                render_crest_control(
+                    key=f"{key}_vertical_pick", label="Выбрать расчётную вертикаль",
+                    active=point_mode == "vertical", on_change=change_crest_action, args=("vertical",),
+                    edit_icon=True,
+                )
         captions = []
-        for bank, crest in crests.items():
+        if not mountain_method:
+            captions.append(f"Расчётная вертикаль — точка {index + 1}, пикетаж {x:g} м, отметка дна {bed:.2f} м")
+        for bank, crest in crests.items() if use_scheme else ():
             if crest is not None:
                 origin = "выбрана вручную" if saved_point(source["points"], parameters.get(crest_fields[bank])) is not None else "из створа"
                 captions.append(f"{bank} бровка — точка {crest + 1}, пикетаж {points[crest]['x']:g} м ({origin})")
         if captions:
             st.caption(" · ".join(captions))
-    if crest_mode:
-        st.info(f"Щёлкните точку на профиле. Выбор: {crest_mode.lower()} бровка.")
-    selected_crest = render_profile_preview(
+        if point_mode == "vertical":
+            st.caption("Щёлкните точку расчётной вертикали на профиле.")
+        elif point_mode:
+            st.caption(f"Щёлкните точку на профиле. Выбор: {point_mode.lower()} бровка.")
+        else:
+            st.caption("Нажмите кнопку выбора, затем щёлкните нужную точку на профиле.")
+    render_profile_preview(
         points, source["sectors"], source["situation"], source["situation_borders"],
-        key=f"{key}_chart_{crest_mode}", view_key=key,
-        top_limit_anchor=(
-            {"x": points[lowest_indices[0]]["x"], "y": base}
-            if mountain_method and base is not None else vertical_anchor
-        ),
+        key=f"{key}_chart", view_key=key,
+        top_limit_anchor={"x": points[lowest_indices[0]]["x"], "y": base} if mountain_method and base is not None else None,
+        calculation_vertical=vertical_anchor,
+        design_water_level=water_level if water_level is not None and isfinite(water_level) else None,
         manual_water_elevation=survey_override if has_survey_override else profile.legacy_water_elevation,
         manual_waterline=True if has_survey_override else profile.manual_waterline,
         scour_line=scour_line,
         scour_levels=scour_levels,
         bank_crests=crests,
-        targets=valid_indices if crest_mode else (),
+        targets=valid_indices if point_mode else (),
+        on_point_select=save_profile_point,
     )
-    if crest_mode and selected_crest in valid_points:
-        parameters[crest_fields[crest_mode]] = list(source["points"][selected_crest])
-        state.pop(crest_mode_key)
-        st.rerun()
     if mountain_method and base is not None:
         st.caption(
             "Горизонтальный пунктир показывает прогнозные отметки дна по расчётным случаям. "
             "Выбранный случай выделен. Точка отмечает принятую отметку для построения профиля."
         )
-    elif vertical_anchor is not None:
-        st.caption("Точка показывает выбранную расчётную вертикаль.")
     if scour_line:
         st.markdown("**Красный пунктир — профиль возможного размыва**")
         st.dataframe(
