@@ -8,6 +8,7 @@ import streamlit as st
 from hydraulic.deformation_profile import (
     CREST_FIELDS,
     armor_diameter,
+    automatic_alignment_axis,
     bank_crests,
     bank_slope,
     calculate_five_percent_elevation,
@@ -430,9 +431,7 @@ def render_profile_alignment(process) -> list:
             axis = None
             if process in VERTICAL_PROCESSES:
                 banks = crests if item == profile_id else bank_crests(section, data["situation_borders"], {})
-                left, right = banks["Левая"], banks["Правая"]
-                if left is not None and right is not None and section[left][0] < section[right][0]:
-                    axis = (section[left][0] + section[right][0]) / 2
+                axis = automatic_alignment_axis(process, section, banks)
             axis_key = f"{key}_alignment_axis_{item}"
             if axis_key not in state:
                 state[axis_key] = axes.get(item)

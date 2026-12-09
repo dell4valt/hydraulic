@@ -233,7 +233,7 @@ if report_clicked:
             output_path = Path(temp_dir) / "report.docx"
             config.TEMP_DIR_NAME = str(Path(temp_dir) / "images")
             scour = profile_scour(source_key, calculated, deformations.get(source_key), profiles, longitudinal_inputs)
-            generate_morfostvor_report(calculated, str(output_path), scour_line=scour.line, bank_retreats=scour.retreats)
+            generate_morfostvor_report(calculated, str(output_path), scour_line=scour.line)
             report_bytes = output_path.read_bytes()
         current_result["report"] = report_bytes
         current_result["report_name"] = Path(report_name).name
@@ -273,7 +273,7 @@ if all_profiles_clicked:
                     scour = profile_scour(
                         profile_id, morfostvor, deformations.get(profile_id), profiles, longitudinal_inputs,
                     )
-                    generate_morfostvor_report(morfostvor, str(output_path), scour_line=scour.line, bank_retreats=scour.retreats)
+                    generate_morfostvor_report(morfostvor, str(output_path), scour_line=scour.line)
                     calculated_profiles.append(morfostvor)
                 insert_summary_QV_tables(calculated_profiles, str(output_path))
                 all_report_bytes = output_path.read_bytes()
@@ -311,6 +311,16 @@ if has_selected_calculation and not has_current_calculation:
         f"Параметры или исходные данные створа «{profile_name}» изменились. "
         "Пересчитайте профиль, чтобы обновить результаты."
     )
+
+
+def render_calculated_profile():
+    profile = calculated.fig_profile
+    scour = profile_scour(
+        source_key, calculated, deformations.get(source_key), profiles, longitudinal_inputs,
+    ) if has_current_calculation else None
+    with profile.with_scour_line(scour.line if scour else ()) as figure:
+        st.pyplot(figure, use_container_width=True)
+
 
 # Заголовок приложения
 with st.container(horizontal=True, vertical_alignment="center", gap="small"):
@@ -362,7 +372,7 @@ if overview_tab.open:
             with main_charts[0]:
                 with st.container(border=True, key=f"overview_profile_{source_key[:16]}"):
                     # st.markdown("#### Поперечный профиль")
-                    st.pyplot(calculated.fig_profile.fig, use_container_width=True)
+                    render_calculated_profile()
             with main_charts[1]:
                 with st.container(border=True):
                     # st.markdown("#### Гидравлическая кривая Q(H)")
@@ -410,7 +420,10 @@ if charts_tab.open:
                     with col:
                         with st.container(border=True):
                             st.markdown(f"#### {title}")
-                            st.pyplot(graph.fig, use_container_width=True)
+                            if graph is calculated.fig_profile:
+                                render_calculated_profile()
+                            else:
+                                st.pyplot(graph.fig, use_container_width=True)
             else:
                 st.info("Расчётные графики появятся после расчёта профиля.")
                 with st.container(border=True):

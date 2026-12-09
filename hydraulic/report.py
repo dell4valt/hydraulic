@@ -22,35 +22,9 @@ from hydraulic import config
 from hydraulic.lib import get_pk, rmdir, text_sanitize
 
 
-def _insert_profile_figure(report, profile, title, scour_line, bank_retreats):
-    if not scour_line:
-        report.insert_mpl_figure(profile.fig, width=16, title=title)
-        return
-
-    ax = profile.ax
-    original_ylim = ax.get_ylim()
-    x, y = zip(*scour_line)
-    line, = ax.plot(x, y, color="#c52d32", linestyle="--", linewidth=1.6, zorder=8, scalex=False, scaley=False)
-    bottom = min(y)
-    bottom_x = [point_x for point_x, point_y in scour_line if point_y == bottom]
-    caption = "Профиль возможного размыва"
-    if bank_retreats is not None:
-        left, right = bank_retreats
-        caption += f"\nОтступы от бровок · левый {left:.2f} м · правый {right:.2f} м"
-    label = ax.annotate(
-        caption, ((bottom_x[0] + bottom_x[-1]) / 2, bottom),
-        xytext=(0, -6), textcoords="offset points", ha="center", va="top",
-        color="#c52d32", fontsize=config.FONT_SIZE["bottom_small"], zorder=9,
-        bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.85, "pad": 1},
-    )
-    padding = (original_ylim[1] - original_ylim[0]) * (0.10 if bank_retreats is not None else 0.06)
-    try:
-        ax.set_ylim(min(original_ylim[0], bottom - padding), max(original_ylim[1], max(y) + padding))
-        report.insert_mpl_figure(profile.fig, width=16, title=title)
-    finally:
-        label.remove()
-        line.remove()
-        ax.set_ylim(original_ylim)
+def _insert_profile_figure(report, profile, title, scour_line):
+    with profile.with_scour_line(scour_line) as figure:
+        report.insert_mpl_figure(figure, width=16, title=title)
 
 
 def generate_morfostvor_report(morfostvor, out_filename, rewrite=False, *, scour_line=(), bank_retreats=None):
@@ -63,6 +37,7 @@ def generate_morfostvor_report(morfostvor, out_filename, rewrite=False, *, scour
         на конце должно быть указание расширения .docx
         rewrite (bool, optional): Параметр позволяет включить перезапись файла отчета,
         если выключен то отчет будет добавлен в конец документа. Defaults to False.
+        bank_retreats: Прежний аргумент, сохранённый для совместимости вызовов.
     """
     print("\n\nФормируем doc файл: ")
 
@@ -103,7 +78,7 @@ def generate_morfostvor_report(morfostvor, out_filename, rewrite=False, *, scour
 
     # Добавляем изображения профиля и гидравлической кривой
     print("    — Вставляем графику (профиль)... ", end="")
-    _insert_profile_figure(report, morfostvor.fig_profile, profile_title, scour_line, bank_retreats)
+    _insert_profile_figure(report, morfostvor.fig_profile, profile_title, scour_line)
     print("успешно!")
 
     # Dictionary of curve configurations with their properties

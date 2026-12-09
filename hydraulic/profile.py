@@ -864,8 +864,6 @@ class Morfostvor:
         self.smoothed_curve_tables = self._make_smoothed_curve_tables(df, self.smoothed_hydraulic_tables)
         self.sectors_result = self.get_sectors_result()
 
-        self.fig_profile = GraphProfile(self)
-
         self.fig_qh = GraphQH(self)
         self.fig_qhv = GraphQHV(self)
         self.fig_qv = GraphQV(self)
@@ -874,25 +872,34 @@ class Morfostvor:
         self.fig_fh = GraphFH(self)
         self.fig_qwvh = GraphQWVH(self)
 
+        self.fig_profile = self.build_profile_figure()
+        return df
+
+    def build_profile_figure(self, scour_line=()):
+        """Строит поперечник из текущих результатов гидравлического расчёта."""
+        bottom = min(y for _, y in scour_line) if scour_line else None
+        figure = GraphProfile(self, scour_elevation=bottom)
         # Отрисовка смоченного периметра
         if config.PROFILE_WET_PERIMETER:
-            self.fig_profile.draw_wet_perimeter()
+            figure.draw_wet_perimeter()
 
         # Отрисовка верхней границы сооружения
         if self.top_limit:
-            self.fig_profile.draw_top_limit(self.top_limit, text=self.top_limit_description)
+            figure.draw_top_limit(self.top_limit, text=self.top_limit_description)
         for line in self.top_limits:
-            self.fig_profile.draw_top_limit(line["elevation"], line["start_x"], line["end_x"], line["description"])
+            figure.draw_top_limit(line["elevation"], line["start_x"], line["end_x"], line["description"])
 
         # Отрисовка границы предельного размыва профиля
-        if self.erosion_limit and len(self.erosion_limit_coord) == 2:
-            self.fig_profile.draw_erosion_limit(
+        if scour_line:
+            figure.draw_scour_line(scour_line)
+        elif self.erosion_limit and len(self.erosion_limit_coord) == 2:
+            figure.draw_erosion_limit(
                 self.erosion_limit,
                 self.erosion_limit_coord[0],
                 self.erosion_limit_coord[1],
             )
         elif self.erosion_limit and len(self.erosion_limit_coord) == 4:
-            self.fig_profile.draw_erosion_limit(
+            figure.draw_erosion_limit(
                 self.erosion_limit,
                 self.erosion_limit_coord[0],
                 self.erosion_limit_coord[1],
@@ -900,12 +907,12 @@ class Morfostvor:
                 self.erosion_limit_coord[3],
             )
         elif self.erosion_limit:
-            self.fig_profile.draw_erosion_limit(self.erosion_limit)
+            figure.draw_erosion_limit(self.erosion_limit)
 
         # Отрисовка расчетных уровней воды на графике профиля
-        self.fig_profile.draw_levels_on_profile(self.levels_result)
-        self.fig_profile._update_limit()
-        return df
+        figure.draw_levels_on_profile(self.levels_result)
+        figure._update_limit()
+        return figure
 
     @staticmethod
     def _make_smoothed_hydraulic_tables(hydraulic_table):

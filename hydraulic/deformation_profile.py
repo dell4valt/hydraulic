@@ -6,6 +6,7 @@ import pandas as pd
 
 from hydraulic.longitudinal import station_distance, water_surface_slopes
 from hydraulic.mountain_scour import mountain_depths
+from hydraulic.profile_alignment import lower_envelope
 from hydraulic.profile_data import make_morfostvor
 from hydraulic.profile_validation import is_number
 from hydraulic.scour import (
@@ -55,6 +56,34 @@ def bank_slope(points, crest, step):
         raise ValueError("От каждой бровки в направлении русла должен идти нисходящий склон.")
     start, end = sorted((crest, end))
     return points[start], points[end]
+
+
+def automatic_alignment_axis(process, points, crests):
+    if process in VERTICAL_PROCESSES:
+        left, right = crests["Левая"], crests["Правая"]
+        if left is not None and right is not None and points[left][0] < points[right][0]:
+            return (points[left][0] + points[right][0]) / 2
+    return None
+
+
+def _saved_alignment_forecast(profile_id, parameters, profiles):
+    seasonal = parameters.get("alignment_seasonal")
+    selected = [item for item in parameters.get("alignment_profiles", []) if item in profiles and item != profile_id]
+    if seasonal is None or not selected:
+        return []
+    axes = parameters.get("alignment_axes", {})
+    aligned = []
+    for item in [profile_id, *selected]:
+        data = profiles[item]
+        points = data["points"]
+        axis = axes.get(item)
+        if axis is None:
+            crests = bank_crests(points, data.get("situation_borders", []), parameters if item == profile_id else {})
+            axis = automatic_alignment_axis(parameters.get("channel_process"), points, crests)
+        origin = 0.0 if axis is None else axis
+        aligned.append([(x - origin, y) for x, y in points])
+    project_axis = profiles[profile_id]["points"][0][0] - aligned[0][0][0]
+    return [(x + project_axis, y - seasonal) for x, y in lower_envelope(aligned)]
 
 
 def _five_percent_mask(probabilities):
@@ -173,7 +202,11 @@ def profile_scour(profile_id, calculated, parameters, profiles, longitudinal) ->
     try:
         if not use_scheme:
             text = parameters.get("scour_profile", {}).get(process)
-            return ScourProfile(join_scour_line_to_bed(parse_scour_profile(text), points) if text else [])
+            if text:
+                return ScourProfile(join_scour_line_to_bed(parse_scour_profile(text), points))
+            if process in VERTICAL_PROCESSES and parameters.get("vertical_method") != "mountain_1972":
+                return ScourProfile(_saved_alignment_forecast(profile_id, parameters, profiles))
+            return ScourProfile([])
 
         left, right = bank_crests(points, source.get("situation_borders", []), parameters).values()
         if left is None or right is None:
@@ -183,6 +216,9 @@ def profile_scour(profile_id, calculated, parameters, profiles, longitudinal) ->
             base = _mountain_base(profile_id, calculated, parameters, profiles, longitudinal, lowest_bed)
         else:
             base = parameters.get("base")
+            if base is None:
+                aligned = _saved_alignment_forecast(profile_id, parameters, profiles)
+                base = min((y for _, y in aligned), default=None)
             if base is None or base > lowest_bed:
                 return ScourProfile([])
             if parameters.get("include_dunes", True):
