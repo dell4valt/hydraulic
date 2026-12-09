@@ -19,6 +19,7 @@ from hydraulic.deformation_profile import (
     saved_point,
 )
 from hydraulic.profile_data import make_morfostvor
+from hydraulic.profile_alignment import lower_envelope
 from hydraulic.profile_validation import is_number
 from hydraulic.ui.crest_control import render_crest_control
 from hydraulic.scour import (
@@ -31,6 +32,8 @@ from hydraulic.scour import (
     retreat_from_widths,
 )
 from hydraulic.ui.profile_preview import render_profile_preview
+from hydraulic.ui.alignment_drag import enable_alignment_drag
+from hydraulic.ui.profile_situation import situation_layers
 from hydraulic.ui.project_ui import profile_calculation_signature
 
 
@@ -352,6 +355,232 @@ def render_mountain_method(results, scour_case) -> float | None:
     return min(lowest_bed, rows[selected]["Прогнозная отметка дна, м"])
 
 
+def render_profile_alignment(process) -> list:
+    """Возвращает огибающую с заданной сезонной поправкой для расчёта размыва."""
+    profiles = state["project_profiles"]
+    keys = [item for item in profiles if item != profile_id]
+    with st.expander("Совмещение поперечных профилей"):
+        st.markdown("[ВСН 163-83, пп. 9.3–9.7 и рис. 8](https://www.docload.ru/Basesdoc/2/2867/index.htm)")
+        st.markdown(
+            "1. Выберите промерные поперечники участка выше створа перехода. "
+            "Для развитых излучин состав поперечников определяют по условиям участка. "
+            "Приведите отметки к единой системе высот и проверьте направление пикетажа.\n"
+            "2. Укажите пикетаж соответствующей оси на каждом поперечнике. "
+            "На графике эти точки совпадут на отметке **0 м по горизонтали**.\n"
+            "3. Для ручной корректировки перетащите круглый маркер или измените пикетаж оси в поле. "
+            "Меньший пикетаж сдвигает профиль вправо, больший — влево. "
+            "Очистка поля возвращает привязку по бровкам, если она доступна, или **0 м**."
+        )
+        if process in VERTICAL_PROCESSES:
+            st.caption("При ленточногрядовом и побочневом типах совмещайте поперечники по осевой линии русла. При наличии обеих бровок подставляется их середина.")
+        elif process == "limited_meandering":
+            st.caption("При ограниченном меандрировании поперечники с руслом и поймой совмещайте по средней линии пояса меандрирования.")
+        if not keys:
+            st.info("Добавьте промерные поперечники в проект как отдельные створы.")
+            return []
+        selection_key = f"{key}_alignment_profiles"
+
+        def profile_label(item):
+            data = profiles[item]
+            name = data["title"]
+            return f"{name} · {data['date']}" if data.get("date") else name
+
+        selected = st.multiselect(
+            "Промерные поперечники", keys,
+            default=[item for item in parameters.get("alignment_profiles", []) if item in keys],
+            format_func=profile_label, key=selection_key,
+            on_change=save_parameter, args=("alignment_profiles", selection_key),
+        )
+        if not selected:
+            return []
+        if process in VERTICAL_PROCESSES or process == "mid_channel_bar":
+            st.markdown("**Длина участка совмещения по формуле (25)**")
+            speed_column, years_column, reserve_column = st.columns(3)
+            with speed_column:
+                speed = number_parameter("alignment_speed", "Скорость смещения мезоформ, м/год", min_value=0.0)
+            with years_column:
+                years = number_parameter("alignment_years", "Срок прогноза, лет", min_value=0.0)
+            reserve_key = f"{key}_alignment_reserve"
+            reserve = reserve_column.selectbox(
+                "Коэффициент запаса", [1.2, 2.0],
+                index=int(parameters.get("alignment_reserve", 2) == 2),
+                key=reserve_key, on_change=save_parameter, args=("alignment_reserve", reserve_key),
+                help="1,2 — по совмещённым съёмкам с интервалом более 10 лет. 2 — при интервале менее 10 лет, при расчёте или по аналогу.",
+            )
+            if speed is not None and years is not None:
+                st.metric("Длина участка для подбора поперечников", f"{reserve * speed * years:.2f} м")
+
+        axes = parameters.get("alignment_axes", {})
+
+        def save_axis(item, widget_key):
+            value = state[widget_key]
+            if value is None:
+                parameters.get("alignment_axes", {}).pop(item, None)
+            elif is_number(value):
+                parameters.setdefault("alignment_axes", {})[item] = value
+
+        aligned = []
+        names = []
+        aligned_crests = []
+        aligned_waterlines = []
+        drag_profiles = []
+        for item in [profile_id, *selected]:
+            data = profiles[item]
+            section = data["points"]
+            axis = None
+            if process in VERTICAL_PROCESSES:
+                banks = crests if item == profile_id else bank_crests(section, data["situation_borders"], {})
+                left, right = banks["Левая"], banks["Правая"]
+                if left is not None and right is not None and section[left][0] < section[right][0]:
+                    axis = (section[left][0] + section[right][0]) / 2
+            axis_key = f"{key}_alignment_axis_{item}"
+            if axis_key not in state:
+                state[axis_key] = axes.get(item)
+            label = profile_label(item)
+            override = st.number_input(
+                f"Пикетаж оси, м · {label}", value=None, format="%.3f",
+                placeholder=f"{axis:.3f} по бровкам" if axis is not None else "0.000 по умолчанию",
+                key=axis_key, on_change=save_axis, args=(item, axis_key),
+            )
+            default_axis = axis if axis is not None else 0.0
+            position = default_axis if override is None else override
+            aligned.append([(x - position, y) for x, y in section])
+            names.append(f"{len(names) + 1}. {label}")
+            drag_profiles.append({"id": item, "axis": position})
+            name = names[-1]
+            marked_crests = {
+                (bank, border["point"]) for border in data["situation_borders"] for bank in CREST_FIELDS
+                if border["type"].strip().casefold() == f"бровка {bank.lower()}"
+            }
+            if item == profile_id:
+                marked_crests.update((bank, index) for bank, index in crests.items() if index is not None)
+            for bank, index in sorted(marked_crests, key=lambda mark: mark[1]):
+                x, y = aligned[-1][index]
+                aligned_crests.append({"x": x, "y": y, "profile": name, "label": f"{bank} бровка"})
+
+            model = profile if item == profile_id else make_morfostvor(data)
+            survey = parameters.get("survey") if item == profile_id else None
+            situation, _, _ = situation_layers(
+                {index: {"x": x, "y": y} for index, (x, y) in enumerate(aligned[-1])},
+                data["situation"], [],
+                manual_water_elevation=model.legacy_water_elevation if survey is None else survey,
+                manual_waterline=model.manual_waterline if survey is None else True,
+            )
+            aligned_waterlines.extend(
+                {**line, "profile": name, "label": "Урез воды"}
+                for line in situation.get("situation_waterlines", [])
+            )
+        try:
+            envelope = lower_envelope(aligned)
+        except ValueError as exc:
+            st.warning(str(exc))
+            envelope = []
+        seasonal = number_parameter(
+            "alignment_seasonal", "Сезонное понижение дна, м", min_value=0.0, format="%.3f",
+            help="Введите сезонное понижение по материалам изысканий или расчёта. Поправка равномерно применяется к огибающей. Укажите 0, если понижение отсутствует.",
+        )
+        forecast = [(x, y - seasonal) for x, y in envelope] if seasonal is not None else []
+        series = list(zip(names, aligned)) + [("Нижняя огибающая", envelope)]
+        if seasonal:
+            series.append(("Огибающая с сезонной поправкой", forecast))
+        overlays = []
+        tooltip = [
+            {"field": "profile", "type": "nominal", "title": "Поперечник"},
+            {"field": "label", "type": "nominal", "title": "Обозначение"},
+            {"field": "y", "type": "quantitative", "title": "Отметка, м", "format": ".2f"},
+        ]
+        line_encoding = {"order": {"field": "order", "type": "quantitative"}}
+        profile_layers = []
+        handles = []
+        for index, (name, section) in enumerate(zip(names, aligned)):
+            profile_filter = [{"filter": {"field": "profile", "equal": name}}]
+            profile_layers.append({
+                "name": f"alignment_profile_{index}", "transform": profile_filter,
+                "mark": {"type": "line"}, "encoding": line_encoding,
+            })
+            if any(line["profile"] == name for line in aligned_waterlines):
+                overlays.append({
+                    "name": f"alignment_water_{index}", "data": {"name": "aligned_waterlines"},
+                    "transform": profile_filter,
+                    "mark": {"type": "rule", "strokeDash": [6, 4], "strokeWidth": 2},
+                    "encoding": {"x2": {"field": "x2"}, "y2": {"field": "y2"}, "tooltip": tooltip},
+                })
+            if any(crest["profile"] == name for crest in aligned_crests):
+                overlays.append({
+                    "name": f"alignment_crest_{index}", "data": {"name": "aligned_crests"},
+                    "transform": profile_filter,
+                    "mark": {"type": "point", "shape": "diamond", "filled": True, "size": 115, "stroke": "white", "strokeWidth": 1.5},
+                    "encoding": {"tooltip": tooltip},
+                })
+            handle_x = section[0][0] + (section[-1][0] - section[0][0]) * (index + 1) / (len(aligned) + 1)
+            (left_x, left_y), (right_x, right_y) = next(
+                (left, right) for left, right in zip(section, section[1:]) if left[0] <= handle_x < right[0]
+            )
+            handle_y = left_y + (right_y - left_y) * (handle_x - left_x) / (right_x - left_x)
+            handles.append({
+                "name": f"alignment_handle_{index}",
+                "data": {"values": [{"x": handle_x, "y": handle_y, "profile": name, "label": "Перетащите поперечник по горизонтали"}]},
+                "mark": {"type": "point", "filled": True, "size": 165, "opacity": 1, "stroke": "white", "strokeWidth": 2, "cursor": "ew-resize"},
+                "encoding": {"tooltip": tooltip},
+            })
+        envelope_layer = {
+            "transform": [{"filter": {"field": "profile", "oneOf": [label for label, _ in series[len(names):]]}}],
+            "mark": {"type": "line", "strokeWidth": 3},
+            "encoding": line_encoding,
+        }
+        anchor_left = min(section[0][0] for section in aligned)
+        anchor_right = max(section[-1][0] for section in aligned)
+        anchors = {
+            "name": "alignment_drag_anchors",
+            "data": {"values": [{"x": anchor_left}, {"x": anchor_right}]},
+            "mark": {"type": "point", "opacity": 0, "aria": False},
+            "encoding": {"x": {"field": "x", "type": "quantitative"}, "y": {"value": 0}, "color": {"value": "transparent"}},
+        }
+        surface_key = f"{key}_alignment_chart"
+        surface = st.container(key=surface_key)
+        surface.vega_lite_chart(
+            pd.DataFrame([
+                {"x": x, "y": y, "profile": label, "order": index}
+                for label, section in series for index, (x, y) in enumerate(section)
+            ]),
+            {
+                "datasets": {"aligned_waterlines": aligned_waterlines, "aligned_crests": aligned_crests},
+                "encoding": {
+                    "x": {"field": "x", "type": "quantitative", "title": "Расстояние от оси, м", "scale": {"zero": False}},
+                    "y": {"field": "y", "type": "quantitative", "title": "Отметка, м", "scale": {"zero": False}},
+                    "color": {"field": "profile", "type": "nominal", "title": "Поперечники"},
+                },
+                "layer": [*profile_layers, envelope_layer, *overlays, *handles, anchors],
+                "usermeta": {"embedOptions": {"renderer": "svg"}},
+                "height": 320,
+            },
+            width="stretch",
+        )
+
+        def save_drag_shift(shift):
+            if not isinstance(shift, dict):
+                return
+            selected_profile = next((item for item in drag_profiles if item["id"] == shift.get("id")), None)
+            axis = shift.get("axis")
+            if selected_profile and is_number(axis):
+                parameters.setdefault("alignment_axes", {})[selected_profile["id"]] = axis
+                state[f"{key}_alignment_axis_{selected_profile['id']}"] = axis
+
+        with surface:
+            enable_alignment_drag(f"{surface_key}_drag", surface_key, drag_profiles, anchor_right - anchor_left, save_drag_shift)
+        st.caption("Перетащите круглый маркер нужного поперечника влево или вправо.")
+        if aligned_crests or aligned_waterlines:
+            symbols = []
+            if aligned_crests:
+                symbols.append("ромбы — бровки")
+            if aligned_waterlines:
+                symbols.append("пунктир — урез воды")
+            st.caption(" · ".join(symbols).capitalize())
+        st.caption("Огибающая рассчитана только на участке, покрытом всеми совмещёнными поперечниками.")
+        project_axis = profiles[profile_id]["points"][0][0] - aligned[0][0][0]
+        return [(x + project_axis, y) for x, y in forecast]
+
+
 with st.sidebar:
     methods = {"vsn": "ВСН 163-83", "mountain_1972": "Устойчивые аллювиальные русла горных рек, 1972"}
     method_key = f"{key}_vertical_method"
@@ -379,6 +608,10 @@ with st.sidebar:
         )
 
 chart = st.container()
+aligned_forecast = render_profile_alignment(process) if not mountain_method else []
+aligned_minimum = min((y for _, y in aligned_forecast), default=None)
+if aligned_minimum is not None and aligned_minimum > lowest_bed:
+    aligned_minimum = None
 inputs_column, scour_column = st.columns(2, gap="medium")
 scour_inputs = scour_column.container(border=True)
 scour_inputs.subheader("Линия возможного размыва")
@@ -441,8 +674,11 @@ with inputs_column.container(border=True):
             "base",
             "Наинизшая отметка глубинного размыва до учёта гряд, м",
             format="%.2f",
-            help="Введите наинизшую прогнозную отметку по результатам оценки многолетних и сезонных деформаций.",
+            placeholder=f"{aligned_minimum:.2f} из совмещения" if aligned_minimum is not None else "Введите отметку",
+            help="Ручная отметка заменяет минимум огибающей с сезонной поправкой.",
         ) if use_scheme else None
+        if use_scheme and base is None:
+            base = aligned_minimum
         adjusted = None
         if surveyed_level is not None and water_level is not None:
             if not all(isfinite(level) for level in (surveyed_level, water_level)):
@@ -463,7 +699,7 @@ with scour_parameters:
     bed_profile = [tuple(source["points"][index]) for index in valid_indices]
     if not use_scheme:
         if process in VERTICAL_PROCESSES:
-            st.caption("Учитываются высотные деформации дна. Вставьте итоговый профиль глубинного размыва, полученный по совмещённым поперечникам с учётом сезонных деформаций и гряд.")
+            st.caption("Учитываются высотные деформации дна. Можно использовать совмещённые поперечники или вставить координаты готового профиля.")
             reference = "пп. 9.2–9.7 и рис. 8"
         elif process in {"channel_braiding", "floodplain_braiding", "mountain_floodplain_braiding"}:
             st.caption("По п. 9.12 при устойчивых островах прогноз составляют отдельно для каждого рукава. Вставьте итоговую линию для выбранного рукава с учётом донных и береговых деформаций.")
@@ -496,6 +732,9 @@ with scour_parameters:
                 scour_line = join_scour_line_to_bed(parse_scour_profile(profile_text), bed_profile)
             except ValueError as exc:
                 st.warning(str(exc))
+        elif process in VERTICAL_PROCESSES and aligned_forecast:
+            scour_line = aligned_forecast
+            st.caption("Показана нижняя огибающая с сезонным понижением в пределах общей части съёмок.")
     else:
         if reduced_survey:
             st.caption("При сокращённом объёме изысканий построение выполняется по п. 9.9 аналогично п. 9.8.")

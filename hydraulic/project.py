@@ -91,6 +91,14 @@ def _validate_deformations(value: object, profiles: dict) -> dict | None:
                 valid = isinstance(item, dict) and all(
                     process in CHANNEL_PROCESSES and isinstance(text, str) for process, text in item.items()
                 )
+            elif field == "alignment_profiles":
+                valid = isinstance(item, list) and all(isinstance(key, str) and key for key in item)
+            elif field == "alignment_axes":
+                valid = isinstance(item, dict) and all(is_number(axis) for axis in item.values())
+            elif field in {"alignment_seasonal", "alignment_speed", "alignment_years"}:
+                valid = is_number(item) and item >= 0
+            elif field == "alignment_reserve":
+                valid = is_number(item) and item in (1.2, 2)
             else:
                 valid = False
             if not valid:
