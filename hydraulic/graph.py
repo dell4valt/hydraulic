@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 import matplotlib
@@ -18,6 +19,12 @@ from matplotlib.textpath import TextToPath
 import hydraulic.config as config
 from hydraulic.lib import closest_upper_multiple, get_pk, get_water_sections, text_sanitize
 from hydraulic.models import WaterSection
+
+
+LEGACY_EROSION_LIMIT = "legacy_erosion_limit"
+PROFILE_POINT_GUIDE = "profile_point_guide"
+EROSION_ELEVATION_TEXT = r"$H_{{\mathrm{{ППР}}}} = {h:.2f}$"
+EROSION_LIMIT_TEXT = "▼" + EROSION_ELEVATION_TEXT
 
 
 @dataclass
@@ -993,6 +1000,7 @@ class GraphProfile(Graph):
 
     footers_num: int = 0
     _footer_y: int = 0
+    scour_elevation: float | None = None
 
     def _initialize_axes(self):
         # Профиль состоит из нескольких осей, поэтому создаём их отдельно для каждого створа.
@@ -1593,6 +1601,11 @@ class GraphProfile(Graph):
         Отрисовка вертикальных линий от точек до подвала.
 
         """
+        guides = [line for line in self.ax.lines if line.get_gid() == PROFILE_POINT_GUIDE]
+        if guides:
+            for guide, y in zip(guides, self.morfostvor.y):
+                guide.set_ydata((y, self._y_lim[0]))
+            return
         for i in range(len(self.morfostvor.x)):
             self.ax.plot(
                 (self.morfostvor.x[i], self.morfostvor.x[i]),
@@ -1601,9 +1614,47 @@ class GraphProfile(Graph):
                 linewidth=config.LINE_WIDTH["profile_point_line"],
                 linestyle="solid",
                 zorder=1,
+                gid=PROFILE_POINT_GUIDE,
             )
 
-    def draw_erosion_limit(self, h, x1=None, x2=None, x3=None, x4=None, text="▼$H_{{разм.}} = {h:.2f}$"):
+    def _draw_erosion_artists(self, x, y, label_x, h, text, *, gid=None):
+        label = self.ax.text(
+            label_x, h, text.format(h=h), ha="center", va="bottom",
+            color=config.COLOR["erosion_limit_text"], fontsize=config.FONT_SIZE["erosion_limit"],
+            weight="bold", zorder=20, gid=gid,
+        )
+        label.set_path_effects([
+            path_effects.Stroke(linewidth=3, foreground="white", alpha=0.95),
+            path_effects.Normal(),
+        ])
+        line, = self.ax.plot(
+            x, y, color=config.COLOR["erosion_limit_line"], linestyle="--",
+            linewidth=config.LINE_WIDTH["erosion_limit_line"], gid=gid,
+        )
+        return line, label
+
+    def draw_scour_line(self, scour_line):
+        x, y = zip(*scour_line)
+        bottom = min(y)
+        bottom_x = [point_x for point_x, point_y in scour_line if point_y == bottom]
+        label_x = (min(bottom_x) + max(bottom_x)) / 2
+        self._draw_erosion_artists(x, y, label_x, bottom, EROSION_LIMIT_TEXT)
+        self._y_limits.extend((bottom, max(y)))
+        self._update_limit()
+
+    @contextmanager
+    def with_scour_line(self, scour_line):
+        """Выводит чертёж с рассчитанным размывом, сохраняя исходный чертёж."""
+        if not scour_line:
+            yield self.fig
+            return
+        profile = self.morfostvor.build_profile_figure(scour_line)
+        try:
+            yield profile.fig
+        finally:
+            plt.close(profile.fig)
+
+    def draw_erosion_limit(self, h, x1=None, x2=None, x3=None, x4=None, text=EROSION_LIMIT_TEXT):
         """Функция отрисовки линии предельного профиля размыва.
 
         Arguments:
@@ -1614,12 +1665,12 @@ class GraphProfile(Graph):
             x2 {[float]} -- Координата конца линии (default: {None})
             x3 {[float]} -- Координата начала линии профиля по поверхности  (default: {None})
             x4 {[float]} -- Координата конца линии профиля по поверхности (default: {None})
-            text {[string]} -- Текст подписи линии (default: {'▼$H_{{разм.}} = {h:.2f}$'})
+            text {[string]} -- Текст подписи линии ППР.
         """
         if config.PROFILE_EROSION_LIMIT and not isinstance(self.morfostvor.erosion_limit, str):
             # Ограничение линии предельного размыва
             # по всему профилю если параметр config.PROFILE_EROSION_LIMIT_FULL = true
-            if config.PROFILE_EROSION_LIMIT_FULL:
+            if config.PROFILE_EROSION_LIMIT_FULL or all(x is None for x in (x1, x2, x3, x4)):
                 x1 = min(self.morfostvor.x)
                 x2 = max(self.morfostvor.x)
             # Если координаты начала и конца линии не заданы, устанавливаем по границе профиля
@@ -1635,24 +1686,6 @@ class GraphProfile(Graph):
                     for sector in self.morfostvor.sectors:
                         if sector.name == "Правая пойма":
                             x2 = sector.coord[0][0]
-
-            # Подпись текста
-            erosion_limit_text = self.ax.text(
-                x2 - 1,
-                h + 0.01,
-                text.format(h=h),
-                color=config.COLOR["erosion_limit_text"],
-                fontsize=config.FONT_SIZE["erosion_limit"],
-                weight="bold",
-                zorder=20,
-            )
-            # Обводка текста
-            erosion_limit_text.set_path_effects(
-                [
-                    path_effects.Stroke(linewidth=3, foreground="white", alpha=0.95),
-                    path_effects.Normal(),
-                ]
-            )
 
             y3 = None
             y4 = None
@@ -1670,12 +1703,8 @@ class GraphProfile(Graph):
                 y4 = f(float(x4))
 
             # Отрисовка линии предельного размыва
-            self.ax.plot(
-                [x3, x1, x2, x4],
-                [y3, h, h, y4],
-                color=config.COLOR["erosion_limit_line"],
-                linestyle="--",
-                linewidth=config.LINE_WIDTH["erosion_limit_line"],
+            self._draw_erosion_artists(
+                [x3, x1, x2, x4], [y3, h, h, y4], (x1 + x2) / 2, h, text, gid=LEGACY_EROSION_LIMIT,
             )
             # Добавляем в список границ отметку
             self._y_limits.append(h)
@@ -1908,6 +1937,15 @@ class GraphProfile(Graph):
                 f"${self.morfostvor.probability[self.morfostvor.design_water_level_index][0]} = {water_level:.2f}$ м {config.ALTITUDE_SYSTEM}\n"
             )
 
+        erosion_elevation = self.scour_elevation
+        if erosion_elevation is None and config.PROFILE_EROSION_LIMIT:
+            legacy = self.morfostvor.erosion_limit
+            if legacy and not isinstance(legacy, str):
+                erosion_elevation = legacy
+        if erosion_elevation is not None:
+            elevation_label = EROSION_ELEVATION_TEXT.format(h=erosion_elevation)
+            label.append(f"\n\n{elevation_label} м {config.ALTITUDE_SYSTEM}")
+
         if references:
             self._draw_level_references(references, insert_water_levels_label)
 
@@ -2062,9 +2100,12 @@ class GraphProfile(Graph):
 
         # Нижняя граница
         self.bottom_limit = np.ceil(min_y) - y_step
-        if self.morfostvor.erosion_limit:
-            self.bottom_limit = np.ceil(self.morfostvor.erosion_limit) - y_step
-            while (self.morfostvor.erosion_limit - self.bottom_limit) < (y_step / 3):
+        erosion_limit = self.scour_elevation
+        if erosion_limit is None:
+            erosion_limit = self.morfostvor.erosion_limit or None
+        if erosion_limit is not None:
+            self.bottom_limit = np.ceil(erosion_limit) - y_step
+            while (erosion_limit - self.bottom_limit) < (y_step / 3):
                 self.bottom_limit -= y_step
         else:
             self.bottom_limit = np.ceil(min_y) - y_step

@@ -9,6 +9,7 @@ p = Path(__file__).parents[1].absolute()
 
 sys.path.append(str(p.absolute()))
 from hydraulic import lib
+from hydraulic.longitudinal import water_surface_slopes
 
 
 # Тесты для функции poly_area
@@ -209,3 +210,24 @@ def test_rmdir(temp_dir):
 
     # Проверяем что директория была удалена
     assert not temp_dir.exists()
+
+
+def test_water_surface_slope_is_a_dimensionless_ratio():
+    slopes = water_surface_slopes({"downstream": (500, 100), "upstream": (0, 101)})
+
+    assert slopes == pytest.approx({"upstream": 0.002, "downstream": 0.002})
+
+
+def test_water_surface_slope_uses_both_neighbours_for_interior_stations():
+    slopes = water_surface_slopes({
+        "third": (400, 96), "first": (0, 100), "fourth": (600, 94), "second": (100, 98),
+    })
+
+    assert slopes == pytest.approx({"first": 0.02, "second": 0.01, "third": 0.008, "fourth": 0.01})
+
+
+def test_water_surface_slope_requires_distinct_distances_and_endpoint_levels():
+    assert water_surface_slopes({"only": (0, 100)}) == {}
+    assert water_surface_slopes({"a": (0, 100), "b": (0, 99), "c": (500, 98)}) == {}
+    slopes = water_surface_slopes({"a": (0, 100), "b": (100, None), "c": (500, 98)})
+    assert slopes == pytest.approx({"b": 0.004})

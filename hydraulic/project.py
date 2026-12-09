@@ -13,6 +13,7 @@ from matplotlib.colors import is_color_like
 from hydraulic import config
 from hydraulic.profile_data import read_excel_profiles, validate_profile_data
 from hydraulic.profile_validation import is_number
+from hydraulic.scour import CHANNEL_PROCESSES
 
 
 FORMAT = "hydraulic-project"
@@ -56,7 +57,53 @@ class Project:
     selected_profile: str | None = None
     longitudinal_profiles: list[str] | None = None
     longitudinal_levels: list[str] | None = None
+    deformations: dict[str, dict] | None = None
     longitudinal_stations: dict[str, float] = field(default_factory=dict)
+    longitudinal_slopes: dict[str, float] = field(default_factory=dict)
+
+
+def _validate_deformations(value: object, profiles: dict) -> dict | None:
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise ValueError("Неверные параметры деформаций в проекте.")
+    for profile_id, parameters in value.items():
+        if profile_id not in profiles or not isinstance(parameters, dict):
+            raise ValueError("Параметры деформаций должны относиться к створу проекта.")
+        for field, item in parameters.items():
+            if field in {"vertical", "left_crest", "right_crest"}:
+                valid = isinstance(item, list) and len(item) == 2 and all(map(is_number, item))
+            elif field in {"survey", "five_percent", "base", "left_retreat", "right_retreat", "maximum_width"}:
+                valid = is_number(item) and (not field.endswith("_retreat") or item >= 0)
+                if field == "maximum_width":
+                    valid = valid and item > 0
+            elif field in {"mountain_slope", "mountain_coefficient", "mountain_turbidity", "mountain_deposits", "mountain_armor", "mountain_discharge", "mountain_water_level"}:
+                valid = is_number(item) and (field == "mountain_water_level" or item >= 0)
+            elif field in {"elastic_bend", "include_dunes", "reduced_survey"}:
+                valid = type(item) is bool
+            elif field == "channel_process":
+                valid = isinstance(item, str) and item in CHANNEL_PROCESSES
+            elif field == "vertical_method":
+                valid = isinstance(item, str) and item in {"vsn", "mountain_1972"}
+            elif field == "mountain_scenario":
+                valid = isinstance(item, str)
+            elif field == "scour_profile":
+                valid = isinstance(item, dict) and all(
+                    process in CHANNEL_PROCESSES and isinstance(text, str) for process, text in item.items()
+                )
+            elif field == "alignment_profiles":
+                valid = isinstance(item, list) and all(isinstance(key, str) and key for key in item)
+            elif field == "alignment_axes":
+                valid = isinstance(item, dict) and all(is_number(axis) for axis in item.values())
+            elif field in {"alignment_seasonal", "alignment_speed", "alignment_years"}:
+                valid = is_number(item) and item >= 0
+            elif field == "alignment_reserve":
+                valid = is_number(item) and item in (1.2, 2)
+            else:
+                valid = False
+            if not valid:
+                raise ValueError(f"Недопустимый параметр деформаций «{field}».")
+    return value
 
 
 def _validate_setting(value, default, name: str, group: str) -> None:
@@ -123,7 +170,9 @@ def dump_project(project: Project) -> bytes:
             "selected_profile": project.selected_profile,
             "longitudinal_profiles": project.longitudinal_profiles,
             "longitudinal_levels": project.longitudinal_levels,
+            "deformations": project.deformations,
             "longitudinal_stations": project.longitudinal_stations,
+            "longitudinal_slopes": project.longitudinal_slopes,
         },
         ensure_ascii=False,
         allow_nan=False,
@@ -182,14 +231,24 @@ def load_project(data: bytes) -> Project:
         longitudinal["longitudinal_profiles"] = [
             key for key in longitudinal["longitudinal_profiles"] if key in profiles
         ]
-    stations = document.get("longitudinal_stations", {})
+    deformations = _validate_deformations(document.get("deformations"), profiles)
+    stations = document.get("longitudinal_stations")
+    if stations is None:
+        stations = {}
     if not isinstance(stations, dict) or any(
         not key or not is_number(distance) or distance < 0 for key, distance in stations.items()
     ):
         raise ValueError("Неверные расстояния створов на продольном профиле.")
+    slopes = document.get("longitudinal_slopes", {})
+    if not isinstance(slopes, dict) or any(
+        not key or not is_number(slope) for key, slope in slopes.items()
+    ):
+        raise ValueError("Неверные уклоны створов на продольном профиле.")
     return Project(
         name, settings, profiles, selected or next(iter(profiles), None),
+        longitudinal_slopes={key: slope for key, slope in slopes.items() if key in profiles},
         longitudinal_stations={key: distance for key, distance in stations.items() if key in profiles},
+        deformations=deformations,
         **longitudinal,
     )
 

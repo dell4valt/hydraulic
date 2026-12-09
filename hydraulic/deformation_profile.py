@@ -1,0 +1,259 @@
+"""Данные о деформациях для интерактивного профиля и отчёта."""
+
+from typing import NamedTuple
+
+import pandas as pd
+
+from hydraulic.longitudinal import station_distance, water_surface_slopes
+from hydraulic.mountain_scour import mountain_depths
+from hydraulic.profile_alignment import lower_envelope
+from hydraulic.profile_data import make_morfostvor
+from hydraulic.profile_validation import is_number
+from hydraulic.scour import (
+    Point,
+    REDUCED_SURVEY_PROCESSES,
+    VERTICAL_PROCESSES,
+    build_scour_line,
+    horizontal_scour_line,
+    join_scour_line_to_bed,
+    parse_scour_profile,
+    retreat_from_widths,
+)
+
+
+CREST_FIELDS = {"Левая": "left_crest", "Правая": "right_crest"}
+
+
+class ScourProfile(NamedTuple):
+    line: list[Point]
+    retreats: tuple[float, float] | None = None
+
+
+def saved_point(points, coordinates):
+    return next((index for index, point in enumerate(points) if list(point) == coordinates), None)
+
+
+def bank_crests(points, borders, parameters):
+    lowest = min(y for _, y in points)
+    bottom = [index for index, (_, y) in enumerate(points) if y == lowest]
+    crests = {}
+    for bank, bottom_index in zip(CREST_FIELDS, (bottom[0], bottom[-1])):
+        override = saved_point(points, parameters.get(CREST_FIELDS[bank]))
+        candidates = [
+            border["point"] for border in borders
+            if border["type"].strip().casefold() == f"бровка {bank.lower()}"
+        ]
+        crests[bank] = override if override is not None else min(
+            candidates, key=lambda index: abs(points[index][0] - points[bottom_index][0]), default=None,
+        )
+    return crests
+
+
+def bank_slope(points, crest, step):
+    end = crest + step
+    while 0 <= end < len(points) and points[end][1] == points[crest][1]:
+        end += step
+    if not 0 <= end < len(points) or points[end][1] >= points[crest][1]:
+        raise ValueError("От каждой бровки в направлении русла должен идти нисходящий склон.")
+    start, end = sorted((crest, end))
+    return points[start], points[end]
+
+
+def automatic_alignment_axis(process, points, crests):
+    if process in VERTICAL_PROCESSES:
+        left, right = crests["Левая"], crests["Правая"]
+        if left is not None and right is not None and points[left][0] < points[right][0]:
+            return (points[left][0] + points[right][0]) / 2
+    return None
+
+
+def _saved_alignment_forecast(profile_id, parameters, profiles):
+    seasonal = parameters.get("alignment_seasonal")
+    selected = [item for item in parameters.get("alignment_profiles", []) if item in profiles and item != profile_id]
+    if seasonal is None or not selected:
+        return []
+    axes = parameters.get("alignment_axes", {})
+    aligned = []
+    for item in [profile_id, *selected]:
+        data = profiles[item]
+        points = data["points"]
+        axis = axes.get(item)
+        if axis is None:
+            crests = bank_crests(points, data.get("situation_borders", []), parameters if item == profile_id else {})
+            axis = automatic_alignment_axis(parameters.get("channel_process"), points, crests)
+        origin = 0.0 if axis is None else axis
+        aligned.append([(x - origin, y) for x, y in points])
+    project_axis = profiles[profile_id]["points"][0][0] - aligned[0][0][0]
+    return [(x + project_axis, y - seasonal) for x, y in lower_envelope(aligned)]
+
+
+def _five_percent_mask(probabilities):
+    labels = probabilities.astype(str).str.strip().str.rstrip("%").str.replace(",", ".", regex=False)
+    return pd.to_numeric(labels, errors="coerce").eq(5)
+
+
+def five_percent_elevation(levels):
+    five_percent = pd.to_numeric(levels.loc[_five_percent_mask(levels["P"]), "H"], errors="coerce")
+    candidates = five_percent[five_percent.map(is_number)].unique()
+    return float(candidates[0]) if len(candidates) == 1 else None
+
+
+def calculate_five_percent_elevation(source):
+    probabilities = pd.DataFrame(source["probability"], columns=["P", "Q"])
+    discharges = probabilities.loc[_five_percent_mask(probabilities["P"]), "Q"].unique()
+    if len(discharges) == 0:
+        raise ValueError("Добавьте расход 5%-ной обеспеченности в исходные данные створа или введите отметку вручную.")
+    if len(discharges) > 1:
+        raise ValueError("В створе задано несколько разных расходов 5%-ной обеспеченности. Уточните расход или введите отметку вручную.")
+    discharge = float(discharges[0])
+    if discharge == 0:
+        return min(y for _, y in source["points"])
+    profile = make_morfostvor({**source, "probability": [[5, discharge]], "design_water_level_index": 0})
+    profile.calculate(levels_only=True)
+    elevation = five_percent_elevation(profile.levels_result)
+    if elevation is None:
+        raise ValueError("Гидравлический расчёт не вернул отметку для расхода 5%-ной обеспеченности.")
+    return elevation
+
+
+def dune_deformation(bed, surveyed, water):
+    if not all(map(is_number, (bed, surveyed, water))) or not bed <= surveyed <= water:
+        return None
+    return 0.1 * 1.3 * (water - surveyed)
+
+
+def mountain_profile_slope(profile_id, water_level, profiles, longitudinal):
+    manual_slopes = longitudinal.get("slopes", {})
+    if profile_id in manual_slopes:
+        return manual_slopes[profile_id]
+    selection = longitudinal.get("profiles", profiles)
+    if profile_id not in selection:
+        return None
+
+    observations = {}
+    for key in selection:
+        if key not in profiles:
+            continue
+        source = profiles[key]
+        distance = station_distance(key, source, longitudinal.get("stations", {}))
+        if distance is not None:
+            elevation = water_level if key == profile_id else make_morfostvor(source).longitudinal_water_elevation
+            observations[key] = (distance, elevation)
+    return water_surface_slopes(observations).get(profile_id)
+
+
+def armor_diameter(armor, deposits, turbidity):
+    if armor is None and deposits is not None and turbidity is not None and 500 <= turbidity <= 10_000:
+        return 1.8 * deposits
+    return armor
+
+
+def mountain_scenarios(levels):
+    for probability, discharge, elevation in levels[["P", "Q", "H"]].itertuples(index=False, name=None):
+        if is_number(discharge) and discharge > 0 and is_number(elevation):
+            label = f"{probability} · Q={discharge:g} м³/с · уровень"
+            yield f"{label} {elevation:g} м", f"{label} {elevation:.2f} м", discharge, elevation
+
+
+def mountain_forecast(discharge, elevation, slope, turbidity, armor, coefficient):
+    selected, depth, maximum = mountain_depths(discharge, slope, turbidity, armor, coefficient=coefficient)
+    return selected, depth, maximum, elevation - maximum
+
+
+def _mountain_base(profile_id, calculated, parameters, profiles, longitudinal, lowest_bed):
+    slope = parameters.get("mountain_slope")
+    if slope is None:
+        slope = mountain_profile_slope(
+            profile_id, calculated.longitudinal_water_elevation, profiles, longitudinal,
+        )
+    if slope is None or slope <= 0:
+        return None
+
+    turbidity = parameters.get("mountain_turbidity")
+    armor = armor_diameter(parameters.get("mountain_armor"), parameters.get("mountain_deposits"), turbidity)
+    coefficient = parameters.get("mountain_coefficient")
+    if coefficient is None and (turbidity is None or armor is None):
+        return None
+
+    forecasts = {}
+    for key, _, discharge, elevation in mountain_scenarios(calculated.levels_result):
+        try:
+            _, _, _, forecast = mountain_forecast(
+                discharge, elevation, slope, turbidity / 1000 if turbidity is not None else None,
+                armor / 1000 if armor is not None else None, coefficient,
+            )
+        except ValueError:
+            continue
+        forecasts[key] = forecast
+    if not forecasts:
+        return None
+    selected = forecasts.get(parameters.get("mountain_scenario"), min(forecasts.values()))
+    return min(lowest_bed, selected)
+
+
+def profile_scour(profile_id, calculated, parameters, profiles, longitudinal) -> ScourProfile:
+    """Восстанавливает линию размыва и отступления бровок для отчёта."""
+    if not parameters:
+        return ScourProfile([])
+    source = profiles[profile_id]
+    points = source["points"]
+    process = parameters.get("channel_process")
+    reduced_survey = process in REDUCED_SURVEY_PROCESSES and parameters.get("reduced_survey")
+    use_scheme = process in (None, "free_meandering") or reduced_survey
+    mountain = parameters.get("vertical_method") == "mountain_1972"
+    try:
+        if not use_scheme:
+            text = parameters.get("scour_profile", {}).get(process)
+            if text:
+                return ScourProfile(join_scour_line_to_bed(parse_scour_profile(text), points))
+            if process in VERTICAL_PROCESSES and not mountain:
+                aligned = _saved_alignment_forecast(profile_id, parameters, profiles)
+                if aligned:
+                    return ScourProfile(aligned)
+
+        lowest_bed = min(y for _, y in points)
+        if mountain:
+            base = _mountain_base(profile_id, calculated, parameters, profiles, longitudinal, lowest_bed)
+        else:
+            base = parameters.get("base")
+            if base is None and use_scheme:
+                aligned = _saved_alignment_forecast(profile_id, parameters, profiles)
+                base = min((y for _, y in aligned), default=None)
+            if base is None or base > lowest_bed:
+                return ScourProfile([])
+            if use_scheme and parameters.get("include_dunes", True):
+                vertical = saved_point(points, parameters.get("vertical"))
+                bed = points[vertical][1] if vertical is not None else lowest_bed
+                surveyed = parameters.get("survey", calculated.longitudinal_water_elevation)
+                water = parameters.get("five_percent", five_percent_elevation(calculated.levels_result))
+                deformation = dune_deformation(bed, surveyed, water)
+                if deformation is None:
+                    return ScourProfile([])
+                base -= deformation
+        if base is None or base > lowest_bed:
+            return ScourProfile([])
+
+        horizontal = ScourProfile(horizontal_scour_line(points, base))
+        if not use_scheme:
+            return horizontal
+        left, right = bank_crests(points, source.get("situation_borders", []), parameters).values()
+        if left is None or right is None:
+            return horizontal
+        if reduced_survey and process in VERTICAL_PROCESSES:
+            maximum_width = parameters.get("maximum_width")
+            if maximum_width is None:
+                return horizontal
+            retreat = retreat_from_widths(maximum_width, points[right][0] - points[left][0])
+            retreats = (retreat, retreat)
+        else:
+            retreats = (parameters.get("left_retreat"), parameters.get("right_retreat"))
+            if None in retreats:
+                return horizontal
+        line = build_scour_line(
+            bank_slope(points, left, 1), bank_slope(points, right, -1), *retreats, lowest_bed, base,
+            elastic_bend=parameters.get("elastic_bend", True), bed_profile=points,
+        )
+        return ScourProfile(line, retreats)
+    except ValueError:
+        # Незаполненная или некорректная схема не мешает выпуску гидравлического отчёта.
+        return ScourProfile([])

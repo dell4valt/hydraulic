@@ -22,7 +22,12 @@ from hydraulic import config
 from hydraulic.lib import get_pk, rmdir, text_sanitize
 
 
-def generate_morfostvor_report(morfostvor, out_filename, rewrite=False):
+def _insert_profile_figure(report, profile, title, scour_line):
+    with profile.with_scour_line(scour_line) as figure:
+        report.insert_mpl_figure(figure, width=16, title=title)
+
+
+def generate_morfostvor_report(morfostvor, out_filename, rewrite=False, *, scour_line=(), bank_retreats=None):
     """Процедура создает отчет по заданному морфоствору и сохраняет
     его в указанный .docx файл.
 
@@ -32,6 +37,7 @@ def generate_morfostvor_report(morfostvor, out_filename, rewrite=False):
         на конце должно быть указание расширения .docx
         rewrite (bool, optional): Параметр позволяет включить перезапись файла отчета,
         если выключен то отчет будет добавлен в конец документа. Defaults to False.
+        bank_retreats: Прежний аргумент, сохранённый для совместимости вызовов.
     """
     print("\n\nФормируем doc файл: ")
 
@@ -72,7 +78,7 @@ def generate_morfostvor_report(morfostvor, out_filename, rewrite=False):
 
     # Добавляем изображения профиля и гидравлической кривой
     print("    — Вставляем графику (профиль)... ", end="")
-    report.insert_mpl_figure(morfostvor.fig_profile.fig, width=16, title=profile_title)
+    _insert_profile_figure(report, morfostvor.fig_profile, profile_title, scour_line)
     print("успешно!")
 
     # Dictionary of curve configurations with their properties
