@@ -1,7 +1,7 @@
 """Геометрия прогнозируемого профиля размыва по рис. 9 ВСН 163-83."""
 
 import re
-from math import isfinite
+from math import isfinite, radians, tan
 
 
 Point = tuple[float, float]
@@ -77,6 +77,32 @@ def _intersection_parameters(start: Point, end: Point, ground_start: Point, grou
         return []
     axis = 0 if abs(direction[0]) >= abs(direction[1]) else 1
     return [offset[axis] / direction[axis], (offset[axis] + ground[axis]) / direction[axis]]
+
+
+def bounded_scour_line(points, elevation, start, end, left_angle=None, right_angle=None):
+    """Горизонталь между заданными пикетами и откосы до пересечения с землёй."""
+    if not start < end:
+        raise ValueError("Левая граница ППР должна быть раньше правой по пикетажу.")
+    toes = [(start, elevation), (end, elevation)]
+    ends = toes.copy()
+    for index, direction, angle in ((0, -1, left_angle), (1, 1, right_angle)):
+        if angle is None:
+            continue
+        if not 0 < angle <= 90:
+            raise ValueError("Угол откоса к горизонту должен быть больше 0° и не больше 90°.")
+        x, y = toes[index]
+        dx, dy = (0, 1) if angle == 90 else (direction, tan(radians(angle)))
+        hit = min((
+            distance for left, right in zip(points, points[1:])
+            for distance in _intersection_parameters((x, y), (x + dx, y + dy), left, right)
+            if distance >= 0
+        ), default=None)
+        if hit is None:
+            side = "Левый" if index == 0 else "Правый"
+            raise ValueError(f"{side} откос не пересекает линию земли в границах съёмки.")
+        ends[index] = (x + dx * hit, y + dy * hit)
+    vertices = [ends[0], *toes, ends[1]]
+    return [point for i, point in enumerate(vertices) if i == 0 or point != vertices[i - 1]]
 
 
 def join_scour_line_to_bed(

@@ -12,11 +12,15 @@ from hydraulic.deformation_profile import (
     bank_crests,
     bank_slope,
     calculate_five_percent_elevation,
+    effective_reach_parameters,
     dune_deformation,
     five_percent_elevation,
     mountain_forecast,
     mountain_profile_slope,
     mountain_scenarios,
+    reach_minimum_line,
+    reach_minimum_ppr,
+    reach_survey_parameters,
     saved_point,
 )
 from hydraulic.profile_data import make_morfostvor
@@ -581,8 +585,85 @@ def render_profile_alignment(process) -> list:
         return [(x + project_axis, y) for x, y in forecast]
 
 
+def render_reach_minimum(results, surveyed_level, water_level):
+    profiles = state["project_profiles"]
+    options = [item for item in profiles if item != profile_id]
+    selection_key = f"{key}_reach_profiles"
+    st.multiselect(
+        "Створы для подбора параметров участка", options,
+        default=[item for item in parameters.get("reach_profiles", options) if item in options],
+        format_func=lambda item: " · ".join(filter(None, (profiles[item]["title"], profiles[item].get("date")))),
+        key=selection_key, on_change=save_parameter, args=("reach_profiles", selection_key),
+        help="Выберите только промерные створы рассматриваемого участка. Текущий проектный створ в подбор не входит.",
+    )
+    automatic = reach_survey_parameters(profile_id, parameters, profiles)
+    for field, label, help_text in (
+        ("reach_bottom", "Наинизшая отметка дна на участке, м", "Минимум по выбранным створам."),
+        ("reach_water", "Урез на участке у наинизшей точки дна, м", "Урез в точке найденного минимума. При отсутствии максимальной глубины может использоваться для оценки глубины у минимума."),
+        ("reach_depth", "Максимальная глубина на участке, м", "Максимум глубин по выбранным створам с известным урезом."),
+    ):
+        suggestion = automatic.get(field)
+        placeholder = (
+            f"{suggestion[0]:.2f} · {profiles[suggestion[1]]['title']}" if suggestion is not None else "Введите значение"
+        )
+        number_parameter(field, label, format="%.2f", placeholder=placeholder, help=help_text + " Очистите ручное значение для автоподстановки.",
+                         **({"min_value": 0.0} if field == "reach_depth" else {}))
+    number_parameter(
+        "reach_dune_coefficient", "Коэффициент высоты гряд", min_value=0.0, format="%.3f",
+        placeholder="0.130 по умолчанию", help="Задайте коэффициент по принятому обоснованию расчёта. Значение по умолчанию можно заменить.",
+    )
+    number_parameter(
+        "reach_survey_error", "Погрешность русловых промеров, м", min_value=0.0, format="%.3f",
+        placeholder="0.020 по умолчанию", help="Уточните погрешность по материалам русловой съёмки.",
+    )
+    try:
+        forecast = reach_minimum_ppr(effective_reach_parameters(parameters, automatic), surveyed_level, water_level)
+    except ValueError as exc:
+        st.warning(str(exc))
+        return None
+    if forecast is None:
+        st.caption("Укажите минимум дна, глубину участка или урез у минимума, а также оба уровня воды в створе.")
+        return None
+    elevation, height, deformation, error = forecast
+    results.dataframe(pd.DataFrame({
+        "Показатель": ["Высота гряд", "Дополнительная деформация от гряд", "Погрешность промеров", "Отметка ППР"],
+        "Значение, м": [height, deformation, error, elevation],
+    }), hide_index=True, column_config={"Значение, м": st.column_config.NumberColumn(format="%.3f")})
+    results.metric("Отметка ППР", f"{elevation:.2f} м")
+    return elevation
+
+
+def render_reach_line(elevation, results):
+    st.caption("Задайте пикетаж границ горизонтали или рассчитайте их по отступлению от бровок. При пустых полях горизонталь проходит по всей ширине съёмки.")
+    left, right = st.columns(2)
+    for column, field, side in ((left, "left", "Левая"), (right, "right", "Правая")):
+        with column:
+            number_parameter(f"reach_{field}_limit", f"{side} граница горизонтали, м", format="%.3f")
+    with st.expander("Отступление берегов и откосы"):
+        number_parameter("reach_years", "Срок прогноза, лет", min_value=0.0)
+        left, right = st.columns(2)
+        for column, field, side in ((left, "left", "левого"), (right, "right", "правого")):
+            with column:
+                number_parameter(f"reach_{field}_rate", f"Скорость отступления {side} берега, м/год", min_value=0.0)
+                number_parameter(f"reach_{field}_angle", f"Угол {side} откоса к горизонту, °", min_value=0.01, max_value=90.0)
+    if elevation is None:
+        return []
+    try:
+        forecast = reach_minimum_line(source, parameters, elevation)
+    except ValueError as exc:
+        st.warning(str(exc))
+        return []
+    if forecast.retreats is not None:
+        left_retreat, right_retreat = forecast.retreats
+        results.caption(f"Отступление берегов: левый {left_retreat:.2f} м, правый {right_retreat:.2f} м.")
+    return forecast.line
+
+
 with st.sidebar:
-    methods = {"vsn": "ВСН 163-83", "mountain_1972": "Устойчивые аллювиальные русла горных рек, 1972"}
+    methods = {
+        "vsn": "ВСН 163-83", "mountain_1972": "Устойчивые аллювиальные русла горных рек, 1972",
+        "reach_minimum": "По минимуму дна на участке",
+    }
     method_key = f"{key}_vertical_method"
     vertical_method = st.selectbox(
         "Методика расчёта вертикальных деформаций", list(methods),
@@ -591,6 +672,7 @@ with st.sidebar:
         on_change=save_parameter, args=("vertical_method", method_key),
     )
     mountain_method = vertical_method == "mountain_1972"
+    reach_method = vertical_method == "reach_minimum"
     process_key = f"{key}_channel_process"
     processes = [None, *CHANNEL_PROCESSES]
     process = st.selectbox(
@@ -599,7 +681,7 @@ with st.sidebar:
         key=process_key, on_change=save_parameter, args=("channel_process", process_key),
     )
     reduced_survey = False
-    if process in REDUCED_SURVEY_PROCESSES:
+    if process in REDUCED_SURVEY_PROCESSES and not reach_method:
         reduced_key = f"{key}_reduced_survey"
         reduced_survey = st.checkbox(
             "Сокращённый объём изысканий", value=parameters.get("reduced_survey", False),
@@ -608,7 +690,7 @@ with st.sidebar:
         )
 
 chart = st.container()
-aligned_forecast = render_profile_alignment(process) if not mountain_method else []
+aligned_forecast = render_profile_alignment(process) if vertical_method == "vsn" else []
 aligned_minimum = min((y for _, y in aligned_forecast), default=None)
 if aligned_minimum is not None and aligned_minimum > lowest_bed:
     aligned_minimum = None
@@ -624,10 +706,10 @@ vertical_anchor = None
 water_level = None
 with inputs_column.container(border=True):
     st.subheader("Исходные данные")
-    use_scheme = process in (None, "free_meandering") or reduced_survey
+    use_scheme = not reach_method and (process in (None, "free_meandering") or reduced_survey)
     width_retreat = reduced_survey and process in VERTICAL_PROCESSES
     active_mode = state.get(crest_mode_key)
-    if (active_mode == "vertical" and mountain_method) or (active_mode in crest_fields and not use_scheme):
+    if (active_mode == "vertical" and vertical_method != "vsn") or (active_mode in crest_fields and not (use_scheme or reach_method)):
         state.pop(crest_mode_key, None)
     if mountain_method:
         base = render_mountain_method(results, scour_case)
@@ -644,7 +726,7 @@ with inputs_column.container(border=True):
             help="Введите другую отметку для текущего расчёта. Очистите поле, чтобы снова использовать отметку из створа.",
         )
         surveyed_level = survey_override if survey_override is not None else profile_water_level
-        vertical_anchor = {"x": x, "y": bed}
+        vertical_anchor = {"x": x, "y": bed} if not reach_method else None
         st.markdown(
             "Дополнительная деформация дна от переформирования гряд · "
             "[ВСН 163-83, п. 9.13, формула (27)](https://www.docload.ru/Basesdoc/2/2867/index.htm)"
@@ -670,7 +752,7 @@ with inputs_column.container(border=True):
         if manual_level is None and auto_level_error:
             st.info(f"Автоматическая отметка 5% недоступна. {auto_level_error}")
         water_level = manual_level if manual_level is not None else calculated_level
-        base = number_parameter(
+        base = render_reach_minimum(results, surveyed_level, water_level) if reach_method else number_parameter(
             "base",
             "Наинизшая отметка глубинного размыва до учёта гряд, м",
             format="%.2f",
@@ -680,7 +762,7 @@ with inputs_column.container(border=True):
         if use_scheme and base is None:
             base = aligned_minimum
         adjusted = None
-        if surveyed_level is not None and water_level is not None:
+        if not reach_method and surveyed_level is not None and water_level is not None:
             if not all(isfinite(level) for level in (surveyed_level, water_level)):
                 st.warning("Введите конечные значения отметок воды.")
             elif not bed <= surveyed_level <= water_level:
@@ -697,7 +779,9 @@ with inputs_column.container(border=True):
 with scour_parameters:
     scour_line = []
     bed_profile = [tuple(source["points"][index]) for index in valid_indices]
-    if not use_scheme:
+    if reach_method:
+        scour_line = render_reach_line(base, results)
+    elif not use_scheme:
         if process in VERTICAL_PROCESSES:
             st.caption("Учитываются высотные деформации дна. Можно использовать совмещённые поперечники или вставить координаты готового профиля.")
             reference = "пп. 9.2–9.7 и рис. 8"
@@ -813,7 +897,7 @@ with chart:
     point_mode = state.get(crest_mode_key)
     if use_scheme or not mountain_method:
         with st.container(horizontal=True, gap="medium"):
-            for bank, side in (("Левая", "левой"), ("Правая", "правой")) if use_scheme else ():
+            for bank, side in (("Левая", "левой"), ("Правая", "правой")) if use_scheme or reach_method else ():
                 field = crest_fields[bank]
                 render_crest_control(
                     key=f"{key}_{field}_actions", label=f"Выбрать точку {side} бровки",
@@ -821,16 +905,16 @@ with chart:
                     active=point_mode == bank, can_reset=field in parameters,
                     on_change=change_crest_action, args=(bank,),
                 )
-            if not mountain_method:
+            if vertical_method == "vsn":
                 render_crest_control(
                     key=f"{key}_vertical_pick", label="Выбрать расчётную вертикаль",
                     active=point_mode == "vertical", on_change=change_crest_action, args=("vertical",),
                     edit_icon=True,
                 )
         captions = []
-        if not mountain_method:
+        if vertical_method == "vsn":
             captions.append(f"Расчётная вертикаль — точка {index + 1}, пикетаж {x:g} м, отметка дна {bed:.2f} м")
-        for bank, crest in crests.items() if use_scheme else ():
+        for bank, crest in crests.items() if use_scheme or reach_method else ():
             if crest is not None:
                 origin = "выбрана вручную" if saved_point(source["points"], parameters.get(crest_fields[bank])) is not None else "из створа"
                 captions.append(f"{bank} бровка — точка {crest + 1}, пикетаж {points[crest]['x']:g} м ({origin})")
@@ -866,8 +950,31 @@ if scour_line:
 
 
 with st.expander("Методика расчёта"):
-    if mountain_method:
+    if reach_method:
+        st.latex(r"Z_{\min,\mathrm{ППР}} = Z_{\min,\mathrm{уч}} - k_h H_{\max,\mathrm{уч}} - 0{,}1 \cdot 1{,}3(H_{5\%} - H_\mathrm{съёмки}) - \delta")
+        st.markdown(
+            "1. **Выберите створы участка.** Для рек шириной менее 50 м при сокращённом объёме изысканий п. 9.4 "
+            "ВСН 163-83 предусматривает определение максимальной глубины по продольному профилю в пределах рассматриваемой "
+            "макроформы. В приложении выборка поперечников даёт оценку по имеющимся промерам. При наличии более полных "
+            "данных продольного профиля введите уточнённые значения вручную.\n"
+            r"2. **Проверьте исходные отметки.** $Z_{\min,\mathrm{уч}}$ — наименьшая отметка дна по выбранным створам. "
+            r"Урез у минимума берётся из того же поперечника. $H_{\max,\mathrm{уч}}$ — наибольшая разность между "
+            "урезом и дном среди промеров с известным урезом. Она может быть получена в другом створе. "
+            "Если максимальная глубина не определилась, используется разность заданного уреза у минимума и отметки минимума. "
+            "Ручной ввод каждого параметра имеет приоритет.\n"
+            r"3. **Уточните поправки.** $k_h H_{\max,\mathrm{уч}}$ — расчётная высота гряд, $\delta$ — погрешность промеров. "
+            r"Коэффициент $k_h$ и погрешность обосновывают для участка. Значения 0,13 и 0,02 м — редактируемые "
+            "настройки метода. Формула (27) ВСН 163-83 задаёт дополнительную деформацию от переформирования гряд. "
+            "Для неё используют уровни на дату съёмки и 5%-ной обеспеченности в проектном створе на одной расчётной вертикали. "
+            "Поправки вычитаются из минимума дна без промежуточного округления.\n"
+            "4. **Задайте границы ППР.** Горизонталь ограничивается введёнными пикетами или бровками с отступлениями, "
+            "полученными умножением заданных скоростей на срок прогноза. Указанные углы задают откосы до пересечения "
+            "с линией земли. При пустых полях границ горизонталь проходит между крайними пикетами съёмки.\n\n"
+            "[ВСН 163-83, пп. 9.3–9.4 и 9.13](https://www.docload.ru/Basesdoc/2/2867/index.htm)"
+        )
+    elif mountain_method:
         render_mountain_references()
     else:
         render_vsn_references()
-    render_scour_line_references(use_scheme, width_retreat)
+    if not reach_method:
+        render_scour_line_references(use_scheme, width_retreat)

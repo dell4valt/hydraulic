@@ -84,14 +84,20 @@ def _validate_deformations(value: object, profiles: dict) -> dict | None:
             elif field == "channel_process":
                 valid = isinstance(item, str) and item in CHANNEL_PROCESSES
             elif field == "vertical_method":
-                valid = isinstance(item, str) and item in {"vsn", "mountain_1972"}
+                valid = isinstance(item, str) and item in {"vsn", "mountain_1972", "reach_minimum"}
+            elif field in {"reach_bottom", "reach_water", "reach_left_limit", "reach_right_limit"}:
+                valid = is_number(item)
+            elif field in {"reach_depth", "reach_dune_coefficient", "reach_survey_error", "reach_left_rate", "reach_right_rate", "reach_years"}:
+                valid = is_number(item) and item >= 0
+            elif field in {"reach_left_angle", "reach_right_angle"}:
+                valid = is_number(item) and 0 < item <= 90
             elif field == "mountain_scenario":
                 valid = isinstance(item, str)
             elif field == "scour_profile":
                 valid = isinstance(item, dict) and all(
                     process in CHANNEL_PROCESSES and isinstance(text, str) for process, text in item.items()
                 )
-            elif field == "alignment_profiles":
+            elif field in {"alignment_profiles", "reach_profiles"}:
                 valid = isinstance(item, list) and all(isinstance(key, str) and key for key in item)
             elif field == "alignment_axes":
                 valid = isinstance(item, dict) and all(is_number(axis) for axis in item.values())
