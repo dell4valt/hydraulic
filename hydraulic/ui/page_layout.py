@@ -1,0 +1,98 @@
+"""Общие элементы навигации и заголовка рабочей области."""
+
+from contextlib import contextmanager
+from contextvars import ContextVar
+
+import streamlit as st
+
+
+_toolbar = ContextVar("page_toolbar")
+
+
+@contextmanager
+def page_toolbar(container):
+    """Передаёт странице место под меню в пределах текущего запуска."""
+    token = _toolbar.set(container)
+    try:
+        yield
+    finally:
+        _toolbar.reset(token)
+
+
+def page_heading(title: str, context: str = ""):
+    with _toolbar.get().container(key="page_heading", horizontal=True, vertical_alignment="center"):
+        with st.container(width="stretch", gap=None):
+            st.title(title, anchor=False)
+            if context:
+                st.text(context)
+        return st.container(horizontal=True, width="content", vertical_alignment="center")
+
+
+def render_layout_style():
+    st.html("""
+    <style>
+    div:has(> .st-key-workspace_header) {
+        position: sticky;
+        top: 0;
+        z-index: 20;
+        background: var(--st-background-color, white);
+        border-bottom: 1px solid #e2e8f0;
+        padding-block: .35rem .65rem;
+    }
+    .st-key-page_heading .stElementContainer:has(h1) { min-height: 2.25rem; }
+    .st-key-page_heading h1 { font-size: 1.75rem; padding: 0; line-height: 1.25; }
+    .st-key-page_heading [data-testid="stText"] {
+        font: inherit; font-size: .875rem; color: #475569;
+        overflow-wrap: anywhere; max-height: 3em; overflow-y: auto;
+    }
+    /* Place the brand beside Streamlit's collapse button. */
+    [data-testid="stSidebarHeader"] { position: relative; z-index: 5; margin-bottom: -2.5rem; pointer-events: none; }
+    [data-testid="stSidebarHeader"] button { pointer-events: auto; }
+    .st-key-brand { padding-inline-end: 2.5rem; }
+    .st-key-project_context [data-testid="stText"] {
+        font-family: inherit; font-style: italic; overflow-wrap: anywhere;
+    }
+    .st-key-page_heading p, .st-key-project_context p { overflow-wrap: anywhere; }
+    .stMainBlockContainer:has(.st-key-profile_editor, .st-key-profile_empty) {
+        padding-inline: clamp(1rem, 3vw, 2rem);
+    }
+    .st-key-profile_editor h3 { font-size: 1.3125rem; padding-top: .5rem; }
+    .st-key-profile_editor :is(input, table) { font-variant-numeric: tabular-nums; }
+    .st-key-profile_editor [data-testid="stWidgetLabel"] p { font-size: .875rem; }
+    .st-key-profile_editor :is(input, button, [tabindex], [id]) { scroll-margin-top: 10rem; }
+    .st-key-brand p { font-size: 1.25rem; font-weight: 650; color: #2563eb; }
+    .st-key-delete_profile button { color: #b91c1c; }
+    .st-key-profile_switch { flex-wrap: nowrap; }
+    .st-key-profile_switch [data-testid="stSelectbox"] { min-width: 0; }
+    @media (min-height: 680px) {
+        div:has(> .st-key-project_context) {
+            position: sticky; top: 0; z-index: 4;
+            background: var(--st-secondary-background-color, #f8fafc);
+            padding-block: 0 .5rem;
+        }
+    }
+    /* Streamlit adds headerHeight to the main padding when the expand button appears. */
+    .stAppHeader:has([data-testid="stExpandSidebarButton"]) ~ .stMain .stMainBlockContainer {
+        padding-top: .5rem;
+    }
+    .stAppHeader:has([data-testid="stExpandSidebarButton"]) {
+        background: transparent;
+        pointer-events: none;
+    }
+    .stAppHeader:has([data-testid="stExpandSidebarButton"]) [data-testid="stToolbar"] {
+        pointer-events: none;
+    }
+    .stAppHeader button { pointer-events: auto; }
+    .stAppHeader:has([data-testid="stExpandSidebarButton"]) ~ .stMain .st-key-page_menu {
+        padding-inline-start: 3rem;
+        min-height: 2.5rem;
+    }
+    @media (max-width: 768px) {
+        .st-key-page_menu { gap: .125rem; }
+    }
+    @media (max-width: 768px), (max-height: 500px) {
+        .st-key-workspace_header { max-height: 40dvh; overflow-y: auto; }
+        .st-key-profile_editor :is(input, button, [tabindex], [id]) { scroll-margin-top: calc(41dvh + 4rem); }
+    }
+    </style>
+    """)

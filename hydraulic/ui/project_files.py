@@ -1,6 +1,7 @@
 """Действия с проектом, запрошенные браузерным меню."""
 
 from copy import deepcopy
+from functools import partial
 
 import streamlit as st
 from pathvalidate import sanitize_filename
@@ -21,13 +22,47 @@ def _receive_menu_request() -> None:
     st.session_state["project_menu_request"] = st.session_state["project_menu"].get("request")
 
 
-def process_project_menu() -> dict | None:
+def _resume_project_request(request):
+    st.session_state["confirmed_project_request"] = request
+    st.rerun()
+
+
+def _cancel_replacement():
+    st.session_state.pop("pending_replacement", None)
+
+
+@st.dialog("Заменить текущий проект?", on_dismiss=_cancel_replacement)
+def _confirm_replacement():
+    st.write("В проекте изменены створы. Чтобы сохранить их в файл, отмените переход и выберите «Проект → Сохранить».")
+    controls = st.container(horizontal=True)
+    if controls.button("Отмена", key="cancel_replacement"):
+        _cancel_replacement()
+        st.rerun()
+    if controls.button("Заменить без сохранения"):
+        request = st.session_state.pop("pending_replacement")
+        st.session_state["replacement_approved"] = True
+        _resume_project_request(request)
+
+
+def process_project_menu(*, guard_edits=False) -> dict | None:
     state = st.session_state
-    request = state.pop("project_menu_request", None)
+    request = state.pop("confirmed_project_request", None)
+    if request is None:
+        request = state.pop("project_menu_request", None)
+        if guard_edits and isinstance(request, dict) and request.get("action") in ("create", "open", "settings"):
+            state["profile_leave_action"] = partial(_resume_project_request, request)
+            return None
+    if "pending_replacement" in state:
+        _confirm_replacement()
+        return None
     if not isinstance(request, dict):
         return None
 
     action = request.get("action")
+    if action in ("create", "open") and not state.pop("replacement_approved", False) and state.get("profile_project_changed"):
+        state["pending_replacement"] = request
+        _confirm_replacement()
+        return None
     if action == "create":
         _create_project()
     elif action == "settings":
@@ -61,7 +96,11 @@ def process_project_menu() -> dict | None:
                 key: distance for key, distance in longitudinal.get("stations", {}).items() if key in profiles
             },
         )
+        state["profile_export_id"] = request["id"]
         return {"id": request["id"], "filename": _project_filename(), "text": dump_project(project).decode("utf-8")}
+    elif action == "exported" and request.get("id") and request["id"] == state.get("profile_export_id"):
+        state.pop("profile_export_id", None)
+        state.pop("profile_project_changed", None)
     elif action == "error" and isinstance(request.get("message"), str):
         st.error(request["message"])
     return None

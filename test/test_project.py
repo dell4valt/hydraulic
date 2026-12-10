@@ -272,16 +272,16 @@ def test_profile_selects_one_design_water_level_in_probability_table():
     app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
     app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
     click(app, "Новый створ")
-    assert any(button.label == "Сохранить створ" for button in app.sidebar.button)
+    assert any(button.label == "Сохранить створ" for button in app.main.button)
     edit_profile_table(app, "probability", added_rows=[
         {"label": "0,5", "flow": 1.5}, {"label": "Паводок", "flow": 3},
     ], save=True)
     assert not app.error
     profile_id = app.session_state["active_profile_id"]
-    assert next(button for button in app.sidebar.button if button.label == "Сохранить створ").proto.disabled
+    assert next(button for button in app.main.button if button.label == "Сохранить створ").proto.disabled
     next(field for field in app.text_input if field.label == "Название створа").set_value("Другой створ")
     edit_profile_table(app, "probability", edited_rows={1: {"ruvv": True}})
-    assert not next(button for button in app.sidebar.button if button.label == "Сохранить створ").proto.disabled
+    assert not next(button for button in app.main.button if button.label == "Сохранить створ").proto.disabled
     table = next(frame for frame in app.dataframe if frame.proto.id.endswith("_probability"))
     assert list(table.value.columns) == ["label", "flow", "ruvv"]
     assert table.value["ruvv"].tolist() == [False, True, False]
@@ -943,13 +943,13 @@ def test_project_restores_native_profiles_and_settings_without_excel():
     app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
     assert not app.exception
     assert not app.file_uploader
-    assert app.sidebar.caption[0].value == "Новый проект"
+    assert app.sidebar.text[0].value == "Новый проект"
     project_action(app, "create")
     assert app.session_state["project_name"] == "Новый проект"
     assert "project_dialog" not in app.session_state
     assert app.title[0].value == "Проект"
     assert app.tabs[1].label == "Настройки расчёта и оформления"
-    assert app.sidebar.caption[0].value == "Новый проект"
+    assert app.sidebar.text[0].value == "Новый проект"
     assert app.file_uploader(key="project_page_excel_import_1")
     assert app.file_uploader(key="project_page_profile_json_upload_1")
     app.text_input(key="project_page_name_input").set_value("Проект реки").run()
@@ -975,6 +975,8 @@ def test_project_restores_native_profiles_and_settings_without_excel():
 
     assert not app.file_uploader
     project_action(app, "settings")
+    assert app.get("dialog")
+    click(app, "Продолжить без сохранения")
     app.file_uploader(key="excel_import_1").upload("Створы.xlsx", workbook, WORKBOOK_MIME).run()
     click(app, "Добавить створы из Excel")
     assert not app.error
@@ -1081,7 +1083,8 @@ def test_project_restores_native_profiles_and_settings_without_excel():
 
     reopened.switch_page("hydraulic/ui/app_pages/settings.py").run()
     assert not reopened.exception
-    assert reopened.sidebar.selectbox(key="profile_select").value == manual_id
+    assert not reopened.sidebar.selectbox
+    assert reopened.session_state["active_profile_id"] == manual_id
     assert reopened.text_input(key="cfg_ALTITUDE_SYSTEM").value == "БС77"
     assert reopened.color_picker(key="cfg_COLOR_water_line").value == "#123456"
     assert config.ALTITUDE_SYSTEM != "БС77"
@@ -1127,3 +1130,60 @@ def test_legacy_excel_project_migrates_to_native_profiles():
 def test_load_project_rejects_invalid_documents(data):
     with pytest.raises(ValueError):
         load_project(data)
+
+
+def test_profile_copy_switch_and_delete():
+    app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
+    click(app, "Створ")
+    click(app, "Новый створ")
+    click(app, "Сохранить створ")
+    original = app.session_state["active_profile_id"]
+    assert app.sidebar.button(key="profile_select_-1").disabled
+    click(app, "Дублировать створ")
+    assert len(app.session_state["project_profiles"]) == 1
+    click(app, "Сохранить створ")
+    duplicate = app.session_state["active_profile_id"]
+    assert duplicate != original
+    assert app.session_state["project_profiles"][duplicate]["title"] == "Новый створ (копия)"
+    assert app.sidebar.button(key="profile_select_1").disabled
+
+    def title():
+        return next(field for field in app.text_input if field.label == "Название створа")
+
+    title().set_value("Копия")
+    click(app, "‹")
+    click(app, "Отмена")
+    assert title().value == "Копия"
+    assert app.session_state["active_profile_id"] == duplicate
+    app.selectbox(key="profile_select").set_value(original).run()
+    click(app, "Сохранить")
+    assert title().value == "Новый створ"
+    click(app, "›")
+    assert title().value == "Копия"
+    app.session_state["longitudinal_state"] = {
+        "profiles": [original, duplicate], "stations": {duplicate: 1}, "results": {duplicate: 2},
+    }
+    click(app, "Удалить створ")
+    click(app, "Отмена")
+    assert duplicate in app.session_state["project_profiles"]
+    click(app, "Удалить створ")
+    click(app, "Удалить")
+    assert app.session_state["active_profile_id"] == original
+    assert app.session_state["longitudinal_state"] == {"profiles": [original], "stations": {}, "results": {}}
+    click(app, "Удалить створ")
+    click(app, "Удалить")
+    assert not app.session_state["project_profiles"]
+    assert app.session_state["active_profile_id"] is None
+
+
+def test_profile_project_replacement_requires_explicit_discard():
+    app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
+    click(app, "Створ")
+    click(app, "Новый створ")
+    project_action(app, "create")
+    click(app, "Сохранить")
+    click(app, "Отмена")
+    assert len(app.session_state["project_profiles"]) == 1
+    project_action(app, "create")
+    click(app, "Заменить без сохранения")
+    assert not app.session_state["project_profiles"]
