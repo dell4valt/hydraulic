@@ -38,19 +38,21 @@ from hydraulic.scour import (
     retreat_from_widths,
 )
 from hydraulic.ui.profile_preview import render_profile_preview
+from hydraulic.ui.page_layout import page_heading
 from hydraulic.ui.alignment_drag import enable_alignment_drag
 from hydraulic.ui.profile_situation import situation_layers
 from hydraulic.ui.project_ui import profile_calculation_signature
 
 
-st.header("Деформации")
 state = st.session_state
 profile_id = state["active_profile_id"]
 if profile_id is None:
-    st.info("Добавьте створ на странице «Створ».")
+    page_heading("Деформации")
+    st.info("Создайте створ или импортируйте исходные данные на странице «Створ».")
     st.stop()
 
 source = state["project_profiles"][profile_id]
+actions = page_heading("Деформации", source["title"])
 key = f"deformations_{profile_id}"
 parameters = state.setdefault("project_deformations", {}).setdefault(profile_id, {})
 
@@ -62,6 +64,7 @@ valid_indices = [
 if not valid_indices:
     st.info("Укажите пикетаж и отметку точки поперечного профиля.")
     st.stop()
+actions.caption("Расчёт обновляется автоматически")
 lowest_bed = min(points[i]["y"] for i in valid_indices)
 lowest_indices = [i for i in valid_indices if points[i]["y"] == lowest_bed]
 crest_fields = CREST_FIELDS
@@ -660,6 +663,8 @@ def render_reach_line(elevation, results):
 
 
 with st.sidebar:
+    st.divider()
+    st.markdown("**Параметры расчёта**")
     methods = {
         "vsn": "ВСН 163-83", "mountain_1972": "Устойчивые аллювиальные русла горных рек, 1972",
         "reach_minimum": "По минимуму дна на участке",
@@ -695,16 +700,16 @@ aligned_minimum = min((y for _, y in aligned_forecast), default=None)
 if aligned_minimum is not None and aligned_minimum > lowest_bed:
     aligned_minimum = None
 inputs_column, scour_column = st.columns(2, gap="medium")
-scour_inputs = scour_column.container(border=True)
+scour_inputs = scour_column.container(key="deformation_line_inputs")
 scour_inputs.subheader("Линия возможного размыва")
 scour_parameters = scour_inputs.container()
 scour_case = scour_inputs.container()
-results = st.container(border=True)
+results = st.container(key="deformation_results")
 results.subheader("Результаты расчёта")
 survey_override = None
 vertical_anchor = None
 water_level = None
-with inputs_column.container(border=True):
+with inputs_column.container(key="deformation_inputs"):
     st.subheader("Исходные данные")
     use_scheme = not reach_method and (process in (None, "free_meandering") or reduced_survey)
     width_retreat = reduced_survey and process in VERTICAL_PROCESSES
@@ -893,6 +898,7 @@ with scour_parameters:
                 st.warning(str(exc))
 
 with chart:
+    st.subheader("Поперечный профиль")
     has_survey_override = survey_override is not None and isfinite(survey_override)
     point_mode = state.get(crest_mode_key)
     if use_scheme or not mountain_method:
