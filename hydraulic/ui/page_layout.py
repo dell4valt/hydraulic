@@ -85,6 +85,7 @@ def render_layout_style():
     .st-key-brand p { font-size: 1.25rem; font-weight: 650; color: #2563eb; }
     .st-key-delete_profile button { color: #b91c1c; }
     .st-key-profile_switch { flex-wrap: nowrap; }
+    .st-key-profile_switch button kbd { display: none; }
     .st-key-profile_switch [data-testid="stSelectbox"] { min-width: 0; }
     @media (min-height: 680px) {
         div:has(> .st-key-project_context) {

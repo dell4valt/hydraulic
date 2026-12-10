@@ -139,18 +139,18 @@ def render_profile_selector(key="profile_select", *, refresh_page=False, guard_e
     row = st.container(horizontal=True, gap="xsmall", key=f"profile_switch_{key}" if not sidebar else "profile_switch")
     index = ids.index(active) if active in ids else len(ids)
 
-    def arrow(offset, label, help_text):
+    def arrow(offset, label, help_text, shortcut):
         target = index + offset
         enabled = 0 <= target < len(ids)
-        row.button(label, key=f"{key}_{offset}", help=help_text, disabled=not enabled,
+        row.button(label, key=f"{key}_{offset}", help=help_text, disabled=not enabled, shortcut=shortcut,
                    on_click=_request_profile, args=(ids[target] if enabled else None, guard_edits, refresh_page))
 
     if sidebar:
-        arrow(-1, "‹", "Предыдущий створ")
+        arrow(-1, "‹", "Предыдущий створ", "Left")
     row.selectbox("Створ", ids, format_func=labels.__getitem__, index=None, required=True, placeholder="Новый створ",
                   key=key, on_change=select, label_visibility="collapsed" if sidebar else "visible")
     if sidebar:
-        arrow(1, "›", "Следующий створ")
+        arrow(1, "›", "Следующий створ", "Right")
     if refresh_page and state.pop("refresh_profile_page", False):
         st.rerun()
 
