@@ -14,6 +14,7 @@ from hydraulic.profile_data import make_morfostvor, validate_profile_data
 from hydraulic.profile_validation import is_index, is_number, validate_profile_sectors
 from hydraulic.ui.page_layout import page_heading
 from hydraulic.ui.profile_json_links import render_profile_json_links
+from hydraulic.ui.profile_location import select_profile_location
 from hydraulic.ui.profile_point_axis import lock_profile_point_axis
 from hydraulic.ui.profile_point_click import read_profile_click
 from hydraulic.ui.profile_points import delete_profile_points, insert_profile_point, move_profile_point
@@ -689,19 +690,40 @@ def _edit_profile_on_chart(
 
 
 def _edit_profile(data: dict, key: str, initial_manual_waterline: bool) -> dict:
-    title = st.text_input("Название створа", data["title"], key=f"{key}_title")
-    left, right = st.columns(2)
-    with left:
-        coords = st.text_input(
-            "Координаты створа", data["coords"], key=f"{key}_coords",
-            help="Координата середины профиля, в системе координат WGS84. Координаты указываются через запятую",
+    with st.container(gap="xsmall"):
+        title_column, date_column, step_column = st.columns([2, 1, 1], gap="small")
+        with title_column:
+            title = st.text_input("Название створа", data["title"], key=f"{key}_title")
+        with date_column:
+            survey_date = _edit_survey_date(data["date"], f"{key}_date")
+        with step_column:
+            saved_step = data["dh"]
+            whole_step = round(saved_step)
+            dh = st.number_input("Расчётный шаг, см", min_value=1, value=whole_step, step=1, key=f"{key}_dh")
+            if saved_step != whole_step:
+                st.caption(f"Исходный шаг — {saved_step:g} см. При сохранении применяется целое значение из поля.")
+
+        coords_column, waterline_column, mode_column = st.columns(
+            [2, 1, 1], gap="small", vertical_alignment="bottom",
         )
-        survey_date = _edit_survey_date(data["date"], f"{key}_date")
-    with right:
-        waterline_column, mode_column = st.columns(2, vertical_alignment="bottom")
+        with coords_column:
+            coords_key = f"{key}_coords"
+            if pending := st.session_state.pop(f"{coords_key}_pending", None):
+                st.session_state[coords_key] = pending
+            with st.container(key="profile_coordinates", gap=None):
+                coords = st.text_input(
+                    "Координаты створа", data["coords"], key=coords_key,
+                    help="Широта и долгота середины профиля в WGS84 через запятую.",
+                )
+                open_map = st.button(
+                    "Выбрать на карте", icon=":material/location_on:", help="Выбрать на карте",
+                    key=f"{key}_location", type="tertiary",
+                )
+            if open_map:
+                select_profile_location(coords_key, coords)
         with mode_column:
             manual_waterline = st.checkbox(
-                "Использовать ручную отметку", value=initial_manual_waterline, key=f"{key}_manual_waterline",
+                "Ручной урез воды", value=initial_manual_waterline, key=f"{key}_manual_waterline",
                 help="Снимите галочку, чтобы определять урез автоматически по участкам ситуации.",
             )
         with waterline_column:
@@ -709,11 +731,6 @@ def _edit_profile(data: dict, key: str, initial_manual_waterline: bool) -> dict:
                 "Урез воды вручную, м", str(data["waterline"]), key=f"{key}_waterline",
                 disabled=not manual_waterline,
             )
-        saved_step = data["dh"]
-        whole_step = round(saved_step)
-        dh = st.number_input("Расчётный шаг, см", min_value=1, value=whole_step, step=1, key=f"{key}_dh")
-        if saved_step != whole_step:
-            st.caption(f"В исходных данных шаг {saved_step:g} см. При сохранении применяется целое значение из поля.")
 
     preview = st.container()
     st.subheader("Точки и расчётные участки")

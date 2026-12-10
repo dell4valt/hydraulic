@@ -59,6 +59,28 @@ def render_layout_style():
     .st-key-profile_editor h3 { font-size: 1.3125rem; padding-top: .5rem; }
     .st-key-profile_editor :is(input, table) { font-variant-numeric: tabular-nums; }
     .st-key-profile_editor [data-testid="stWidgetLabel"] p { font-size: .875rem; }
+    .st-key-profile_coordinates { position: relative; }
+    .st-key-profile_coordinates [data-baseweb="input"] { padding-inline-end: 2.5rem; }
+    .st-key-profile_coordinates .stElementContainer:has(.stButton) {
+        position: absolute;
+        inset-inline-end: .125rem;
+        bottom: .125rem;
+        width: auto;
+        z-index: 1;
+    }
+    .st-key-profile_coordinates .stButton button {
+        width: 2.25rem;
+        min-height: 2.25rem;
+        padding: 0;
+        color: var(--st-primary-color, #2563eb);
+    }
+    .st-key-profile_coordinates .stButton button [data-testid="stMarkdownContainer"] {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+    }
     .st-key-profile_editor :is(input, button, [tabindex], [id]) { scroll-margin-top: 10rem; }
     .st-key-brand p { font-size: 1.25rem; font-weight: 650; color: #2563eb; }
     .st-key-delete_profile button { color: #b91c1c; }
