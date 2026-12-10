@@ -305,6 +305,7 @@ def test_profile_selects_one_design_water_level_in_probability_table():
 
 def test_profile_json_link_imports_into_empty_project():
     app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
+    assert not app.sidebar.get("bidi_component")
     app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
     links, = app.sidebar.get("bidi_component")
     assert json.loads(links.proto.json)["export"] is None
@@ -327,6 +328,8 @@ def test_profile_json_link_imports_into_empty_project():
     selected = app.session_state["active_profile_id"]
     assert app.session_state["project_profiles"][selected]["title"] == "Из JSON"
     assert not app.sidebar.error
+    links, = app.sidebar.get("bidi_component")
+    assert json.loads(links.proto.json)["export"]["filename"] == "Из JSON.json"
 
 
 def test_page_menu_keeps_the_same_buttons_on_all_pages():

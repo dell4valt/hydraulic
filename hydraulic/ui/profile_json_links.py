@@ -25,7 +25,7 @@ _PROFILE_JSON_LINKS = st.components.v2.component(
   justify-content: center;
   flex-wrap: wrap;
   gap: .15rem .25rem;
-  font-size: .6875rem;
+  font-size: .75rem;
 }
 .profile-json-links.docked {
   position: fixed;

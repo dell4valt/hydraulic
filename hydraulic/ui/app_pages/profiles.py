@@ -687,7 +687,6 @@ def _edit_profile_on_chart(
 
 
 def _edit_profile(data: dict, key: str, initial_manual_waterline: bool) -> dict:
-    st.subheader("Общие данные")
     title = st.text_input("Название створа", data["title"], key=f"{key}_title")
     left, right = st.columns(2)
     with left:
@@ -905,7 +904,7 @@ def _start_new_profile() -> None:
 
 def render_profiles() -> None:
     state = st.session_state
-    st.header("Створы проекта")
+    st.header("Створ")
 
     draft = state.get("new_profile_draft", False)
     if not draft and st.sidebar.button("Новый створ", width="stretch"):
@@ -935,6 +934,9 @@ def render_profiles() -> None:
     else:
         data = state["project_profiles"][profile_id]
 
+    save_slot = st.sidebar.empty()
+    render_profile_json_links(None if draft else data)
+
     revision = state.get("profile_editor_revision", 0)
     key = f"profile_editor_{state.get('project_generation', 0)}_{profile_id}_{revision}"
     initial_manual_waterline = data.get("manual_waterline")
@@ -949,7 +951,7 @@ def render_profiles() -> None:
         "probability": [[_number_or_text(str(label)), flow] for label, flow in data["probability"]],
     }
     has_changes = draft or payload != baseline
-    if st.sidebar.button("Сохранить створ", type="primary", width="stretch", disabled=not has_changes):
+    if save_slot.button("Сохранить створ", type="primary", width="stretch", disabled=not has_changes):
         try:
             _save_profile(payload, profile_id)
         except ValueError as exc:
@@ -957,7 +959,6 @@ def render_profiles() -> None:
         else:
             st.rerun()
 
-    render_profile_json_links(None if draft else data)
     if action := state.get("profile_leave_action"):
         if has_changes:
             _confirm_profile_leave(action, payload, profile_id)
