@@ -53,7 +53,7 @@ def render_layout_style():
         font-family: inherit; font-style: italic; overflow-wrap: anywhere;
     }
     .st-key-page_heading p, .st-key-project_context p { overflow-wrap: anywhere; }
-    .stMainBlockContainer:has(.st-key-profile_editor, .st-key-profile_empty) {
+    .stMainBlockContainer:has(.st-key-page_heading) {
         padding-inline: clamp(1rem, 3vw, 2rem);
     }
     .st-key-profile_editor h3 { font-size: 1.3125rem; padding-top: .5rem; }

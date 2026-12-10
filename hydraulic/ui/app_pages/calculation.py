@@ -23,6 +23,7 @@ from hydraulic.ui.project_ui import (
 )
 from hydraulic.report import generate_morfostvor_report
 from hydraulic.report_lib import insert_summary_QV_tables
+from hydraulic.ui.page_layout import page_heading
 from hydraulic.ui.profile_preview import render_profile_preview
 
 
@@ -34,11 +35,14 @@ def parameter_signature() -> tuple[object, ...]:
 profiles = st.session_state["project_profiles"]
 source_key = st.session_state["active_profile_id"]
 if source_key is None:
+    page_heading("Расчёт")
     st.info("Создайте створ на странице «Створ» или импортируйте данные через «Проект» → «Настройки проекта».")
     st.stop()
 
 source = profiles[source_key]
 profile_name = source["title"]
+actions = page_heading("Расчёт", profile_name)
+status = actions.empty()
 
 
 def render_source_preview(section: str) -> None:
@@ -54,7 +58,8 @@ def render_source_preview(section: str) -> None:
 
 with st.sidebar:
     sync_sidebar_settings(st.session_state["project_settings"])
-    st.header("Расчёт")
+    st.divider()
+    st.markdown("**Параметры расчёта**")
     calc_type_label = st.selectbox(
         "Тип расчёта",
         CALC_LABELS,
@@ -77,6 +82,8 @@ with st.sidebar:
         key="sidebar_use_depth",
         on_change="ignore",
     )
+    st.divider()
+    st.markdown("**Расчётные кривые**")
     st.checkbox(
         "Сглаживать расчётные кривые",
         key="sidebar_smooth_curve",
@@ -140,18 +147,13 @@ if (
     # Применённые на странице настроек параметры обновляют текущий профиль.
     st.session_state["calculation_recalc_pending_since"] = time.monotonic()
 
-with st.sidebar:
-    st.divider()
-    calculate_clicked = st.button("Рассчитать текущий профиль", type="primary", width="stretch")
-
 automatic_recalculation_requested = st.session_state.pop("automatic_recalculation_requested", False)
-if calculate_clicked:
-    st.session_state.pop("calculation_recalc_pending_since", None)
-    st.session_state.pop("calculation_recalc_toast_shown", None)
-if automatic_recalculation_requested:
-    calculate_clicked = True
+calculate_clicked = actions.button(
+    "Рассчитать", icon=":material/calculate:", type="primary", key="calculate_profile",
+)
 
-if calculate_clicked:
+if calculate_clicked or automatic_recalculation_requested:
+    status.caption("Выполняется расчёт…")
     st.session_state.pop("calculation_recalc_pending_since", None)
     st.session_state.pop("calculation_recalc_toast_shown", None)
     st.session_state.pop("automatic_recalculation_failed_key", None)
@@ -177,6 +179,15 @@ if calculate_clicked:
             st.session_state.pop("calculation_recalc_toast_shown", None)
             st.error(f"Не удалось выполнить расчёт: {exc}")
     current_result = results_by_source.get(source_key, current_result)
+
+calculation_failed = st.session_state.get("automatic_recalculation_failed_key") == calculation_key
+has_current_calculation = not calculation_failed and current_result.get("calculation_key") == calculation_key
+if calculation_failed or not current_result:
+    status.caption("Расчёт не выполнен")
+elif has_current_calculation:
+    status.caption("Расчёт актуален")
+else:
+    status.caption("Требуется перерасчёт")
 
 
 @st.fragment(run_every=0.4)
@@ -210,13 +221,15 @@ def monitor_calculation_parameters() -> None:
 monitor_calculation_parameters()
 
 with st.sidebar:
-    report_clicked = st.button(
-        "Создать отчёт по текущему профилю",
-        width="stretch",
-        disabled=current_result.get("calculation_key") != calculation_key,
-    )
-    all_profiles_clicked = st.button("Рассчитать все профили и создать отчёт", width="stretch")
     st.divider()
+    st.markdown("**Отчёты**")
+    report_clicked = st.button(
+        "Создать отчёт по створу",
+        width="stretch",
+        disabled=not has_current_calculation,
+        help=None if has_current_calculation else "Сначала выполните расчёт для текущих исходных данных.",
+    )
+    all_profiles_clicked = st.button("Рассчитать все створы и создать отчёт", width="stretch")
 
 deformations = st.session_state.get("project_deformations", {})
 longitudinal = st.session_state.get("longitudinal_state", {})
@@ -242,14 +255,16 @@ if report_clicked:
 
 if current_result.get("report"):
     with st.sidebar:
-        if current_result.get("report_calculation_key") != report_key:
-            st.caption("Отчёт сформирован по предыдущим результатам расчёта.")
+        stale_report = not has_current_calculation or current_result.get("report_calculation_key") != report_key
+        if stale_report:
+            st.caption("Отчёт по створу устарел. Сформируйте его заново.")
         st.download_button(
-            "Скачать отчёт по текущему профилю",
+            "Скачать отчёт по створу",
             data=current_result["report"],
             file_name=current_result["report_name"],
             mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            use_container_width=True,
+            width="stretch",
+            disabled=stale_report,
             key=f"download_single_profile_report_{source_key[:12]}",
         )
 
@@ -287,28 +302,29 @@ if all_profiles_clicked:
 
 if st.session_state.get("all_profiles_report"):
     with st.sidebar:
-        if st.session_state.get("all_profiles_calculation_key") != all_calculation_key:
-            st.caption("Отчёт сформирован по предыдущим результатам расчёта.")
+        stale_report = st.session_state.get("all_profiles_calculation_key") != all_calculation_key
+        if stale_report:
+            st.caption("Отчёт по всем створам устарел. Сформируйте его заново.")
         st.download_button(
-            "Скачать отчёт по всем профилям",
+            "Скачать отчёт по всем створам",
             data=st.session_state["all_profiles_report"],
             file_name=st.session_state["all_profiles_report_name"],
             mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            use_container_width=True,
+            width="stretch",
+            disabled=stale_report,
             key="download_all_profiles_report",
         )
 
 
 calculated = current_result.get("calculated")
 has_calculation = calculated is not None
-has_current_calculation = has_calculation and current_result.get("calculation_key") == calculation_key
 has_same_source = has_calculation and current_result.get("source_key") == source_key
 calculated_context = current_result.get("context", {})
 has_selected_calculation = has_calculation and has_same_source
 if has_selected_calculation and not has_current_calculation:
     st.warning(
         f"Параметры или исходные данные створа «{profile_name}» изменились. "
-        "Пересчитайте профиль, чтобы обновить результаты."
+        "Нажмите «Рассчитать», чтобы обновить результаты."
     )
 
 
@@ -320,28 +336,6 @@ def render_calculated_profile():
     with profile.with_scour_line(scour.line if scour else ()) as figure:
         st.pyplot(figure, use_container_width=True)
 
-
-# Заголовок приложения
-with st.container(horizontal=True, vertical_alignment="center", gap="small"):
-    with st.container(horizontal=True, vertical_alignment="center", gap="small"):
-        with st.container(gap=None):
-            st.markdown(f"**🌊 Hydraulic**")
-
-            if has_selected_calculation:
-                st.caption(
-                    f"Створ: {calculated_context.get('profile_name', '—')}  ·  "
-                    f"Тип расчёта: {calculated_context.get('calc_type_label', '—')}  ·  "
-                    f"Формула Шези: {calculated_context.get('shezi_type', '—')}"
-                )
-            else:
-                st.caption("Расчёт поперечного профиля")
-
-        controls = st.container(
-            horizontal=True,
-            horizontal_alignment="right",
-            vertical_alignment="center",
-            width="content",
-        )
 
 result_sections = ["Обзор", "Графики", "Таблицы"]
 section_state_key = "active_calculation_section"
@@ -371,13 +365,10 @@ if overview_tab.open:
             main_charts = st.columns([1.6, 1])
             with main_charts[0]:
                 with st.container(border=True, key=f"overview_profile_{source_key[:16]}"):
-                    # st.markdown("#### Поперечный профиль")
                     render_calculated_profile()
             with main_charts[1]:
                 with st.container(border=True):
-                    # st.markdown("#### Гидравлическая кривая Q(H)")
-                    # st.pyplot(calculated.fig_qh.fig, use_container_width=True)
-                    st.markdown(f"#### Краткий бриф")
+                    st.markdown("#### Сводка расчёта")
                     st.markdown(
                         f"Створ: **{calculated_context.get('profile_name', '—')}**  \n "
                         f"Тип расчёта: **{calculated_context.get('calc_type_label', '—')}**  \n "
@@ -401,7 +392,7 @@ if overview_tab.open:
 
             st.caption(f"Расчётных участков: {len(calculated.sectors_result)}")
         else:
-            st.info("Настройте расчёт слева и нажмите «Рассчитать текущий профиль», чтобы построить dashboard.")
+            st.info("Задайте параметры в боковой панели и нажмите «Рассчитать».")
             with st.container(border=True, key=f"overview_profile_{source_key[:16]}"):
                 st.markdown("#### Поперечный профиль")
                 render_source_preview("overview")

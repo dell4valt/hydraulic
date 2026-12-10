@@ -1042,10 +1042,14 @@ def test_project_restores_native_profiles_and_settings_without_excel():
     assert reopened.session_state["calculation_result_tabs"] == "Обзор"
     assert_source_preview()
 
-    click(reopened, "Рассчитать текущий профиль")
+    assert any(item.value == "Расчёт не выполнен" for item in reopened.main.caption)
+    assert any(button.label == "Рассчитать" for button in reopened.main.button)
+    assert not any(button.label == "Рассчитать" for button in reopened.sidebar.button)
+    click(reopened, "Рассчитать")
+    assert any(item.value == "Расчёт актуален" for item in reopened.main.caption)
     assert not reopened.error
     assert not reopened.get("vega_lite_chart")
-    assert not next(button for button in reopened.button if button.label == "Создать отчёт по текущему профилю").disabled
+    assert not next(button for button in reopened.button if button.label == "Создать отчёт по створу").disabled
     reopened.session_state["calculation_result_tabs"] = "Графики"
     reopened.run()
     assert not reopened.get("vega_lite_chart")
@@ -1067,12 +1071,12 @@ def test_project_restores_native_profiles_and_settings_without_excel():
     profile_axes = current["calculated"].fig_profile.ax
     initial_limits = profile_axes.get_ylim()
     initial_lines = len(profile_axes.lines)
-    click(reopened, "Создать отчёт по текущему профилю")
+    click(reopened, "Создать отчёт по створу")
     assert not reopened.error, [error.value for error in reopened.error]
     assert has_scour_line(current["report"])
     assert profile_axes.get_ylim() == initial_limits and len(profile_axes.lines) == initial_lines
 
-    click(reopened, "Рассчитать все профили и создать отчёт")
+    click(reopened, "Рассчитать все створы и создать отчёт")
     assert not reopened.error, [error.value for error in reopened.error]
     assert has_scour_line(reopened.session_state["all_profiles_report"])
     report = Document(io.BytesIO(reopened.session_state["all_profiles_report"]))
