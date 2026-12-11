@@ -18,6 +18,7 @@ from hydraulic.longitudinal_graph import (
 from hydraulic.profile_data import make_morfostvor
 from hydraulic.profile_validation import is_number
 from hydraulic.report import generate_longitudinal_report
+from hydraulic.ui.page_layout import page_heading
 from hydraulic.ui.project_ui import calculation_signature, profile_calculation_signature
 
 
@@ -107,11 +108,15 @@ def render_chart(table, levels, axis):
 
 
 def render_report_controls(table, levels, settings):
-    st.sidebar.subheader("Чертёж для отчёта")
+    st.sidebar.divider()
+    st.sidebar.markdown("**Чертёж для отчёта**")
     project_name = st.session_state["project_name"]
     signature = calculation_signature([project_name, table.to_json(orient="split", double_precision=15), settings])
     has_elevations = bool(levels) and table[levels].notna().any().any()
-    if st.sidebar.button("Подготовить чертёж", disabled=not has_elevations, width="stretch"):
+    if st.sidebar.button(
+        "Подготовить чертёж", disabled=not has_elevations, width="stretch",
+        help=None if has_elevations else "Выберите уровень с отметками для построения чертежа.",
+    ):
         with st.spinner("Формируется чертёж продольного профиля…"):
             stations = [
                 LongitudinalStation(
@@ -134,7 +139,10 @@ def render_report_controls(table, levels, settings):
             state["drawing"] = (signature, images, document)
 
     drawing = state.get("drawing")
-    if not drawing or drawing[0] != signature:
+    if not drawing:
+        return
+    if drawing[0] != signature:
+        st.sidebar.caption("Чертёж устарел. Подготовьте его заново.")
         return
     _, images, document = drawing
     name = sanitize_filename(project_name) or "project"
@@ -177,7 +185,12 @@ def save_longitudinal_inputs(widget_key, displayed_profiles):
     state["distance_editor_revision"] = state.get("distance_editor_revision", 0) + 1
 
 
-st.title("Продольный профиль")
+def set_selected_profiles(profile_ids):
+    st.session_state[selected_key] = profile_ids
+    save_selection(selected_key, "profiles")
+
+
+actions = page_heading("Продольный профиль")
 profiles = st.session_state["project_profiles"]
 if not profiles:
     st.info("Добавьте створы на странице «Створ» или импортируйте их через меню «Проект».")
@@ -188,13 +201,25 @@ generation = st.session_state.get("project_generation", 0)
 prefix = f"longitudinal_{generation}"
 numbers = {key: number for number, key in enumerate(profiles, 1)}
 selected_key = f"{prefix}_profiles"
-if selected_key not in st.session_state:
-    st.session_state[selected_key] = [key for key in state.get("profiles", profiles) if key in profiles]
-selected = st.multiselect(
-    "Створы для построения", list(profiles),
-    format_func=lambda key: f"{numbers[key]}. {profiles[key]['title']}",
-    key=selected_key, on_change=save_selection, args=(selected_key, "profiles"),
-)
+selection = [key for key in state.get("profiles", profiles) if key in profiles]
+if st.session_state.get(selected_key) != selection:
+    st.session_state[selected_key] = selection
+with st.sidebar:
+    st.divider()
+    selected = st.multiselect(
+        "Створы для построения", list(profiles),
+        format_func=lambda key: f"{numbers[key]}. {profiles[key]['title']}",
+        key=selected_key, on_change=save_selection, args=(selected_key, "profiles"),
+    )
+    selection_actions = st.container(horizontal=True, gap="xsmall")
+    selection_actions.button(
+        "Выбрать все", disabled=len(selected) == len(profiles),
+        on_click=set_selected_profiles, args=(list(profiles),),
+    )
+    selection_actions.button(
+        "Снять выбор", disabled=not selected,
+        on_click=set_selected_profiles, args=([],),
+    )
 
 if not selected:
     st.info("Выберите хотя бы один створ.")
@@ -214,8 +239,8 @@ if "levels" in state:
 visible_levels = [level for level in state.get("levels", [BOTTOM, WATERLINE]) if level in options]
 if st.session_state.get(level_key) != visible_levels:
     st.session_state[level_key] = visible_levels
-levels = st.multiselect(
-    "Уровни на графике", options, key=level_key,
+levels = st.sidebar.multiselect(
+    "Отображаемые уровни", options, key=level_key,
     on_change=save_selection, args=(level_key, "levels"),
 )
 
@@ -229,7 +254,9 @@ for key in row_ids:
     if existing.get("calculation_key") == signatures[key]:
         results[key] = (signatures[key], existing["calculated"].levels_result["H"].tolist())
 
-if st.button("Рассчитать уровни выбранных створов"):
+status = actions.empty()
+if actions.button("Рассчитать уровни", icon=":material/calculate:", type="primary"):
+    status.caption("Выполняется расчёт…")
     with st.spinner("Выполняется расчёт уровней…"):
         for key in row_ids:
             source = profiles[key]
@@ -276,6 +303,11 @@ if table[DISTANCE].notna().all():
 table = table.sort_values(axis)
 displayed_profiles = tuple(row_ids[index] for index in table.index)
 
+if missing:
+    status.caption("Не все уровни рассчитаны" if len(missing) < len(row_ids) else "Уровни не рассчитаны")
+else:
+    status.caption("Расчёт уровней актуален")
+
 st.subheader("Предварительный просмотр")
 if missing and any(level in calculated_options for level in levels):
     st.info(f"Нужен расчёт уровней для створов № {', '.join(missing)}.")
@@ -284,7 +316,7 @@ if levels:
 else:
     st.info("Выберите уровни для отображения на графике.")
 
-st.subheader("Параметры продольного профиля")
+st.subheader("Расстояния и отметки")
 if table[DISTANCE].isna().any():
     st.caption("Заполните пустые расстояния, чтобы построить график по метрам вдоль русла.")
 editor_key = f"{prefix}_distance_table_{state.get('distance_editor_revision', 0)}"
