@@ -738,10 +738,8 @@ def test_profile_edit_sectors_on_chart():
         parameters = [param for layer in json.loads(chart.proto.spec)["layer"] for param in layer.get("params", [])]
         assert next(param for param in parameters if param["name"] == "profile_zoom")["value"] == zoom
 
-    def select_point(index, *, apply=True):
+    def select_point(index):
         send_chart_selection({"sector_point": [{"index": index}], "profile_zoom": zoom})
-        if apply:
-            click(app, f"Применить границу в точке {index}")
 
     send_chart_selection({"profile_zoom": zoom})
     assert all(widget.label != "Ситуация на графике" for widget in app.segmented_control)
@@ -755,18 +753,17 @@ def test_profile_edit_sectors_on_chart():
         ("Добавить участок", ":material/add:"),
         ("Редактировать", ":material/edit:"),
     ]
-    apply_button = next(button for button in app.button if button.label == "Применить")
-    assert apply_button.proto.type == "primary"
-    assert apply_button.proto.icon == ":material/check:"
+    assert all(not button.label.startswith("Применить") for button in app.button)
     assert_zoom_restored()
-    select_point(1, apply=False)
+    select_point(0)
+    assert len(next(frame.value for frame in app.dataframe if frame.proto.id.endswith("_sectors"))) == 1
     app.segmented_control[3].set_value(None).run()
     assert app.segmented_control[3].value is None
     assert_zoom_restored()
     app.segmented_control[3].set_value("Добавить участок").run()
-    assert next(button for button in app.button if button.label == "Применить").disabled
     assert len(app.segmented_control) == 4
     select_point(1)
+    assert len(next(frame.value for frame in app.dataframe if frame.proto.id.endswith("_sectors"))) == 2
     next(widget for widget in app.segmented_control if widget.options == ["Отменить"]).set_value("Отменить").run()
     assert not app.exception
     table = next(frame for frame in app.dataframe if frame.proto.id.endswith("_sectors"))

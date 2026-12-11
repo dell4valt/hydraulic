@@ -642,22 +642,13 @@ def _edit_profile_on_chart(
     if mode == "Редактировать":
         return _edit_sector_on_chart(preview, points, sectors, valid_points, key, view_key)
 
-    actions = st.container(horizontal=True, vertical_alignment="bottom")
     targets = {index for sector in sectors for index in range(sector["start_point"] + 1, sector["end_point"])}
-    st.caption("Выберите точку внутри участка. Она станет общей границей двух участков.")
+    st.caption("Щёлкните точку внутри участка, чтобы сразу разделить его по этой точке.")
     targets = sorted(targets & valid_points)
     point = preview(targets=targets, highlight_sectors=True, key=f"{key}_chart_add")
-    if point not in targets:
-        point = None
     if not targets:
         st.caption("Для этой операции нет доступных точек.")
-
-    apply_label = f"Применить границу в точке {point}" if point is not None else "Применить"
-    action = actions.button(
-        apply_label, disabled=point is None, type="primary", icon=":material/check:",
-        key=f"{key}_sector_split_{point}",
-    )
-    if not action or point is None:
+    if point not in targets:
         return None
 
     updated = [sector.copy() for sector in sectors]
