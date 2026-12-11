@@ -204,11 +204,12 @@ selected_key = f"{prefix}_profiles"
 selection = [key for key in state.get("profiles", profiles) if key in profiles]
 if st.session_state.get(selected_key) != selection:
     st.session_state[selected_key] = selection
-with st.sidebar:
-    st.divider()
+st.sidebar.divider()
+with st.sidebar.container(key="longitudinal_profile_picker"):
     selected = st.multiselect(
         "Створы для построения", list(profiles),
         placeholder="Выберите створы",
+        wrap=True,
         format_func=lambda key: f"{numbers[key]}. {profiles[key]['title']}",
         key=selected_key, on_change=save_selection, args=(selected_key, "profiles"),
     )
@@ -240,11 +241,12 @@ if "levels" in state:
 visible_levels = [level for level in state.get("levels", [BOTTOM, WATERLINE]) if level in options]
 if st.session_state.get(level_key) != visible_levels:
     st.session_state[level_key] = visible_levels
-levels = st.sidebar.multiselect(
-    "Отображаемые уровни", options, key=level_key,
-    placeholder="Выберите уровни",
-    on_change=save_selection, args=(level_key, "levels"),
-)
+with st.sidebar.container(key="longitudinal_level_picker"):
+    levels = st.multiselect(
+        "Отображаемые уровни", options, key=level_key,
+        placeholder="Выберите уровни", wrap=True,
+        on_change=save_selection, args=(level_key, "levels"),
+    )
 
 settings = st.session_state["project_settings"]
 results = state["results"]

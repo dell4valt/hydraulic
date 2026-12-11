@@ -186,6 +186,14 @@ def render_layout_style():
     .st-key-delete_profile button { color: #b91c1c; }
     .st-key-profile_switch { flex-wrap: nowrap; }
     .st-key-profile_switch button kbd { display: none; }
+    :is(.st-key-longitudinal_profile_picker, .st-key-longitudinal_level_picker)
+    :has(> [data-testid="stMultiSelectTagsContainer"]) {
+        max-height: none;
+    }
+    :is(.st-key-longitudinal_profile_picker, .st-key-longitudinal_level_picker)
+    [data-testid="stMultiSelectTagsContainer"] {
+        overflow: visible;
+    }
     .st-key-profile_switch [data-testid="stSelectbox"] { min-width: 0; }
     @media (min-height: 680px) {
         div:has(> .st-key-project_context) {
