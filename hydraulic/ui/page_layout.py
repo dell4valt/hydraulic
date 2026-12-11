@@ -243,6 +243,13 @@ def render_layout_style():
     .st-key-profile_editor :is(input, button, [tabindex], [id]) { scroll-margin-top: 10rem; }
     .st-key-brand p { font-size: 1.25rem; font-weight: 650; color: #2563eb; }
     .st-key-delete_profile button { color: #b91c1c; }
+    .st-key-sector_delete_action button:enabled {
+        color: #b91c1c;
+        border-color: color-mix(in srgb, #b91c1c 45%, transparent);
+    }
+    .st-key-sector_delete_action button:enabled:hover {
+        background-color: color-mix(in srgb, #b91c1c 7%, transparent);
+    }
     .st-key-profile_switch { flex-wrap: nowrap; }
     .st-key-profile_switch button kbd { display: none; }
     [data-testid="stMultiSelect"]:not(:has(input:disabled)) [data-tag],

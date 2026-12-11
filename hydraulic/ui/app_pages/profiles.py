@@ -24,15 +24,11 @@ from hydraulic.ui.project_ui import add_project_profiles, delete_project_profile
 
 _SECTOR_MODE_ICONS = {
     "Добавить участок": "add",
-    "Изменить участок": "edit",
-    "Перенести границу": "swap_horiz",
-    "Удалить участок": "delete",
+    "Редактировать": "edit",
 }
 _SITUATION_MODE_ICONS = {
-    "Добавить участок ситуации": "add",
-    "Изменить тип ситуации": "edit",
-    "Перенести границы ситуации": "swap_horiz",
-    "Удалить участок ситуации": "delete",
+    "Добавить": "add",
+    "Редактировать": "edit",
     "Бровка": "flag",
     "Произвольная линия": "horizontal_rule",
 }
@@ -73,41 +69,6 @@ _SECTOR_TOOLBAR_STYLE = """
     [data-testid="stMarkdownContainer"] { opacity: 1; }
 .st-key-situation_type_actions [data-testid="stSelectbox"] div:has(> input):has(> button[aria-label="Open"]) {
     height: 2rem;
-}
-.st-key-sector_edit_fields :is([data-testid="stTextInput"], [data-testid="stNumberInput"]) {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    gap: 0.375rem;
-}
-.st-key-sector_edit_fields [data-testid="stWidgetLabel"] {
-    flex: none;
-    margin: 0;
-    white-space: nowrap;
-}
-.st-key-sector_edit_fields :is([data-testid="stTextInput"], [data-testid="stNumberInput"])
-    > :has(:is([data-testid="stTextInputRootElement"], [data-testid="stNumberInputContainer"])) {
-    flex: 1 1 0;
-    min-width: 0;
-}
-.st-key-sector_edit_fields :is([data-testid="stTextInputRootElement"], [data-testid="stNumberInputContainer"]) {
-    width: 100%;
-    height: 2rem;
-}
-.st-key-sector_edit_fields :is([data-testid="stTextInputField"], [data-testid="stNumberInputField"]) {
-    min-width: 0;
-    min-height: 0;
-    padding: 0 0.375rem;
-}
-.st-key-sector_edit_fields :is([data-testid="stNumberInputStepUp"], [data-testid="stNumberInputStepDown"]) {
-    min-height: 0;
-    height: 100%;
-    width: 1.25rem;
-    padding: 0;
-}
-.st-key-sector_edit_fields[data-testid="stHorizontalBlock"],
-.st-key-sector_edit_fields > [data-testid="stHorizontalBlock"] {
-    flex-wrap: wrap;
 }
 :is(.st-key-chart_insert_point, .st-key-chart_insert_top_limit) [data-testid="stVegaLiteChart"] svg.marks {
     cursor: crosshair;
@@ -324,7 +285,7 @@ def _edit_situation_on_chart(
         and 0 <= row["start_point"] < row["end_point"] < len(points)
     ]
     if not occupied:
-        options = ["Добавить участок ситуации", "Бровка", "Произвольная линия"]
+        options = ["Добавить", "Бровка", "Произвольная линия"]
     mode_key = f"{view_key}_situation_mode"
     with toolbar.container(
         key="chart_situation_toolbar", horizontal=True, vertical_alignment="bottom", width="content",
@@ -334,13 +295,7 @@ def _edit_situation_on_chart(
             key=mode_key, wrap=True, label_visibility="collapsed",
             format_func=lambda label: f":material/{_SITUATION_MODE_ICONS[label]}: {label}",
         )
-        if mode in ("Добавить участок ситуации", "Изменить тип ситуации", "Удалить участок ситуации"):
-            actions = st.container(
-                key="situation_type_actions", horizontal=True, vertical_alignment="bottom", width="content",
-            )
-            if mode != "Изменить тип ситуации":
-                confirmation = actions.container(width="content")
-        elif mode == "Произвольная линия":
+        if mode == "Произвольная линия":
             actions = st.container(key="situation_type_actions", width="content")
     if mode == "Произвольная линия":
         return _edit_top_limits(partial(preview, highlight_situation=True), points, top_limits, limits_key, view_key, actions)
@@ -388,7 +343,13 @@ def _edit_situation_on_chart(
         updated[index] = {"point": point, "type": reverse}
         return {"borders": updated}
 
-    if mode == "Перенести границы ситуации":
+    type_options = sorted(
+        {label for labels in SituationSector.CATEGORIES.values() for label in labels}
+        | {row["type"] for row in situation if row["type"]},
+        key=str.casefold,
+    )
+    if mode == "Редактировать":
+        actions = st.container(horizontal=True, vertical_alignment="bottom")
         references = {}
         for index in occupied:
             row = situation[index]
@@ -402,65 +363,58 @@ def _edit_situation_on_chart(
             candidates = sorted(valid.intersection(range(lower, upper)))
             if origin in valid and len(candidates) > 1:
                 drag_targets[origin] = candidates
-        st.caption("Перетащите вертикальную границу под профилем. Общие границы перемещаются вместе.")
-        move = preview(drag_targets=drag_targets, drag_below=True, key=f"{key}_chart_move")
-        if not drag_targets:
-            st.caption("Нет границ ситуации, которые можно перенести.")
-        if move is None:
+        instruction = "Выберите заливку участка ситуации, чтобы изменить его тип или удалить участок."
+        if drag_targets:
+            instruction += " Чтобы перенести границу, перетащите её к нужной точке профиля."
+        st.caption(instruction)
+        selected = preview(
+            select_situation=True, drag_targets=drag_targets, drag_below=True, key=f"{key}_chart_edit",
+        )
+        if isinstance(selected, tuple):
+            origin, point = selected
+            updated = [row.copy() for row in situation]
+            for index, field, _, _ in references[origin]:
+                updated[index][field] = point
+            return {"situation": updated}
+        if type(selected) is not int or selected not in occupied:
             return None
-        origin, point = move
-        updated = [row.copy() for row in situation]
-        for index, field, _, _ in references[origin]:
-            updated[index][field] = point
+
+        old_kind = situation[selected]["type"]
+        kind = (actions.selectbox(
+            "Тип выбранного участка ситуации", type_options, index=type_options.index(old_kind),
+            accept_new_options=True, placeholder="Выберите тип или введите новый",
+            key=f"{key}_situation_type_{selected}", width=260,
+        ) or "").strip()
+        delete_action = actions.container(key="sector_delete_action", width="content")
+        if delete_action.button(
+            "Удалить участок ситуации", icon=":material/delete:", key=f"{key}_situation_delete_{selected}",
+        ):
+            return {"situation": [row for index, row in enumerate(situation) if index != selected]}
+        if not kind or kind == old_kind:
+            return None
+        updated = situation.copy()
+        updated[selected] = {**updated[selected], "type": kind}
         return {"situation": updated}
 
-    type_options = sorted(
-        {label for labels in SituationSector.CATEGORIES.values() for label in labels}
-        | {row["type"] for row in situation if row["type"]},
-        key=str.casefold,
+    actions = st.container(horizontal=True, vertical_alignment="bottom")
+    st.caption("Отметьте на профиле две точки для нового участка ситуации.")
+    selected = preview(targets=sorted(valid), select_multiple=True, key=f"{key}_chart_add")
+    bounds = sorted(set(selected or []))
+    kind = (actions.selectbox(
+        "Тип нового участка ситуации", type_options, index=None, accept_new_options=True,
+        placeholder="Выберите тип или введите новый", key=f"{view_key}_situation_new_type",
+        width=260,
+    ) or "").strip()
+    ready = len(bounds) == 2 and bool(kind)
+    if len(bounds) > 2:
+        st.caption("Оставьте две точки. Повторный щелчок снимает отметку.")
+    action = actions.button(
+        "Добавить участок ситуации", disabled=not ready, type="primary", icon=":material/check:",
+        key=f"{key}_situation_apply_{selected}",
     )
-    if mode == "Добавить участок ситуации":
-        st.caption("Отметьте на профиле две точки для нового участка ситуации.")
-        selected = preview(targets=sorted(valid), select_multiple=True, key=f"{key}_chart_add")
-        bounds = sorted(set(selected or []))
-        kind = (actions.selectbox(
-            "Тип нового участка ситуации", type_options, index=None, accept_new_options=True,
-            placeholder="Выберите тип или введите новый", key=f"{view_key}_situation_new_type",
-            width=260, label_visibility="collapsed",
-        ) or "").strip()
-        label = "Добавить участок ситуации"
-        ready = len(bounds) == 2 and bool(kind)
-        if len(bounds) > 2:
-            st.caption("Оставьте две точки. Повторный щелчок снимает отметку.")
-    else:
-        st.caption("Выберите заливку участка ситуации на графике.")
-        selected = preview(select_situation=True, key=f"{key}_chart_{mode}")
-        ready = type(selected) is int and selected in occupied
-        if mode == "Изменить тип ситуации":
-            if not ready:
-                return None
-            old_kind = situation[selected]["type"]
-            kind = (actions.selectbox(
-                "Тип выбранного участка ситуации", type_options, index=type_options.index(old_kind),
-                accept_new_options=True, placeholder="Выберите тип или введите новый",
-                key=f"{key}_situation_type_{selected}", width=260, label_visibility="collapsed",
-            ) or "").strip()
-            if not kind or kind == old_kind:
-                return None
-            updated = situation.copy()
-            updated[selected] = {**updated[selected], "type": kind}
-            return {"situation": updated}
-        label = "Удалить участок ситуации"
-    action = confirmation.segmented_control(
-        "Применение изменений ситуации", [label], disabled=not ready,
-        key=f"{key}_situation_apply_{mode}_{selected}", label_visibility="collapsed", wrap=True,
-        format_func=lambda value: f":material/{'delete_forever' if mode == 'Удалить участок ситуации' else 'check'}: {value}",
-    )
-    if action is None or not ready:
+    if not action or not ready:
         return None
-    if mode == "Добавить участок ситуации":
-        return {"situation": [*situation, {"type": kind, "start_point": bounds[0], "end_point": bounds[1]}]}
-    return {"situation": [row for index, row in enumerate(situation) if index != selected]}
+    return {"situation": [*situation, {"type": kind, "start_point": bounds[0], "end_point": bounds[1]}]}
 
 
 def _edit_points_on_chart(preview, points, sectors, situation, borders, key, view_key, toolbar) -> dict | None:
@@ -533,6 +487,71 @@ def _edit_points_on_chart(preview, points, sectors, situation, borders, key, vie
         return None
 
 
+def _edit_sector_on_chart(preview, points, sectors, valid_points, key, view_key):
+    state = st.session_state
+    fields = st.container(horizontal=True, vertical_alignment="bottom")
+    drag_targets = {}
+    for left, right in zip(sectors, sectors[1:]):
+        origin = left["end_point"]
+        candidates = sorted(valid_points.intersection(range(left["start_point"] + 1, right["end_point"])))
+        if origin in valid_points and len(candidates) > 1:
+            drag_targets[origin] = candidates
+
+    selection_key = f"{view_key}_sector_selection_revision"
+    selection_revision = state.get(selection_key, 0)
+    instruction = "Выберите расчётный участок на графике, чтобы изменить его параметры или удалить."
+    if drag_targets:
+        instruction += " Чтобы перенести границу, перетащите её к нужной точке профиля."
+    st.caption(instruction)
+    selected = preview(
+        select_sector=True, drag_targets=drag_targets, highlight_sectors=True,
+        key=f"{view_key}_chart_sector_edit_{selection_revision}",
+    )
+    if isinstance(selected, tuple):
+        origin, point = selected
+        boundary = next(index for index, sector in enumerate(sectors) if sector["end_point"] == origin)
+        updated = [sector.copy() for sector in sectors]
+        updated[boundary]["end_point"] = updated[boundary + 1]["start_point"] = point
+        state[selection_key] = selection_revision + 1
+        return {"sectors": updated}
+    if not is_index(selected, len(sectors)):
+        return None
+
+    sector = sectors[selected]
+    field_key = f"{key}_sector_edit_{selected}_{tuple(sector.values())!r}"
+    updated = [item.copy() for item in sectors]
+    current = updated[selected]
+    current["name"] = fields.text_input("Название", sector["name"], width=170, key=f"{field_key}_name")
+    current["roughness"] = fields.number_input(
+        "n", value=float(sector["roughness"]), step=0.01, help="Коэффициент шероховатости",
+        format="%.10g", width=120, key=f"{field_key}_roughness",
+    )
+    current["slope"] = fields.number_input(
+        "Уклон, ‰", value=float(sector["slope"]), step=0.1, format="%.10g", key=f"{field_key}_slope", width=145,
+    )
+
+    delete_action = fields.container(key="sector_delete_action", width="content")
+    if delete_action.button(
+        "Удалить участок", icon=":material/delete:", key=f"{field_key}_delete", disabled=len(sectors) <= 1,
+        help="Диапазон перейдёт к соседнему участку. Последний участок удалить нельзя.",
+    ):
+        updated = [item.copy() for item in sectors]
+        removed = updated.pop(selected)
+        if selected == 0:
+            updated[0]["start_point"] = removed["start_point"]
+        else:
+            updated[selected - 1]["end_point"] = removed["end_point"]
+        state[selection_key] = selection_revision + 1
+        return {"sectors": updated}
+
+    try:
+        validate_profile_sectors(updated, len(points))
+    except ValueError as exc:
+        st.error(str(exc))
+        return None
+    return {"sectors": updated} if updated != sectors else None
+
+
 def _edit_profile_on_chart(
     points: list[dict], sectors: list[dict], situation: list[dict], borders: list[dict],
     key: str, situation_key: str, points_key: str, borders_key: str, view_key: str,
@@ -563,9 +582,7 @@ def _edit_profile_on_chart(
         preview(key=f"{key}_chart_view")
         return None
 
-    options = ["Добавить участок", "Изменить участок"]
-    if len(sectors) > 1:
-        options.extend(["Перенести границу", "Удалить участок"])
+    options = ["Добавить участок", "Редактировать"]
     mode_key = f"{view_key}_sector_mode"
     with toolbar.container(
         key="chart_sector_toolbar", horizontal=True, vertical_alignment="bottom", width="content",
@@ -575,90 +592,18 @@ def _edit_profile_on_chart(
             format_func=lambda label: f":material/{_SECTOR_MODE_ICONS[label]}: {label}",
             wrap=True, label_visibility="collapsed",
         )
-        if mode in ("Добавить участок", "Удалить участок"):
-            actions = st.container(width="content")
-        elif mode == "Изменить участок":
-            fields = st.container(
-                key="sector_edit_fields", horizontal=True, vertical_alignment="center", width="content",
-            )
     if mode not in options:
         preview(key=f"{key}_chart_view")
         return None
-
-    if mode == "Изменить участок":
-        st.caption("Выберите заливку расчётного участка на графике.")
-        selected = preview(select_sector=True, highlight_sectors=True, key=f"{view_key}_chart_sector_edit")
-        if not is_index(selected, len(sectors)):
-            return None
-
-        sector = sectors[selected]
-        field_key = f"{key}_sector_edit_{selected}_{tuple(sector.values())!r}"
-        updated = sectors.copy()
-        updated[selected] = {
-            **sector,
-            "name": fields.text_input("Название", sector["name"], width=170, key=f"{field_key}_name"),
-            "roughness": fields.number_input(
-                "n", value=float(sector["roughness"]), step=0.01, help="Коэффициент шероховатости",
-                format="%.10g", width=120, key=f"{field_key}_roughness",
-            ),
-            "slope": fields.number_input(
-                "Уклон, ‰", value=float(sector["slope"]), step=0.1, format="%.10g", key=f"{field_key}_slope",
-                width=145,
-            ),
-        }
-        try:
-            validate_profile_sectors(updated, len(points))
-        except ValueError as exc:
-            st.error(str(exc))
-            return None
-        return {"sectors": updated} if updated != sectors else None
-
-    if mode == "Удалить участок":
-        st.caption(
-            "Выберите заливку участка. Его диапазон перейдёт к участку слева, а при удалении первого — к участку справа."
-        )
-        selected = preview(select_sector=True, highlight_sectors=True, key=f"{key}_chart_delete")
-        if type(selected) is not int or not 0 <= selected < len(sectors):
-            selected = None
-        label = f"Удалить «{sectors[selected]['name']}»" if selected is not None else "Подтвердить удаление"
-        action = actions.segmented_control(
-            "Подтверждение удаления участка", [label], disabled=selected is None,
-            key=f"{key}_delete_{selected}", label_visibility="collapsed",
-            format_func=lambda label: f":material/delete_forever: {label}", wrap=True,
-        )
-        if action is None or selected is None:
-            return None
-        updated = [sector.copy() for sector in sectors]
-        removed = updated.pop(selected)
-        if selected == 0:
-            updated[0]["start_point"] = removed["start_point"]
-        else:
-            updated[selected - 1]["end_point"] = removed["end_point"]
-        return {"sectors": updated}
 
     valid_points = {
         index for index, point in enumerate(points)
         if all(value is not None and isfinite(value) for value in (point["x"], point["y"]))
     }
-    if mode == "Перенести границу":
-        drag_targets = {}
-        for left, right in zip(sectors, sectors[1:]):
-            origin = left["end_point"]
-            candidates = sorted(valid_points.intersection(range(left["start_point"] + 1, right["end_point"])))
-            if origin in valid_points and len(candidates) > 1:
-                drag_targets[origin] = candidates
-        st.caption("Наведите на участок и перетащите его подсвеченную границу к нужной точке профиля.")
-        move = preview(drag_targets=drag_targets, highlight_sectors=True, key=f"{key}_chart_move")
-        if not drag_targets:
-            st.caption("Нет границ, которые можно перенести.")
-        if move is None:
-            return None
-        origin, point = move
-        boundary = next(index for index, sector in enumerate(sectors) if sector["end_point"] == origin)
-        updated = [sector.copy() for sector in sectors]
-        updated[boundary]["end_point"] = updated[boundary + 1]["start_point"] = point
-        return {"sectors": updated}
+    if mode == "Редактировать":
+        return _edit_sector_on_chart(preview, points, sectors, valid_points, key, view_key)
 
+    actions = st.container(horizontal=True, vertical_alignment="bottom")
     targets = {index for sector in sectors for index in range(sector["start_point"] + 1, sector["end_point"])}
     st.caption("Выберите точку внутри участка. Она станет общей границей двух участков.")
     targets = sorted(targets & valid_points)
@@ -669,12 +614,11 @@ def _edit_profile_on_chart(
         st.caption("Для этой операции нет доступных точек.")
 
     apply_label = f"Применить границу в точке {point}" if point is not None else "Применить"
-    action = actions.segmented_control(
-        "Подтверждение изменений участков", [apply_label], disabled=point is None,
-        key=f"{key}_sector_split_{point}", label_visibility="collapsed",
-        format_func=lambda label: f":material/check: {label}", wrap=True,
+    action = actions.button(
+        apply_label, disabled=point is None, type="primary", icon=":material/check:",
+        key=f"{key}_sector_split_{point}",
     )
-    if action is None or point is None:
+    if not action or point is None:
         return None
 
     updated = [sector.copy() for sector in sectors]

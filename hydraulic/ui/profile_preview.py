@@ -380,11 +380,11 @@ def render_profile_preview(
     selections = ["profile_zoom"]
     if sector_points and select_sector:
         selections.append("sector_to_delete")
-    elif select_situation and "situation_areas" in situation_data:
+    if select_situation and "situation_areas" in situation_data:
         selections.append("situation_section")
     elif drag_points:
         selections.extend(["profile_point_grab", "profile_point_x", "profile_point_y"])
-    elif drag_targets:
+    if drag_targets:
         selections.extend(["sector_boundary_grab", "sector_boundary_drag"])
     elif targets or on_point_select is not None:
         selections.append("sector_point")
@@ -591,8 +591,10 @@ def render_profile_preview(
                 drag_targets[boundary],
                 key=lambda index: (abs(points[index]["x"] - destination), abs(index - boundary), index),
             )
-            return (boundary, point) if point != boundary else None
-        return None
+            if point != boundary:
+                return boundary, point
+        if not (select_sector or select_situation):
+            return None
     if drag_points:
         grabbed = chart.selection.get("profile_point_grab")
         index = grabbed[0].get("index") if grabbed else None
