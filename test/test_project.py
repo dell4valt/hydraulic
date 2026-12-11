@@ -800,7 +800,15 @@ def test_profile_edit_sectors_on_chart():
     assert app.segmented_control[3].options == ["Добавить участок", "Редактировать"]
 
     send_chart_selection({"sector_to_delete": [{"sector_index": 0}], "profile_zoom": zoom})
-    assert len(app.segmented_control) == 4
+    slope_source = next(widget for widget in app.segmented_control if widget.label == "Источник уклона")
+    assert slope_source.proto.disabled
+    app.session_state["longitudinal_state"] = {"slopes": {profile_id: 0.0032}}
+    app.run()
+    next(widget for widget in app.segmented_control if widget.label == "Источник уклона").set_value(
+        "Взять из продольного профиля"
+    ).run()
+    assert not app.exception
+    assert next(field for field in app.number_input if field.label == "Уклон, ‰").value == 3.2
     assert next(button for button in app.button if button.label == "Удалить участок").disabled
     name = next(field for field in app.selectbox if field.label == "Название")
     assert name.proto.accept_new_options

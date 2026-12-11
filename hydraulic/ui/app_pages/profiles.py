@@ -9,6 +9,7 @@ from math import isfinite
 import pandas as pd
 import streamlit as st
 
+from hydraulic.longitudinal import station_distance, water_surface_slopes
 from hydraulic.models import SituationSector
 from hydraulic.profile_data import make_morfostvor, validate_profile_data
 from hydraulic.profile_validation import is_index, is_number, validate_profile_sectors
@@ -51,12 +52,12 @@ _SECTOR_TOOLBAR_STYLE = """
     border-start-start-radius: 0;
     border-end-start-radius: 0;
 }
-:is(.st-key-chart_sector_toolbar, .st-key-chart_situation_toolbar, .st-key-chart_point_toolbar, .st-key-chart_sector_history)
+:is(.st-key-chart_sector_toolbar, .st-key-chart_situation_toolbar, .st-key-chart_point_toolbar, .st-key-chart_sector_history, .st-key-sector_slope_field)
     button[data-variant="segmented_control"] {
     position: relative;
     overflow: visible;
 }
-:is(.st-key-chart_sector_toolbar, .st-key-chart_situation_toolbar, .st-key-chart_point_toolbar, .st-key-chart_sector_history)
+:is(.st-key-chart_sector_toolbar, .st-key-chart_situation_toolbar, .st-key-chart_point_toolbar, .st-key-chart_sector_history, .st-key-sector_slope_field)
     button[data-variant="segmented_control"]
     [data-testid="stMarkdownContainer"] {
     position: absolute;
@@ -76,10 +77,32 @@ _SECTOR_TOOLBAR_STYLE = """
     pointer-events: none;
     z-index: 2;
 }
-:is(.st-key-chart_sector_toolbar, .st-key-chart_situation_toolbar, .st-key-chart_point_toolbar, .st-key-chart_sector_history)
+:is(.st-key-chart_sector_toolbar, .st-key-chart_situation_toolbar, .st-key-chart_point_toolbar, .st-key-chart_sector_history, .st-key-sector_slope_field)
     button[data-variant="segmented_control"]:is(:hover, :focus-visible)
     [data-testid="stMarkdownContainer"] { opacity: 1; }
 .st-key-chart_sector_history .stElementContainer:hover button:disabled [data-testid="stMarkdownContainer"] {
+    opacity: 1;
+}
+.st-key-sector_slope_field { position: relative; }
+.st-key-sector_slope_field :is([data-testid="stNumberInputStepDown"], [data-testid="stNumberInputStepUp"]) {
+    display: none;
+}
+.st-key-sector_slope_field [data-testid="stNumberInputField"] { padding-inline-end: 2.5rem; }
+.st-key-sector_slope_field .stElementContainer:has([data-testid="stButtonGroup"]) {
+    position: absolute;
+    inset-inline-end: .125rem;
+    bottom: .125rem;
+    width: auto;
+    z-index: 1;
+}
+.st-key-sector_slope_field button[data-variant="segmented_control"] {
+    border: 0;
+    background: transparent;
+    min-height: 2.25rem;
+    width: 2.25rem;
+    padding: 0;
+}
+.st-key-sector_slope_field .stElementContainer:hover button:disabled [data-testid="stMarkdownContainer"] {
     opacity: 1;
 }
 .st-key-situation_type_actions [data-testid="stSelectbox"] div:has(> input):has(> button[aria-label="Open"]) {
@@ -545,6 +568,32 @@ def _suggest_sector_name(sector, points, borders, valid_points):
     return None
 
 
+def _longitudinal_slope_for_sector() -> float | None:
+    state = st.session_state
+    profile_id = state.get("active_profile_id")
+    if profile_id is None or state.get("new_profile_draft"):
+        return None
+    longitudinal = state.get("longitudinal_state", {})
+    manual = longitudinal.get("slopes", {})
+    if profile_id in manual:
+        slope = manual[profile_id]
+    else:
+        profiles = state["project_profiles"]
+        selected = longitudinal.get("profiles", profiles)
+        if profile_id not in selected:
+            return None
+        stations = longitudinal.get("stations", {})
+        observations = {
+            key: (
+                station_distance(key, profile, stations),
+                make_morfostvor(profile).longitudinal_water_elevation,
+            )
+            for key, profile in profiles.items() if key in selected
+        }
+        slope = water_surface_slopes(observations).get(profile_id)
+    return slope * 1000 if is_number(slope) and slope > 0 else None
+
+
 def _edit_sector_on_chart(preview, points, sectors, borders, valid_points, key, view_key):
     state = st.session_state
     fields = st.container(horizontal=True, vertical_alignment="bottom")
@@ -600,15 +649,24 @@ def _edit_sector_on_chart(preview, points, sectors, borders, valid_points, key, 
         "n", value=float(sector["roughness"]), step=0.01, help="Коэффициент шероховатости",
         format="%.10g", width=120, key=f"{field_key}_roughness",
     )
-    current["slope"] = fields.number_input(
-        "Уклон, ‰", value=float(sector["slope"]), step=0.1, format="%.10g", key=f"{field_key}_slope", width=145,
+    slope_field = fields.container(key="sector_slope_field", width=145, gap=None)
+    current["slope"] = slope_field.number_input(
+        "Уклон, ‰", value=float(sector["slope"]), step=0.1, format="%.10g", key=f"{field_key}_slope",
     )
+    longitudinal_slope = _longitudinal_slope_for_sector()
+    if slope_field.segmented_control(
+        "Источник уклона", ["Взять из продольного профиля"], label_visibility="collapsed",
+        format_func=lambda label: f":material/show_chart: {label}",
+        key=f"{field_key}_longitudinal_slope", wrap=True,
+        disabled=longitudinal_slope is None or longitudinal_slope == current["slope"],
+    ) and longitudinal_slope is not None:
+        current["slope"] = longitudinal_slope
 
-    delete_action = fields.container(key="sector_delete_action", width="content")
+    delete_action = fields.container(key="calculation_sector_delete_action", width="content")
     if delete_action.button(
         "Удалить участок", icon=":material/delete:", key=f"{field_key}_delete",
         disabled=len(sectors) <= 1, shortcut="Delete",
-        help="Диапазон перейдёт к соседнему участку. Последний участок удалить нельзя.",
+        help="Удалить участок. Диапазон перейдёт к соседнему участку. Последний участок удалить нельзя.",
     ):
         updated = [item.copy() for item in sectors]
         removed = updated.pop(selected)
