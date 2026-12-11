@@ -245,6 +245,16 @@ def render_layout_style():
     .st-key-delete_profile button { color: #b91c1c; }
     .st-key-profile_switch { flex-wrap: nowrap; }
     .st-key-profile_switch button kbd { display: none; }
+    [data-testid="stMultiSelect"]:not(:has(input:disabled)) [data-tag],
+    :is([data-testid="stMultiSelectDropdown"], [data-testid="stSelectboxVirtualDropdown"])
+    [role="option"][aria-selected="true"] [data-item-hl] {
+        background-color: color-mix(in srgb, var(--st-primary-color, #2563eb) 13%, var(--st-background-color, white));
+        color: var(--st-text-color, #1e293b);
+    }
+    :is([data-testid="stMultiSelectDropdown"], [data-testid="stSelectboxVirtualDropdown"])
+    [role="option"][aria-selected="true"]:is([data-hovered], [data-focused]) [data-item-hl] {
+        background-color: color-mix(in srgb, var(--st-primary-color, #2563eb) 20%, var(--st-background-color, white));
+    }
     .st-key-settings_category [data-testid="stButtonGroup"] :has(> button[data-variant="segmented_control"]) {
         flex-direction: column;
         flex-wrap: nowrap;
@@ -279,7 +289,11 @@ def render_layout_style():
     }
     :is(.st-key-longitudinal_profile_picker, .st-key-longitudinal_level_picker)
     [data-testid="stMultiSelectTagsContainer"] {
+        min-width: 0;
         overflow: visible;
+    }
+    [data-testid="stMultiSelectTagsContainer"] ~ button {
+        align-self: center;
     }
     .st-key-profile_switch [data-testid="stSelectbox"] { min-width: 0; }
     @media (min-height: 680px) {
