@@ -134,8 +134,6 @@ def render_profile_selector(key="profile_select", *, refresh_page=False, guard_e
         _request_profile(state[key], guard_edits, refresh_page)
 
     sidebar = key == "profile_select"
-    if sidebar:
-        st.caption("Створ")
     row = st.container(horizontal=True, gap="xsmall", key=f"profile_switch_{key}" if not sidebar else "profile_switch")
     index = ids.index(active) if active in ids else len(ids)
 
