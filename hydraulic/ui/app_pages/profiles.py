@@ -39,12 +39,24 @@ _POINT_MODE_ICONS = {
 }
 _SECTOR_TOOLBAR_STYLE = """
 <style>
-:is(.st-key-chart_sector_toolbar, .st-key-chart_situation_toolbar, .st-key-chart_point_toolbar)
+.st-key-chart_sector_history { gap: 0; flex-wrap: nowrap; }
+.st-key-chart_sector_history button { position: relative; }
+.st-key-chart_sector_history .stElementContainer:has(button:is(:hover, :focus-visible)) { z-index: 2; }
+.st-key-chart_sector_history .stElementContainer + .stElementContainer { margin-inline-start: -1px; }
+.st-key-chart_sector_history .stElementContainer:first-child button:first-of-type {
+    border-start-end-radius: 0;
+    border-end-end-radius: 0;
+}
+.st-key-chart_sector_history .stElementContainer:last-child button:first-of-type {
+    border-start-start-radius: 0;
+    border-end-start-radius: 0;
+}
+:is(.st-key-chart_sector_toolbar, .st-key-chart_situation_toolbar, .st-key-chart_point_toolbar, .st-key-chart_sector_history)
     button[data-variant="segmented_control"] {
     position: relative;
     overflow: visible;
 }
-:is(.st-key-chart_sector_toolbar, .st-key-chart_situation_toolbar, .st-key-chart_point_toolbar)
+:is(.st-key-chart_sector_toolbar, .st-key-chart_situation_toolbar, .st-key-chart_point_toolbar, .st-key-chart_sector_history)
     button[data-variant="segmented_control"]
     [data-testid="stMarkdownContainer"] {
     position: absolute;
@@ -64,9 +76,12 @@ _SECTOR_TOOLBAR_STYLE = """
     pointer-events: none;
     z-index: 2;
 }
-:is(.st-key-chart_sector_toolbar, .st-key-chart_situation_toolbar, .st-key-chart_point_toolbar)
+:is(.st-key-chart_sector_toolbar, .st-key-chart_situation_toolbar, .st-key-chart_point_toolbar, .st-key-chart_sector_history)
     button[data-variant="segmented_control"]:is(:hover, :focus-visible)
     [data-testid="stMarkdownContainer"] { opacity: 1; }
+.st-key-chart_sector_history .stElementContainer:hover button:disabled [data-testid="stMarkdownContainer"] {
+    opacity: 1;
+}
 .st-key-situation_type_actions [data-testid="stSelectbox"] div:has(> input):has(> button[aria-label="Open"]) {
     height: 2rem;
 }
@@ -556,7 +571,7 @@ def _edit_sector_on_chart(preview, points, sectors, valid_points, key, view_key)
 def _edit_profile_on_chart(
     points: list[dict], sectors: list[dict], situation: list[dict], borders: list[dict],
     key: str, situation_key: str, points_key: str, borders_key: str, view_key: str,
-    top_limits: list[dict], limits_key: str, manual_water_elevation: float | None, manual_waterline: bool,
+    top_limits: list[dict], limits_key: str, manual_water_elevation: float | None, manual_waterline: bool, history: dict,
 ) -> dict | None:
     st.subheader("Поперечный профиль")
     preview = partial(
@@ -569,6 +584,29 @@ def _edit_profile_on_chart(
         "Редактировать на графике", ["Расчётные участки", "Ситуация", "Точки профиля"], default="Расчётные участки",
         required=True, wrap=True, key=f"{view_key}_chart_edit_scope",
     )
+    state = st.session_state
+    with toolbar.container(key="chart_sector_history", horizontal=True, gap=None, width="content"):
+        for action, opposite, label, icon in (
+            ("undo", "redo", "Отменить", "undo"),
+            ("redo", "undo", "Повторить", "redo"),
+        ):
+            revision = history["revision"]
+            selected = st.segmented_control(
+                f"{label} правку на графике", [label],
+                format_func=lambda value, icon=icon: f":material/{icon}: {value}",
+                key=f"{view_key}_history_{action}_{revision}", label_visibility="collapsed",
+                disabled=not history[action], wrap=True,
+            )
+            if selected:
+                before = history["current"]
+                history["revision"] += 1
+                history[opposite].append(history["current"])
+                history["current"] = history[action].pop()
+                selection_key = f"{view_key}_sector_selection_revision"
+                state[selection_key] = state.get(selection_key, 0) + 1
+                return {"_history_replay": True, **{
+                    table: deepcopy(rows) for table, rows in history["current"].items() if rows != before[table]
+                }}
     if scope == "Ситуация":
         return _edit_situation_on_chart(
             preview, points, situation, borders, situation_key, borders_key, view_key, toolbar, top_limits, limits_key,
@@ -760,22 +798,32 @@ def _edit_profile(data: dict, key: str, initial_manual_waterline: bool) -> dict:
         })
         top_limits = [{**line, "description": line["description"] or ""} for line in top_limits]
 
+    current = {
+        "points": points, "sectors": sectors, "situation": situation, "borders": borders,
+        "top_limits": top_limits, "erosion": limits,
+    }
+    history = st.session_state.get("profile_chart_history")
+    if history is None or (history["key"], history["current"]) != (key, current):
+        history = {"key": key, "current": deepcopy(current), "undo": [], "redo": [], "revision": 0}
+        st.session_state["profile_chart_history"] = history
+
     manual_water_elevation = _number_or_text(waterline.strip())
     with preview:
         chart_edit = _edit_profile_on_chart(
             points, sectors, situation, borders,
             sector_draft["editor_key"], situation_draft["editor_key"],
             point_draft["editor_key"], border_draft["editor_key"], key, top_limits, top_limit_draft["editor_key"],
-            manual_water_elevation if is_number(manual_water_elevation) else None, manual_waterline,
+            manual_water_elevation if is_number(manual_water_elevation) else None, manual_waterline, history,
         )
 
     with probability_section:
         probabilities, design_index = _edit_probabilities(data, key)
 
     updates = {"sectors": extended_sectors} if extended_sectors is not None else {}
+    replay = chart_edit is not None and chart_edit.pop("_history_replay", False)
     if chart_edit is not None:
         updates.update(chart_edit)
-    if "points" in updates and (origin := updates["points"][0]["x"]):
+    if not replay and "points" in updates and (origin := updates["points"][0]["x"]):
         def rebase(rows, *fields):
             return [
                 {**row, **{field: row[field] - origin for field in fields if row[field] is not None}}
@@ -789,6 +837,10 @@ def _edit_profile(data: dict, key: str, initial_manual_waterline: bool) -> dict:
         # Сбрасываем выбор Vega, чтобы не применить тот же жест повторно.
         origin_revision_key = f"{key}_point_origin_revision"
         st.session_state[origin_revision_key] = st.session_state.get(origin_revision_key, 0) + 1
+    if chart_edit and not replay and any(rows != current[table] for table, rows in updates.items()):
+        history["undo"].append(history["current"])
+        history["current"] = deepcopy({**current, **updates})
+        history["redo"].clear()
     if updates:
         drafts = {
             "points": point_draft, "sectors": sector_draft, "situation": situation_draft, "borders": border_draft,

@@ -8,6 +8,30 @@ import streamlit as st
 
 _toolbar = ContextVar("page_toolbar")
 _WORKSPACE_SPACING = ".stMain .stMainBlockContainer { padding-inline: clamp(1rem, 3vw, 2rem); }"
+_SECTOR_HISTORY_SHORTCUTS = r"""
+if (!document.documentElement.dataset.hydraulicSectorHistoryShortcuts) {
+    document.documentElement.dataset.hydraulicSectorHistoryShortcuts = "true";
+    document.addEventListener("keydown", event => {
+        if (event.defaultPrevented || event.repeat || event.isComposing || event.altKey
+            || (!event.ctrlKey && !event.metaKey) || document.querySelector('[role="dialog"]')) return;
+        if (event.composedPath().some(node => node instanceof Element
+            && (node.isContentEditable || node.matches('input, textarea, select, [role="grid"]')))) return;
+
+        const undo = event.code === "KeyZ" && !event.shiftKey;
+        const redo = (event.code === "KeyZ" && event.shiftKey)
+            || (event.code === "KeyY" && event.ctrlKey && !event.metaKey && !event.shiftKey);
+        if (!undo && !redo) return;
+        const buttons = document.querySelectorAll(
+            '.st-key-chart_sector_history button[data-variant="segmented_control"]'
+        );
+        const button = buttons[undo ? 0 : 1];
+        if (!button || button.disabled || button.getAttribute("aria-disabled") === "true"
+            || !button.getClientRects().length) return;
+        event.preventDefault();
+        button.click();
+    });
+}
+"""
 _WIDGET_TRANSLATIONS = r"""
 if (document.documentElement.dataset.hydraulicRussianWidgets !== "5") {
     document.documentElement.dataset.hydraulicRussianWidgets = "5";
@@ -129,6 +153,7 @@ def render_layout_style():
         document.head.append(style);
     }}
     {_WIDGET_TRANSLATIONS}
+    {_SECTOR_HISTORY_SHORTCUTS}
     </script>
     """, unsafe_allow_javascript=True)
     st.html("""
