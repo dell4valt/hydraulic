@@ -802,7 +802,9 @@ def test_profile_edit_sectors_on_chart():
     send_chart_selection({"sector_to_delete": [{"sector_index": 0}], "profile_zoom": zoom})
     assert len(app.segmented_control) == 4
     assert next(button for button in app.button if button.label == "Удалить участок").disabled
-    next(field for field in app.text_input if field.label == "Название").set_value("Пойма").run()
+    name = next(field for field in app.selectbox if field.label == "Название")
+    assert name.proto.accept_new_options
+    name.set_value("Правая пойма").run()
     next(field for field in app.number_input if field.label == "n").set_value(0.61).run()
     assert "от 0,01 до 0,6" in app.error[0].value
     next(field for field in app.number_input if field.label == "n").set_value(0.035)
@@ -811,13 +813,13 @@ def test_profile_edit_sectors_on_chart():
     assert_zoom_restored()
     table = next(frame for frame in app.dataframe if frame.proto.id.endswith("_sectors"))
     assert table.value.to_dict("records") == [
-        {"name": "Пойма", "start_point": 0, "end_point": 3, "roughness": 0.035, "slope": 2.4},
+        {"name": "Правая пойма", "start_point": 0, "end_point": 3, "roughness": 0.035, "slope": 2.4},
     ]
 
     click(app, "Сохранить створ")
     assert not app.error
     assert app.session_state["project_profiles"][profile_id]["sectors"] == [
-        {"name": "Пойма", "start_point": 0, "end_point": 3, "roughness": 0.035, "slope": 2.4},
+        {"name": "Правая пойма", "start_point": 0, "end_point": 3, "roughness": 0.035, "slope": 2.4},
     ]
 
 

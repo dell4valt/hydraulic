@@ -502,7 +502,50 @@ def _edit_points_on_chart(preview, points, sectors, situation, borders, key, vie
         return None
 
 
-def _edit_sector_on_chart(preview, points, sectors, valid_points, key, view_key):
+_STANDARD_SECTOR_NAMES = {"русло", "левая пойма", "правая пойма"}
+
+
+def _suggest_sector_name(sector, points, borders, valid_points):
+    start, end = sector["start_point"], sector["end_point"]
+    bank_types = {"бровка левая", "бровка правая"}
+    if not any((row["type"] or "").strip().casefold() in bank_types for row in borders):
+        if start not in valid_points or end not in valid_points:
+            return None
+        x_min = min(points[index]["x"] for index in valid_points)
+        x_max = max(points[index]["x"] for index in valid_points)
+        if x_max == x_min:
+            return None
+        midpoint = (points[start]["x"] + points[end]["x"]) / 2
+        fraction = (midpoint - x_min) / (x_max - x_min)
+        if fraction < 1 / 3:
+            return "Левая пойма"
+        if fraction > 2 / 3:
+            return "Правая пойма"
+        return "Русло"
+
+    banks = {}
+    for side in ("левая", "правая"):
+        candidates = {
+            row["point"] for row in borders
+            if (row["type"] or "").strip().casefold() == f"бровка {side}"
+            and row["point"] in valid_points
+        }
+        if len(candidates) != 1:
+            return None
+        banks[side] = candidates.pop()
+    left, right = banks["левая"], banks["правая"]
+    if left >= right:
+        return None
+    if end <= left:
+        return "Левая пойма"
+    if start >= right:
+        return "Правая пойма"
+    if left <= start < end <= right:
+        return "Русло"
+    return None
+
+
+def _edit_sector_on_chart(preview, points, sectors, borders, valid_points, key, view_key):
     state = st.session_state
     fields = st.container(horizontal=True, vertical_alignment="bottom")
     drag_targets = {}
@@ -536,7 +579,23 @@ def _edit_sector_on_chart(preview, points, sectors, valid_points, key, view_key)
     field_key = f"{key}_sector_edit_{selected}_{tuple(sector.values())!r}"
     updated = [item.copy() for item in sectors]
     current = updated[selected]
-    current["name"] = fields.text_input("Название", sector["name"], width=170, key=f"{field_key}_name")
+    suggested_name = _suggest_sector_name(sector, points, borders, valid_points)
+    original_name = sector["name"]
+    manual_names = state.setdefault(f"{view_key}_manual_sector_names", set())
+    bounds = (sector["start_point"], sector["end_point"])
+    default_name = original_name
+    if suggested_name and (*bounds, original_name) not in manual_names and (
+        original_name.casefold() in _STANDARD_SECTOR_NAMES
+        or (original_name.startswith("Участок ") and original_name.removeprefix("Участок ").isdigit())
+    ):
+        default_name = suggested_name
+    names = list(dict.fromkeys(["Левая пойма", "Русло", "Правая пойма", *(item["name"] for item in sectors)]))
+    current["name"] = fields.selectbox(
+        "Название", names, index=names.index(default_name), accept_new_options=True, width=200,
+        key=f"{field_key}_name", help="Выберите подсказку или введите своё название и нажмите Enter.",
+    ) or original_name
+    if current["name"] != default_name:
+        manual_names.add((*bounds, current["name"]))
     current["roughness"] = fields.number_input(
         "n", value=float(sector["roughness"]), step=0.01, help="Коэффициент шероховатости",
         format="%.10g", width=120, key=f"{field_key}_roughness",
@@ -640,7 +699,7 @@ def _edit_profile_on_chart(
         if all(value is not None and isfinite(value) for value in (point["x"], point["y"]))
     }
     if mode == "Редактировать":
-        return _edit_sector_on_chart(preview, points, sectors, valid_points, key, view_key)
+        return _edit_sector_on_chart(preview, points, sectors, borders, valid_points, key, view_key)
 
     targets = {index for sector in sectors for index in range(sector["start_point"] + 1, sector["end_point"])}
     st.caption("Щёлкните точку внутри участка, чтобы сразу разделить его по этой точке.")
@@ -654,12 +713,19 @@ def _edit_profile_on_chart(
     updated = [sector.copy() for sector in sectors]
     index = next(index for index, sector in enumerate(updated) if sector["start_point"] < point < sector["end_point"])
     sector = updated[index]
+    original_bounds_and_name = (sector["start_point"], sector["end_point"], sector["name"])
     names = {item["name"] for item in sectors}
-    number = 2
-    while f"{sector['name']} ({number})" in names:
+    number = 1
+    while f"Участок {number}" in names:
         number += 1
-    updated.insert(index + 1, {**sector, "name": f"{sector['name']} ({number})", "start_point": point})
+    new_sector = {**sector, "name": f"Участок {number}", "start_point": point}
+    new_sector["name"] = _suggest_sector_name(new_sector, points, borders, valid_points) or new_sector["name"]
     sector["end_point"] = point
+    if sector["name"].casefold() in _STANDARD_SECTOR_NAMES and original_bounds_and_name not in state.get(
+        f"{view_key}_manual_sector_names", ()
+    ):
+        sector["name"] = _suggest_sector_name(sector, points, borders, valid_points) or sector["name"]
+    updated.insert(index + 1, new_sector)
     return {"sectors": updated}
 
 
