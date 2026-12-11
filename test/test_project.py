@@ -813,6 +813,16 @@ def test_profile_edit_sectors_on_chart():
     name = next(field for field in app.selectbox if field.label == "Название")
     assert name.proto.accept_new_options
     name.set_value("Правая пойма").run()
+    category = next(field for field in app.selectbox if field.label == "Колонка таблицы В.9")
+    assert category.value == "Поймы"
+    picker = next(item for item in app.get("bidi_component")
+                  if item.proto.component_name.endswith("hydraulic_roughness_table"))
+    row = next(index for index, (value, _) in enumerate(json.loads(picker.proto.json)["rows"]) if value == "0,065")
+    widgets = app._tree.get_widget_states()
+    trigger = widgets.widgets.add(id=_make_trigger_id(picker.proto.id, "events"))
+    trigger.json_trigger_value = json.dumps([{"event": "row", "value": row}])
+    app._run(widgets)
+    assert next(field for field in app.number_input if field.label == "n").value == 0.065
     next(field for field in app.number_input if field.label == "n").set_value(0.61).run()
     assert "от 0,01 до 0,6" in app.error[0].value
     next(field for field in app.number_input if field.label == "n").set_value(0.035)

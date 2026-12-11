@@ -13,6 +13,7 @@ from hydraulic.longitudinal import station_distance, water_surface_slopes
 from hydraulic.models import SituationSector
 from hydraulic.profile_data import make_morfostvor, validate_profile_data
 from hydraulic.profile_validation import is_index, is_number, validate_profile_sectors
+from hydraulic.roughness import ROUGHNESS_REFERENCE, ROUGHNESS_SCALE
 from hydraulic.ui.page_layout import page_heading
 from hydraulic.ui.profile_json_links import render_profile_json_links
 from hydraulic.ui.profile_location import select_profile_location
@@ -20,6 +21,7 @@ from hydraulic.ui.profile_point_axis import lock_profile_point_axis
 from hydraulic.ui.profile_point_click import read_profile_click
 from hydraulic.ui.profile_points import delete_profile_points, insert_profile_point, move_profile_point
 from hydraulic.ui.profile_preview import render_profile_preview
+from hydraulic.ui.roughness_table import select_roughness_row
 from hydraulic.ui.project_ui import add_project_profiles, delete_project_profile, mark_profiles_changed
 
 
@@ -59,6 +61,8 @@ _SECTOR_TOOLBAR_STYLE = """
 }
 :is(.st-key-chart_sector_toolbar, .st-key-chart_situation_toolbar, .st-key-chart_point_toolbar, .st-key-chart_sector_history, .st-key-sector_slope_field)
     button[data-variant="segmented_control"]
+    [data-testid="stMarkdownContainer"],
+.st-key-sector_roughness_field button[data-testid="stPopoverButton"]
     [data-testid="stMarkdownContainer"] {
     position: absolute;
     top: calc(100% + 0.3rem);
@@ -79,29 +83,66 @@ _SECTOR_TOOLBAR_STYLE = """
 }
 :is(.st-key-chart_sector_toolbar, .st-key-chart_situation_toolbar, .st-key-chart_point_toolbar, .st-key-chart_sector_history, .st-key-sector_slope_field)
     button[data-variant="segmented_control"]:is(:hover, :focus-visible)
+    [data-testid="stMarkdownContainer"],
+.st-key-sector_roughness_field button[data-testid="stPopoverButton"]:is(:hover, :focus-visible)
     [data-testid="stMarkdownContainer"] { opacity: 1; }
 .st-key-chart_sector_history .stElementContainer:hover button:disabled [data-testid="stMarkdownContainer"] {
     opacity: 1;
 }
-.st-key-sector_slope_field { position: relative; }
-.st-key-sector_slope_field :is([data-testid="stNumberInputStepDown"], [data-testid="stNumberInputStepUp"]) {
+[data-testid="stPopoverBody"][aria-label="Подобрать коэффициент шероховатости n по таблице"] {
+    width: min(44rem, calc(100vw - 2rem));
+    max-width: calc(100vw - 2rem);
+}
+:is(.st-key-sector_slope_field, .st-key-sector_roughness_field) { position: relative; }
+:is(.st-key-sector_slope_field, .st-key-sector_roughness_field)
+    :is([data-testid="stNumberInputStepDown"], [data-testid="stNumberInputStepUp"]) {
     display: none;
 }
-.st-key-sector_slope_field [data-testid="stNumberInputField"] { padding-inline-end: 2.5rem; }
-.st-key-sector_slope_field .stElementContainer:has([data-testid="stButtonGroup"]) {
+:is(.st-key-sector_slope_field, .st-key-sector_roughness_field) [data-testid="stNumberInputField"] {
+    padding-inline-end: 2.5rem;
+}
+.st-key-sector_slope_field .stElementContainer:has([data-testid="stButtonGroup"]),
+.st-key-sector_roughness_field > :is([data-testid="stPopover"], :has([data-testid="stPopover"])) {
     position: absolute;
     inset-inline-end: .125rem;
     bottom: .125rem;
     width: auto;
     z-index: 1;
 }
-.st-key-sector_slope_field button[data-variant="segmented_control"] {
+.st-key-sector_slope_field button[data-variant="segmented_control"],
+.st-key-sector_roughness_field button[data-testid="stPopoverButton"] {
+    display: flex;
+    align-items: center;
+    justify-content: center;
     border: 0;
     background: transparent;
+    height: 2.25rem;
     min-height: 2.25rem;
     width: 2.25rem;
     padding: 0;
 }
+.st-key-sector_roughness_field button[data-testid="stPopoverButton"] > div {
+    margin-inline: 0;
+}
+.st-key-sector_roughness_field button[data-testid="stPopoverButton"] > div > [aria-hidden="true"] {
+    display: none;
+}
+:is(.st-key-sector_slope_field, .st-key-sector_roughness_field) button [data-testid="stIconMaterial"] {
+    width: 1rem;
+    height: 1rem;
+    font-size: 1rem;
+}
+.st-key-sector_slope_field button[data-variant="segmented_control"]:enabled,
+.st-key-sector_roughness_field button[data-testid="stPopoverButton"]:enabled {
+    color: var(--st-text-color, #1e293b);
+}
+.st-key-sector_slope_field button[data-variant="segmented_control"]:is(:hover, [data-hovered]),
+.st-key-sector_roughness_field button[data-testid="stPopoverButton"]:is(:hover, [data-hovered]) {
+    background: transparent;
+    color: var(--st-text-color, #1e293b);
+    border-color: transparent;
+}
+.st-key-sector_roughness_field button[data-testid="stPopoverButton"] { position: relative; overflow: visible; }
 .st-key-sector_slope_field .stElementContainer:hover button:disabled [data-testid="stMarkdownContainer"] {
     opacity: 1;
 }
@@ -645,10 +686,35 @@ def _edit_sector_on_chart(preview, points, sectors, borders, valid_points, key, 
     ) or original_name
     if current["name"] != default_name:
         manual_names.add((*bounds, current["name"]))
-    current["roughness"] = fields.number_input(
+    roughness_field = fields.container(key="sector_roughness_field", width=120, gap=None)
+    current["roughness"] = roughness_field.number_input(
         "n", value=float(sector["roughness"]), step=0.01, help="Коэффициент шероховатости",
-        format="%.10g", width=120, key=f"{field_key}_roughness",
+        format="%.10g", key=f"{field_key}_roughness",
     )
+    with roughness_field.popover(
+        "Подобрать коэффициент шероховатости n по таблице", icon=":material/table_view:",
+        key=f"{field_key}_roughness_reference",
+    ):
+        category_name = current["name"].strip().casefold()
+        if category_name not in _STANDARD_SECTOR_NAMES and suggested_name:
+            category_name = suggested_name.casefold()
+        categories = list(ROUGHNESS_SCALE)
+        default_category = (
+            "Поймы" if "пойма" in category_name else "Равнинные реки" if category_name == "русло" else None
+        )
+        category = st.selectbox(
+            "Колонка таблицы В.9", categories,
+            index=categories.index(default_category) if default_category else None,
+            placeholder="Выберите колонку", key=f"{field_key}_roughness_category",
+            label_visibility="collapsed",
+        )
+        if category:
+            rows = list(ROUGHNESS_SCALE[category].items())
+            selected_row = select_roughness_row(rows, key=f"{field_key}_roughness_table_{category}")
+            if is_index(selected_row, len(rows)):
+                current["roughness"] = rows[selected_row][0]
+        st.caption(f"[Таблица В.9 СП 529.1325800.2023]({ROUGHNESS_REFERENCE})")
+
     slope_field = fields.container(key="sector_slope_field", width=145, gap=None)
     current["slope"] = slope_field.number_input(
         "Уклон, ‰", value=float(sector["slope"]), step=0.1, format="%.10g", key=f"{field_key}_slope",
