@@ -104,6 +104,15 @@ def render_layout_style():
     """, unsafe_allow_javascript=True)
     st.html("""
     <style>
+    .stMain [data-testid="stMarkdownContainer"] hr {
+        margin-block: .5rem;
+    }
+    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"]:has(> hr:only-child) {
+        display: flow-root;
+    }
+    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] hr {
+        margin-block: 0;
+    }
     div:has(> .st-key-workspace_header) {
         position: sticky;
         top: 0;
