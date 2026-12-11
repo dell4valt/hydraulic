@@ -277,7 +277,7 @@ def render_layout_style():
     }
     .st-key-settings_category [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected] {
         box-shadow: inset .1875rem 0 0 var(--st-primary-color, #2563eb);
-        background: color-mix(in srgb, var(--st-primary-color, #2563eb) 9%, transparent);
+        background: rgb(237, 245, 255);
     }
     .st-key-settings_category [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:focus-visible {
         outline: 2px solid var(--st-primary-color, #2563eb);
