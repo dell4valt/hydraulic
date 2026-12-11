@@ -13,6 +13,7 @@ from hydraulic.scour import (
     Point,
     REDUCED_SURVEY_PROCESSES,
     VERTICAL_PROCESSES,
+    bounded_scour_line,
     build_scour_line,
     horizontal_scour_line,
     join_scour_line_to_bed,
@@ -122,6 +123,94 @@ def dune_deformation(bed, surveyed, water):
     return 0.1 * 1.3 * (water - surveyed)
 
 
+def reach_survey_parameters(profile_id, parameters, profiles):
+    """Подбирает значения по промерным створам и возвращает их с источниками."""
+    selected = parameters.get("reach_profiles", profiles)
+    observations = []
+    depths = []
+    for key in selected:
+        if key == profile_id or key not in profiles:
+            continue
+        model = make_morfostvor(profiles[key])
+        bottom = min(model.y)
+        water_at_bottom = None
+        lines = model.situation_waterlines
+        if lines:
+            for sector, _ in lines:
+                start, end = sector.start_point, sector.end_point
+                left, right = model.x[start], model.x[end]
+                for index in range(start, end + 1):
+                    fraction = (model.x[index] - left) / (right - left)
+                    water = model.y[start] + fraction * (model.y[end] - model.y[start])
+                    depth = water - model.y[index]
+                    if depth >= 0:
+                        depths.append((depth, key))
+                        if model.y[index] == bottom:
+                            water_at_bottom = water if water_at_bottom is None else max(water_at_bottom, water)
+        else:
+            water = model.longitudinal_water_elevation
+            if water is not None and water >= bottom:
+                water_at_bottom = water
+                depths.append((water - bottom, key))
+        observations.append((bottom, water_at_bottom, key))
+
+    automatic = {}
+    if observations:
+        bottom, water, key = min(observations, key=lambda row: (row[0], row[1] is None))
+        automatic["reach_bottom"] = (bottom, key)
+        if water is not None:
+            automatic["reach_water"] = (water, key)
+    if depths:
+        automatic["reach_depth"] = max(depths, key=lambda row: row[0])
+    return automatic
+
+
+def effective_reach_parameters(parameters, automatic):
+    return {**{field: value for field, (value, _) in automatic.items()}, **parameters}
+
+
+def reach_minimum_ppr(parameters, surveyed, water):
+    """Отметка ППР, высота гряд, поправка по ВСН и погрешность промеров."""
+    bottom = parameters.get("reach_bottom")
+    depth = parameters.get("reach_depth")
+    reach_water = parameters.get("reach_water")
+    if bottom is None or surveyed is None or water is None or (depth is None and reach_water is None):
+        return None
+    depth = reach_water - bottom if depth is None else depth
+    coefficient = parameters.get("reach_dune_coefficient", 0.13)
+    error = parameters.get("reach_survey_error", 0.02)
+    if depth < 0 or water < surveyed:
+        raise ValueError("Проверьте глубину участка и уровни воды. Отметка 5% должна быть не ниже уреза в створе.")
+    height = coefficient * depth
+    delta = 0.1 * 1.3 * (water - surveyed)
+    return bottom - height - delta - error, height, delta, error
+
+
+def reach_minimum_line(source, parameters, elevation):
+    points = source["points"]
+    start, end = (parameters.get(field) for field in ("reach_left_limit", "reach_right_limit"))
+    angles = tuple(parameters.get(field) for field in ("reach_left_angle", "reach_right_angle"))
+    rates = tuple(parameters.get(field) for field in ("reach_left_rate", "reach_right_rate"))
+    years = parameters.get("reach_years")
+    retreats = None
+    if elevation > min(y for _, y in points):
+        raise ValueError("Отметка ППР должна быть не выше минимальной отметки дна в проектном створе.")
+    if start is not None or end is not None:
+        if start is None or end is None:
+            raise ValueError("Укажите обе границы горизонтального участка ППР.")
+    elif any(rate is not None for rate in rates) or years is not None:
+        left, right = bank_crests(points, source.get("situation_borders", []), parameters).values()
+        if any(value is None for value in (left, right, years, *rates)):
+            raise ValueError("Для расчёта ширины задайте обе бровки, обе скорости и срок прогноза.")
+        retreats = (rates[0] * years, rates[1] * years)
+        start, end = points[left][0] - retreats[0], points[right][0] + retreats[1]
+    elif any(angle is not None for angle in angles):
+        raise ValueError("Чтобы построить откосы, задайте границы горизонтального участка или параметры отступления бровок.")
+    else:
+        return ScourProfile(horizontal_scour_line(points, elevation))
+    return ScourProfile(bounded_scour_line(points, elevation, start, end, *angles), retreats)
+
+
 def mountain_profile_slope(profile_id, water_level, profiles, longitudinal):
     manual_slopes = longitudinal.get("slopes", {})
     if profile_id in manual_slopes:
@@ -202,6 +291,19 @@ def profile_scour(profile_id, calculated, parameters, profiles, longitudinal) ->
     use_scheme = process in (None, "free_meandering") or reduced_survey
     mountain = parameters.get("vertical_method") == "mountain_1972"
     try:
+        if parameters.get("vertical_method") == "reach_minimum":
+            effective = effective_reach_parameters(parameters, reach_survey_parameters(profile_id, parameters, profiles))
+            surveyed = parameters.get("survey")
+            water = parameters.get("five_percent")
+            if surveyed is None:
+                model = calculated if calculated is not None else make_morfostvor(source)
+                surveyed = model.longitudinal_water_elevation
+            if water is None and calculated is not None:
+                water = five_percent_elevation(calculated.levels_result)
+            if water is None and "reach_bottom" in effective:
+                water = calculate_five_percent_elevation(source)
+            result = reach_minimum_ppr(effective, surveyed, water)
+            return reach_minimum_line(source, parameters, result[0]) if result is not None else ScourProfile([])
         if not use_scheme:
             text = parameters.get("scour_profile", {}).get(process)
             if text:

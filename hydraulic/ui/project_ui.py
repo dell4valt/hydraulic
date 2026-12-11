@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-from collections import Counter
+from functools import partial
 from contextlib import contextmanager
 from copy import deepcopy
 from threading import RLock
@@ -90,37 +90,86 @@ def initialize_project_state() -> None:
     state.setdefault("active_profile_id", None)
 
 
+def mark_profiles_changed():
+    st.session_state["profile_project_changed"] = True
+    st.session_state.pop("profile_export_id", None)
+
+
 def add_project_profiles(profiles: list[dict]) -> None:
     state = st.session_state
     added = {uuid4().hex: data for data in profiles}
     state["project_profiles"].update(added)
     state["active_profile_id"] = next(iter(added))
+    mark_profiles_changed()
 
 
-def _select_profile(key: str, refresh_page: bool) -> None:
-    st.session_state["active_profile_id"] = st.session_state[key]
+def delete_project_profile(profile_id: str) -> None:
+    state = st.session_state
+    profiles = state["project_profiles"]
+    index = list(profiles).index(profile_id)
+    del profiles[profile_id]
+    if state["active_profile_id"] == profile_id:
+        remaining = list(profiles)
+        state["active_profile_id"] = remaining[min(index, len(remaining) - 1)] if remaining else None
+    state.get("project_deformations", {}).pop(profile_id, None)
+    state.get("calculation_results_by_source", {}).pop(profile_id, None)
+    longitudinal = state.get("longitudinal_state", {})
+    for field in ("stations", "slopes"):
+        longitudinal.get(field, {}).pop(profile_id, None)
+    if profile_id in longitudinal.get("profiles", []):
+        longitudinal["profiles"].remove(profile_id)
+    longitudinal.get("results", {}).pop(profile_id, None)
+    for field in ("all_profiles_report", "all_profiles_report_name", "all_profiles_calculation_key"):
+        state.pop(field, None)
+    mark_profiles_changed()
+
+
+def _activate_profile(profile_id):
+    st.session_state["active_profile_id"] = profile_id
     st.session_state.pop("new_profile_draft", None)
-    if refresh_page:
-        st.session_state["refresh_profile_page"] = True
+    st.rerun()
 
 
-def render_profile_selector(key: str = "profile_select", *, refresh_page: bool = False) -> None:
+def _request_profile(profile_id, guard_edits, refresh_page):
+    state = st.session_state
+    if guard_edits:
+        state["profile_leave_action"] = partial(_activate_profile, profile_id)
+    else:
+        state["active_profile_id"] = profile_id
+        if refresh_page:
+            state["refresh_profile_page"] = True
+
+
+def render_profile_selector(key="profile_select", *, refresh_page=False, guard_edits=False):
     state = st.session_state
     profiles = state["project_profiles"]
     if not profiles:
         return
+    ids = list(profiles)
+    labels = {item: f"{i}. {profiles[item]['title']}" for i, item in enumerate(ids, 1)}
+    draft = guard_edits and state.get("new_profile_draft")
+    active = None if draft else state["active_profile_id"]
+    state[key] = active
 
-    state[key] = state["active_profile_id"]
+    def select():
+        _request_profile(state[key], guard_edits, refresh_page)
 
-    titles = Counter(data["title"] for data in profiles.values())
-    labels = {
-        key: f"{data['title']} ({number})" if titles[data["title"]] > 1 else data["title"]
-        for number, (key, data) in enumerate(profiles.items(), 1)
-    }
-    st.selectbox(
-        "Расчётный створ", list(profiles), format_func=labels.__getitem__,
-        key=key, on_change=_select_profile, args=(key, refresh_page),
-    )
+    sidebar = key == "profile_select"
+    row = st.container(horizontal=True, gap="xsmall", key=f"profile_switch_{key}" if not sidebar else "profile_switch")
+    index = ids.index(active) if active in ids else len(ids)
+
+    def arrow(offset, label, help_text, shortcut):
+        target = index + offset
+        enabled = 0 <= target < len(ids)
+        row.button(label, key=f"{key}_{offset}", help=help_text, disabled=not enabled, shortcut=shortcut,
+                   on_click=_request_profile, args=(ids[target] if enabled else None, guard_edits, refresh_page))
+
+    if sidebar:
+        arrow(-1, "‹", "Предыдущий створ", "Left")
+    row.selectbox("Створ", ids, format_func=labels.__getitem__, index=None, required=True, placeholder="Новый створ",
+                  key=key, on_change=select, label_visibility="collapsed" if sidebar else "visible")
+    if sidebar:
+        arrow(1, "›", "Следующий створ", "Right")
     if refresh_page and state.pop("refresh_profile_page", False):
         st.rerun()
 
@@ -135,6 +184,13 @@ def replace_project(project: Project) -> None:
         ):
             del state[key]
     state.pop("new_profile_draft", None)
+    state.pop("project_dialog", None)
+    state.pop("project_profile_removals", None)
+    state.pop("project_profile_list_order", None)
+    state.pop("profile_project_changed", None)
+    state.pop("project_name_changed", None)
+    state.pop("profile_copy", None)
+    state.pop("profile_export_id", None)
     state["project_settings"] = project.settings
     sync_sidebar_settings(project.settings, replace=True)
     state["project_name"] = project.name
@@ -159,11 +215,10 @@ def render_project_imports(*, key_prefix: str = "") -> bool:
     generation = state.get("project_generation", 0)
     imported = False
     st.subheader("Импорт исходных данных")
-    excel, json_files = st.columns(2, border=True)
+    excel, json_files = st.columns(2)
     with excel:
-        st.markdown("**Excel**")
         workbook = st.file_uploader(
-            "Книга со створами", type=["xlsx", "xlsm"], key=f"{key_prefix}excel_import_{generation}",
+            "Книга Excel со створами", type=["xlsx", "xlsm"], key=f"{key_prefix}excel_import_{generation}",
         )
         if st.button("Добавить створы из Excel", disabled=workbook is None, key=f"{key_prefix}import_excel_submit"):
             try:
@@ -178,7 +233,6 @@ def render_project_imports(*, key_prefix: str = "") -> bool:
                 imported = True
 
     with json_files:
-        st.markdown("**JSON**")
         uploads = st.file_uploader(
             "JSON-файлы створов", type=["json"], accept_multiple_files=True,
             key=f"{key_prefix}profile_json_upload_{generation}",

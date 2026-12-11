@@ -1,6 +1,7 @@
 """Создание и редактирование исходных параметров створов."""
 
 from bisect import bisect_right
+from copy import deepcopy
 from datetime import date, datetime
 from functools import partial
 from math import isfinite
@@ -11,12 +12,14 @@ import streamlit as st
 from hydraulic.models import SituationSector
 from hydraulic.profile_data import make_morfostvor, validate_profile_data
 from hydraulic.profile_validation import is_index, is_number, validate_profile_sectors
+from hydraulic.ui.page_layout import page_heading
 from hydraulic.ui.profile_json_links import render_profile_json_links
+from hydraulic.ui.profile_location import select_profile_location
 from hydraulic.ui.profile_point_axis import lock_profile_point_axis
 from hydraulic.ui.profile_point_click import read_profile_click
 from hydraulic.ui.profile_points import delete_profile_points, insert_profile_point, move_profile_point
 from hydraulic.ui.profile_preview import render_profile_preview
-from hydraulic.ui.project_ui import add_project_profiles
+from hydraulic.ui.project_ui import add_project_profiles, delete_project_profile, mark_profiles_changed
 
 
 _SECTOR_MODE_ICONS = {
@@ -687,20 +690,40 @@ def _edit_profile_on_chart(
 
 
 def _edit_profile(data: dict, key: str, initial_manual_waterline: bool) -> dict:
-    st.subheader("Общие данные")
-    title = st.text_input("Название створа", data["title"], key=f"{key}_title")
-    left, right = st.columns(2)
-    with left:
-        coords = st.text_input(
-            "Координаты створа", data["coords"], key=f"{key}_coords",
-            help="Координата середины профиля, в системе координат WGS84. Координаты указываются через запятую",
+    with st.container(gap="xsmall"):
+        title_column, date_column, step_column = st.columns([2, 1, 1], gap="small")
+        with title_column:
+            title = st.text_input("Название створа", data["title"], key=f"{key}_title")
+        with date_column:
+            survey_date = _edit_survey_date(data["date"], f"{key}_date")
+        with step_column:
+            saved_step = data["dh"]
+            whole_step = round(saved_step)
+            dh = st.number_input("Расчётный шаг, см", min_value=1, value=whole_step, step=1, key=f"{key}_dh")
+            if saved_step != whole_step:
+                st.caption(f"Исходный шаг — {saved_step:g} см. При сохранении применяется целое значение из поля.")
+
+        coords_column, waterline_column, mode_column = st.columns(
+            [2, 1, 1], gap="small", vertical_alignment="bottom",
         )
-        survey_date = _edit_survey_date(data["date"], f"{key}_date")
-    with right:
-        waterline_column, mode_column = st.columns(2, vertical_alignment="bottom")
+        with coords_column:
+            coords_key = f"{key}_coords"
+            if pending := st.session_state.pop(f"{coords_key}_pending", None):
+                st.session_state[coords_key] = pending
+            with st.container(key="profile_coordinates", gap=None):
+                coords = st.text_input(
+                    "Координаты створа", data["coords"], key=coords_key,
+                    help="Широта и долгота середины профиля в WGS84 через запятую.",
+                )
+                open_map = st.button(
+                    "Выбрать на карте", icon=":material/location_on:", help="Выбрать на карте",
+                    key=f"{key}_location", type="tertiary",
+                )
+            if open_map:
+                select_profile_location(coords_key, coords)
         with mode_column:
             manual_waterline = st.checkbox(
-                "Использовать ручную отметку", value=initial_manual_waterline, key=f"{key}_manual_waterline",
+                "Ручной урез воды", value=initial_manual_waterline, key=f"{key}_manual_waterline",
                 help="Снимите галочку, чтобы определять урез автоматически по участкам ситуации.",
             )
         with waterline_column:
@@ -708,11 +731,6 @@ def _edit_profile(data: dict, key: str, initial_manual_waterline: bool) -> dict:
                 "Урез воды вручную, м", str(data["waterline"]), key=f"{key}_waterline",
                 disabled=not manual_waterline,
             )
-        saved_step = data["dh"]
-        whole_step = round(saved_step)
-        dh = st.number_input("Расчётный шаг, см", min_value=1, value=whole_step, step=1, key=f"{key}_dh")
-        if saved_step != whole_step:
-            st.caption(f"В исходных данных шаг {saved_step:g} см. При сохранении применяется целое значение из поля.")
 
     preview = st.container()
     st.subheader("Точки и расчётные участки")
@@ -867,11 +885,13 @@ def _save_profile(payload: dict, profile_id: str | None) -> None:
     state = st.session_state
     if profile_id is None:
         add_project_profiles([updated])
+        state.pop("profile_copy", None)
         state.pop("new_profile_draft", None)
     else:
         state["project_profiles"][profile_id] = updated
+        mark_profiles_changed()
     state["profile_editor_revision"] = state.get("profile_editor_revision", 0) + 1
-    st.toast("Створ сохранён.")
+
 
 
 def _cancel_profile_navigation() -> None:
@@ -882,6 +902,9 @@ def _cancel_profile_navigation() -> None:
 def _confirm_profile_leave(action, payload: dict, profile_id: str | None) -> None:
     st.write("В створе есть несохранённые изменения. Сохраните их или продолжите без сохранения.")
     controls = st.container(horizontal=True)
+    if controls.button("Отмена", key="profile_leave_cancel"):
+        _cancel_profile_navigation()
+        st.rerun()
     if controls.button("Сохранить", type="primary", key="profile_leave_save"):
         try:
             _save_profile(payload, profile_id)
@@ -893,29 +916,68 @@ def _confirm_profile_leave(action, payload: dict, profile_id: str | None) -> Non
     if controls.button("Продолжить без сохранения", key="profile_leave_discard"):
         state = st.session_state
         state.pop("new_profile_draft", None)
+        state.pop("profile_copy", None)
         state["profile_editor_revision"] = state.get("profile_editor_revision", 0) + 1
         _cancel_profile_navigation()
         action()
 
 
-def _start_new_profile() -> None:
-    st.session_state["new_profile_draft"] = True
+def _start_new_profile(source_id=None):
+    state = st.session_state
+    state["new_profile_draft"] = True
+    state["profile_editor_revision"] = state.get("profile_editor_revision", 0) + 1
+    if source_id:
+        copy = deepcopy(state["project_profiles"][source_id])
+        copy["title"] += " (копия)"
+        state["profile_copy"] = copy
     st.rerun()
+
+
+def _cancel_delete():
+    st.session_state.pop("delete_profile_id", None)
+
+
+@st.dialog("Удалить створ?", on_dismiss=_cancel_delete)
+def _confirm_delete(profile_id):
+    state = st.session_state
+    profiles = state["project_profiles"]
+    st.text(profiles[profile_id]["title"])
+    st.write("Створ, его несохранённые правки и связанные данные деформаций и продольного профиля будут удалены из проекта.")
+    controls = st.container(horizontal=True)
+    if controls.button("Отмена", key="cancel_delete"):
+        _cancel_delete()
+        st.rerun()
+    if controls.button("Удалить", key="confirm_delete", type="primary"):
+        _cancel_delete()
+        delete_project_profile(profile_id)
+        st.rerun()
 
 
 def render_profiles() -> None:
     state = st.session_state
-    st.header("Створы проекта")
-
     draft = state.get("new_profile_draft", False)
-    if not draft and st.sidebar.button("Новый створ", width="stretch"):
-        state["profile_leave_action"] = _start_new_profile
-    if draft and st.button("Отменить создание створа"):
-        state.pop("new_profile_draft", None)
-        draft = False
-
     profile_id = None if draft else state["active_profile_id"]
-    if draft:
+    with st.sidebar:
+        st.divider()
+        if draft:
+            if st.button("Отменить создание створа", width="stretch"):
+                state["profile_leave_action"] = st.rerun
+        else:
+            if st.button("Новый створ", icon=":material/add:", width="stretch"):
+                state["profile_leave_action"] = _start_new_profile
+            if profile_id:
+                if st.button("Дублировать створ", icon=":material/content_copy:", width="stretch"):
+                    state["profile_leave_action"] = partial(_start_new_profile, profile_id)
+                st.divider()
+                if st.button("Удалить створ", key="delete_profile", icon=":material/delete:", width="stretch"):
+                    state["delete_profile_id"] = profile_id
+                if state.get("delete_profile_id") == profile_id:
+                    _confirm_delete(profile_id)
+
+    if draft and "profile_copy" in state:
+        data = state["profile_copy"]
+        st.caption("Копия станет отдельным створом после сохранения.")
+    elif draft:
         title = "Новый створ"
         data = validate_profile_data({
             "title": title,
@@ -927,13 +989,19 @@ def render_profiles() -> None:
         })
         st.caption("Замените пример своими исходными данными, затем сохраните створ.")
     elif profile_id is None:
+        page_heading("Створ")
+        render_profile_json_links(None)
         if action := state.pop("profile_leave_action", None):
             action()
-        st.info("Создайте створ или импортируйте JSON через боковую панель.")
-        render_profile_json_links(None)
+        with st.container(key="profile_empty"):
+            st.info("Создайте створ или импортируйте JSON через боковую панель.")
         return
     else:
         data = state["project_profiles"][profile_id]
+
+    actions = page_heading("Створ", data["title"])
+    error_slot = st.empty()
+    render_profile_json_links(None if draft else data)
 
     revision = state.get("profile_editor_revision", 0)
     key = f"profile_editor_{state.get('project_generation', 0)}_{profile_id}_{revision}"
@@ -941,7 +1009,8 @@ def render_profiles() -> None:
     if initial_manual_waterline is None:
         source = make_morfostvor(data)
         initial_manual_waterline = source.legacy_water_elevation is not None and not source.situation_waterlines
-    payload = _edit_profile(data, key, initial_manual_waterline)
+    with st.container(key="profile_editor"):
+        payload = _edit_profile(data, key, initial_manual_waterline)
     baseline = {
         **data,
         "manual_waterline": initial_manual_waterline,
@@ -949,15 +1018,18 @@ def render_profiles() -> None:
         "probability": [[_number_or_text(str(label)), flow] for label, flow in data["probability"]],
     }
     has_changes = draft or payload != baseline
-    if st.sidebar.button("Сохранить створ", type="primary", width="stretch", disabled=not has_changes):
+    status = actions.empty()
+    status.caption("Есть изменения" if has_changes else "Сохранено в проекте")
+    if actions.button("Сохранить створ", icon=":material/save:", type="primary", disabled=not has_changes):
+        status.caption("Сохранение…")
         try:
             _save_profile(payload, profile_id)
         except ValueError as exc:
-            st.sidebar.error(f"Не удалось сохранить створ: {exc}")
+            status.caption("Ошибка сохранения")
+            error_slot.error(f"Не удалось сохранить створ: {exc}")
         else:
             st.rerun()
 
-    render_profile_json_links(None if draft else data)
     if action := state.get("profile_leave_action"):
         if has_changes:
             _confirm_profile_leave(action, payload, profile_id)

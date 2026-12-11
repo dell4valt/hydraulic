@@ -77,7 +77,7 @@ const pendingSaves = new WeakMap();
 
 async function saveFile(root, {id, text, filename}) {
   const pending = pendingSaves.get(root);
-  if (pending?.id !== id) return;
+  if (pending?.id !== id) return false;
   pendingSaves.delete(root);
   const file = new Blob([text], {type: "application/json"});
   if (pending.handle) {
@@ -98,6 +98,7 @@ async function saveFile(root, {id, text, filename}) {
     link.remove();
     setTimeout(() => URL.revokeObjectURL(link.href), 30000);
   }
+  return true;
 }
 
 export default function ({data, parentElement, setTriggerValue}) {
@@ -163,7 +164,9 @@ export default function ({data, parentElement, setTriggerValue}) {
     }
   };
   if (data.export) {
-    saveFile(parentElement, data.export).catch(() => {
+    saveFile(parentElement, data.export).then(saved => {
+      if (saved) request("exported", {id: data.export.id});
+    }).catch(() => {
       request("error", {message: "Не удалось сохранить файл проекта."});
     });
   }

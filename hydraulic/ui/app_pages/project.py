@@ -6,4 +6,4 @@ from hydraulic.ui.project_dialogs import render_project_settings
 
 
 st.title("Проект")
-render_project_settings(modal=False)
+render_project_settings()

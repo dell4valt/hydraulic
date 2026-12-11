@@ -1,5 +1,7 @@
 """Редактируемые параметры гидравлического приложения."""
 
+from contextlib import nullcontext
+
 import streamlit as st
 from matplotlib.colors import to_hex
 
@@ -10,10 +12,33 @@ import hydraulic.config as config
 from hydraulic.ui.project_ui import CALC_LABELS, save_applied_settings
 
 
-def render_settings_form(key_prefix: str = "cfg_") -> bool:
-    """Показывает редактируемые поля параметров расчёта и оформления из config.py."""
-    st.markdown("### Настройки расчёта и оформления")
-    st.caption("Сохранённые настройки применяются к следующим расчётам всех створов текущего проекта.")
+SETTINGS_CATEGORIES = {
+    "calculation": "Гидравлический расчёт",
+    "profile": "Поперечный профиль",
+    "longitudinal": "Продольный профиль",
+    "graphs": "Графики",
+    "report": "Отчёт",
+    "style": "Оформление",
+}
+
+
+def _render_flag_groups(groups, flags, key_prefix):
+    for heading, names in groups:
+        st.subheader(heading)
+        columns = st.columns(2)
+        for index, name in enumerate(names):
+            label, help_text = flags[name]
+            columns[index % 2].checkbox(
+                label, value=getattr(config, name), help=help_text, key=f"{key_prefix}{name}",
+            )
+
+
+def render_settings_form(key_prefix: str = "cfg_", *, category=None, actions=None, saved_settings=None) -> bool:
+    """Редактирует настройки проекта на странице или в диалоге."""
+    standalone = actions is not None
+    if not standalone:
+        st.markdown("### Настройки расчёта и оформления")
+    st.caption("Сохранённые настройки применяются ко всем створам текущего проекта.")
     color_labels = {
         "text": "Основной текст",
         "bottom_text": "Текст в подвале",
@@ -68,87 +93,112 @@ def render_settings_form(key_prefix: str = "cfg_") -> bool:
         "ax_profile_tick_labels": "Подписи делений профиля",
     }
 
-    with st.form(f"{key_prefix}settings_form"):
-        calculation_tab, profile_tab, longitudinal_tab, graphs_tab, report_tab, style_tab = st.tabs(
-            ["Расчёты", "Профиль", "Продольный профиль", "Графики", "Отчёт", "Стили"]
-        )
+    with nullcontext() if standalone else st.form(f"{key_prefix}settings_form"):
+        if standalone:
+            # Keep all widgets mounted so switching categories preserves edits.
+            st.html(f"""
+                <style>
+                .st-key-settings_sections
+                div:has(> .stVerticalBlock[class*="st-key-settings_section_"]:not(.st-key-settings_section_{category})) {{
+                    display: none;
+                }}
+                </style>
+            """)
+            sections = st.container(key="settings_sections")
+            tabs = [sections.container(key=f"settings_section_{name}") for name in SETTINGS_CATEGORIES]
+        else:
+            tabs = st.tabs(list(SETTINGS_CATEGORIES.values()))
+        calculation_tab, profile_tab, longitudinal_tab, graphs_tab, report_tab, style_tab = tabs
         with calculation_tab:
-            st.subheader("Параметры гидравлического расчёта")
-            chosen_calc = st.selectbox(
+            st.subheader("Метод расчёта")
+            flow_column, shezi_column = st.columns(2)
+            chosen_calc = flow_column.selectbox(
                 "Тип расчёта",
                 CALC_LABELS,
                 index=config.CALC_TYPE - 1,
                 help="Определяет формулу расчёта скорости потока для воды или селевого потока.",
+                key=f"{key_prefix}CALC_TYPE",
             )
-            chosen_shezi = st.selectbox(
+            chosen_shezi = shezi_column.selectbox(
                 "Формула коэффициента Шези",
                 config.SHEZI_TYPE_DEFAULTS,
                 index=config.SHEZI_TYPE_DEFAULTS.index(config.SHEZI_TYPE),
                 help="Выберите используемую формулу определения коэффициента Шези.",
+                key=f"{key_prefix}SHEZI_TYPE",
             )
             overflow_value = st.checkbox(
                 "Перелив через бровку",
                 value=config.OVERFLOW,
                 help="Расчёт с переливом через бровку или с заполнением всех участков одновременно.",
+                key=f"{key_prefix}OVERFLOW",
             )
             depth_value = st.checkbox(
                 "Использовать среднюю глубину вместо гидравлического радиуса",
                 value=config.USE_H_INSTEAD_R,
                 help="Меняет параметр глубины, используемый в расчёте скорости.",
+                key=f"{key_prefix}USE_H_INSTEAD_R",
             )
             after_max_q = st.number_input(
-                "Расчёт после максимального расхода (%)",
+                "Расчёт после максимального расхода, %",
                 min_value=0,
                 max_value=100,
                 value=int(config.PRC_CALCS_AFTER_MAX_Q),
                 help="Насколько продолжать расчёт после достижения максимального расхода.",
+                key=f"{key_prefix}PRC_CALCS_AFTER_MAX_Q",
             )
+            st.subheader("Сглаживание расчётных кривых")
             smooth = st.checkbox(
                 "Сглаживать расчётные кривые",
                 value=config.HYDRAULIC_CURVE_SMOOTHED,
                 help="Сглаживает локальные скачки кривых и сохраняет расчётные точки на графике.",
+                key=f"{key_prefix}HYDRAULIC_CURVE_SMOOTHED",
             )
-            tolerance = st.slider(
-                "Порог обнаружения скачка",
-                min_value=0.00,
-                max_value=0.08,
-                step=0.001,
-                format="%0.3f",
-                value=float(config.HYDRAULIC_CURVE_SMOOTHING_TOLERANCE),
-                help="Минимальное отклонение от локального тренда как доля диапазона кривой.",
-            )
-            points_per_interval = st.number_input(
-                "Шаг детализации сглаженной линии",
-                min_value=1,
-                max_value=20,
-                value=int(config.HYDRAULIC_CURVE_SMOOTHING_POINTS_PER_INTERVAL),
-                help="Количество отрезков отрисовки между соседними расчётными узлами.",
-            )
-            preserve_initial = st.number_input(
-                "Закрепить начальные точки",
-                min_value=0,
-                max_value=100,
-                value=int(config.HYDRAULIC_CURVE_SMOOTHING_PRESERVE_INITIAL_POINTS),
-                help="Число начальных расчётных точек, которые сглаживание не изменяет.",
-            )
-            smoothing_window = st.number_input(
-                "Соседние точки для плавного перехода",
-                min_value=0,
-                max_value=50,
-                value=int(config.HYDRAULIC_CURVE_SMOOTHING_WINDOW),
-                help="Сколько точек с каждой стороны локального скачка вовлекается в сглаживание.",
-            )
-            smoothing_strength = st.slider(
-                "Сила сглаживания соседних точек",
-                min_value=0.0,
-                max_value=1.0,
-                value=float(config.HYDRAULIC_CURVE_SMOOTHING_STRENGTH),
-                step=0.05,
-                help="Доля сглаживания соседних точек: 0 — без дополнительного сглаживания, 1 — максимально.",
-            )
+            with st.expander("Параметры сглаживания"):
+                tolerance = st.slider(
+                    "Порог обнаружения скачка",
+                    min_value=0.00,
+                    max_value=0.08,
+                    step=0.001,
+                    format="%0.3f",
+                    value=float(config.HYDRAULIC_CURVE_SMOOTHING_TOLERANCE),
+                    help="Минимальное отклонение от локального тренда как доля диапазона кривой.",
+                    key=f"{key_prefix}HYDRAULIC_CURVE_SMOOTHING_TOLERANCE",
+                )
+                points_per_interval = st.number_input(
+                    "Шаг детализации сглаженной линии",
+                    min_value=1,
+                    max_value=20,
+                    value=int(config.HYDRAULIC_CURVE_SMOOTHING_POINTS_PER_INTERVAL),
+                    help="Количество отрезков отрисовки между соседними расчётными узлами.",
+                    key=f"{key_prefix}HYDRAULIC_CURVE_SMOOTHING_POINTS_PER_INTERVAL",
+                )
+                preserve_initial = st.number_input(
+                    "Закрепить начальные точки",
+                    min_value=0,
+                    max_value=100,
+                    value=int(config.HYDRAULIC_CURVE_SMOOTHING_PRESERVE_INITIAL_POINTS),
+                    help="Число начальных расчётных точек, которые сглаживание не изменяет.",
+                    key=f"{key_prefix}HYDRAULIC_CURVE_SMOOTHING_PRESERVE_INITIAL_POINTS",
+                )
+                smoothing_window = st.number_input(
+                    "Соседние точки для плавного перехода",
+                    min_value=0,
+                    max_value=50,
+                    value=int(config.HYDRAULIC_CURVE_SMOOTHING_WINDOW),
+                    help="Сколько точек с каждой стороны локального скачка вовлекается в сглаживание.",
+                    key=f"{key_prefix}HYDRAULIC_CURVE_SMOOTHING_WINDOW",
+                )
+                smoothing_strength = st.slider(
+                    "Сила сглаживания соседних точек",
+                    min_value=0.0,
+                    max_value=1.0,
+                    value=float(config.HYDRAULIC_CURVE_SMOOTHING_STRENGTH),
+                    step=0.05,
+                    help="Доля сглаживания соседних точек: 0 — без дополнительного сглаживания, 1 — максимально.",
+                    key=f"{key_prefix}HYDRAULIC_CURVE_SMOOTHING_STRENGTH",
+                )
 
         with profile_tab:
-            st.subheader("Элементы поперечного профиля")
             profile_flags = {
                 "PROFILE_LEVELS_TABLE": (
                     "Показывать таблицу уровней",
@@ -169,6 +219,10 @@ def render_settings_form(key_prefix: str = "cfg_") -> bool:
                 "PROFILE_SECTOR_LABEL": (
                     "Подписывать расчётные участки",
                     "Показывает название и ширину каждого участка.",
+                ),
+                "SITUATION_COLORS": (
+                    "Заливать цветом подложку ситуации",
+                    "Использует цветную заливку ситуационной подложки в нижней части профиля.",
                 ),
                 "PROFILE_SECTOR_FILL": ("Заливать участки профиля цветом", "Раскрашивает участки поперечного сечения."),
                 "PROFILE_SECTOR_BOTTOM_LINE": (
@@ -197,8 +251,18 @@ def render_settings_form(key_prefix: str = "cfg_") -> bool:
                     "Отображает ограничение по верхнему сооружению.",
                 ),
             }
-            for name, (label, help_text) in profile_flags.items():
-                st.checkbox(label, value=getattr(config, name), help=help_text, key=f"{key_prefix}{name}")
+            _render_flag_groups((
+                ("Урез воды и расчётные уровни", (
+                    "PROFILE_LEVELS_TITLE", "PROFILE_WATER_LEVEL_NOTE", "PROFILE_LEVELS_TABLE",
+                    "PROFILE_LEVELS_TABLE_LINES", "PROFILE_WATER_FILL",
+                )),
+                ("Расчётные участки и ситуация", (
+                    "PROFILE_SECTOR_LABEL", "PROFILE_SECTOR_FILL", "PROFILE_SECTOR_BOTTOM_LINE",
+                    "SITUATION_COLORS",
+                )),
+                ("Границы на профиле", ("PROFILE_EROSION_LIMIT", "PROFILE_EROSION_LIMIT_FULL", "PROFILE_TOP_LIMIT")),
+                ("Построение профиля", ("PROFILE_SIMPLIFY_POINTS", "PROFILE_WET_PERIMETER")),
+            ), profile_flags, key_prefix)
             st.number_input(
                 "Количество линий смоченного периметра",
                 min_value=1,
@@ -223,8 +287,10 @@ def render_settings_form(key_prefix: str = "cfg_") -> bool:
                     "Если выключено, все створы и выбранные отметки помещаются на один чертёж.",
                 ),
             }
-            for name, (label, help_text) in longitudinal_flags.items():
-                st.checkbox(label, value=getattr(config, name), help=help_text, key=f"{key_prefix}{name}")
+            _render_flag_groups((
+                ("Отображение профиля", ("LONGITUDINAL_WATER_FILL",)),
+                ("Листы чертежа", ("LONGITUDINAL_SPLIT_SHEETS", "LONGITUDINAL_SHOW_SHEET_NUMBER")),
+            ), longitudinal_flags, key_prefix)
 
             sheet_formats = list(config.LONGITUDINAL_SHEET_FORMATS)
             sheet_format = st.selectbox(
@@ -232,7 +298,7 @@ def render_settings_form(key_prefix: str = "cfg_") -> bool:
                 help="Применяется при включённой разбивке на листы.",
                 key=f"{key_prefix}LONGITUDINAL_SHEET_FORMAT",
             )
-            st.markdown("**Цвета линий профиля**")
+            st.subheader("Цвета линий профиля")
             profile_lines = ["Низшее дно", "Урез воды", "РУВВ", "Предельный размыв", "Верхняя граница сооружения"]
             profile_lines.extend(dict.fromkeys(
                 label for profile in st.session_state["project_profiles"].values()
@@ -268,7 +334,7 @@ def render_settings_form(key_prefix: str = "cfg_") -> bool:
                 row_key = f"{key_prefix}custom_probability_{revision}_{index}"
                 value_col, color_col, remove_col = st.columns([2, 1, 2], vertical_alignment="bottom")
                 probability = value_col.number_input(
-                    "Обеспеченность (%)", min_value=0.0, max_value=100.0,
+                    "Обеспеченность, %", min_value=0.0, max_value=100.0,
                     value=probability, format="%g", key=f"{row_key}_value",
                 )
                 color = color_col.color_picker("Цвет", value=color, key=f"{row_key}_color")
@@ -277,7 +343,6 @@ def render_settings_form(key_prefix: str = "cfg_") -> bool:
             add_color_slot = st.empty()
 
         with graphs_tab:
-            st.subheader("Графики и их элементы")
             graph_flags = {
                 "HYDRAULIC_CURVE": ("Гидравлическая кривая Q(H)", "Показывать график расхода воды от уровня."),
                 "HYDRAULIC_CURVE_LEVELS": (
@@ -305,15 +370,17 @@ def render_settings_form(key_prefix: str = "cfg_") -> bool:
                 ),
                 "CURVE_HIDE_GRID": ("Скрыть сетку на графиках", "Отключает основную и вспомогательную сетку кривых."),
                 "GRAPHICS_TITLES": ("Показывать заголовки графиков", "Управляет заголовками над изображениями."),
-                "GRAPHICS_TITLES_TEXT": (
-                    "Добавлять заголовки рисунков в отчёт",
-                    "Включает подписи графиков в текстовой части отчёта.",
-                ),
             }
-            for name, (label, help_text) in graph_flags.items():
-                st.checkbox(label, value=getattr(config, name), help=help_text, key=f"{key_prefix}{name}")
+            _render_flag_groups((
+                ("Расход и скорость", (
+                    "HYDRAULIC_CURVE", "HYDRAULIC_CURVE_LEVELS", "SPEED_CURVE", "SPEED_CURVE_LEVELS",
+                    "SPEED_VH_CURVE", "HYDRAULIC_AND_SPEED_CURVE",
+                )),
+                ("Площадь сечения и сводные графики", ("AREA_CURVE", "AREA_FH_CURVE", "QWVH_CURVE")),
+                ("Подписи, сетка и расчётные точки", ("GRAPHICS_TITLES", "CURVE_HIDE_GRID")),
+            ), graph_flags, key_prefix)
             st.slider(
-                "Прозрачность расчётных точек",
+                "Непрозрачность расчётных точек",
                 min_value=0.0,
                 max_value=1.0,
                 value=float(config.HYDRAULIC_CURVE_RAW_POINTS_ALPHA),
@@ -323,7 +390,7 @@ def render_settings_form(key_prefix: str = "cfg_") -> bool:
             )
 
         with report_tab:
-            st.subheader("Оформление и сохранение отчёта")
+            st.subheader("Состав Word-отчёта")
             st.caption("Профиль и выбранные графики включаются в Word-отчёт автоматически.")
             st.checkbox(
                 "Использовать короткую таблицу гидравлической кривой",
@@ -332,23 +399,19 @@ def render_settings_form(key_prefix: str = "cfg_") -> bool:
                 key=f"{key_prefix}DOC_TABLE_SHORT",
             )
             st.checkbox(
-                "Заливать цветом подложку ситуации",
-                value=config.SITUATION_COLORS,
-                help="Использует цветную заливку ситуационной подложки в нижней части профиля.",
-                key=f"{key_prefix}SITUATION_COLORS",
+                "Добавлять заголовки рисунков в отчёт",
+                value=config.GRAPHICS_TITLES_TEXT,
+                help="Включает подписи графиков в текстовой части отчёта.",
+                key=f"{key_prefix}GRAPHICS_TITLES_TEXT",
             )
+            st.subheader("Файл отчёта")
             st.checkbox(
                 "Перезаписывать существующий файл отчёта",
                 value=config.REWRITE_DOC_FILE,
                 help="Разрешает заменять ранее созданный файл с тем же именем.",
                 key=f"{key_prefix}REWRITE_DOC_FILE",
             )
-            altitude_system = st.text_input(
-                "Обозначение системы высот",
-                value=config.ALTITUDE_SYSTEM,
-                help="Текст рядом с отметками высот, например «БС» или «БС77».",
-                key=f"{key_prefix}ALTITUDE_SYSTEM",
-            )
+            st.subheader("Подписи таблиц и рисунков")
             table_prefix = st.text_input(
                 "Начало подписи таблицы",
                 value=config.STRING["table"],
@@ -363,6 +426,13 @@ def render_settings_form(key_prefix: str = "cfg_") -> bool:
             )
 
         with style_tab:
+            st.subheader("Обозначения отметок")
+            altitude_system = st.text_input(
+                "Обозначение системы высот",
+                value=config.ALTITUDE_SYSTEM,
+                help="Текст рядом с отметками высот, например «БС» или «БС77».",
+                key=f"{key_prefix}ALTITUDE_SYSTEM",
+            )
             st.subheader("Цвета графиков")
             st.caption("Цвета задаются в формате HEX; рядом указано, какой элемент они оформляют.")
             color_columns = st.columns(2)
@@ -402,11 +472,14 @@ def render_settings_form(key_prefix: str = "cfg_") -> bool:
                     help="Толщина соответствующей линии в пунктах.",
                     key=f"{key_prefix}LINE_WIDTH_{name}",
                 )
-            st.subheader("Прозрачность и отступы")
+            st.subheader("Непрозрачность разделителей")
             transparency_values = {}
             for name, value in config.TRANSPARENCY.items():
                 transparency_values[name] = st.slider(
-                    name.replace("_", " ").capitalize(),
+                    {
+                        "profile_footer_divider": "Разделитель подвала профиля",
+                        "profile_footer_divider_situation": "Разделитель подложки ситуации",
+                    }.get(name, name.replace("_", " ").capitalize()),
                     min_value=0.0,
                     max_value=1.0,
                     value=float(value),
@@ -414,6 +487,7 @@ def render_settings_form(key_prefix: str = "cfg_") -> bool:
                     help="0 — полностью прозрачно, 1 — полностью непрозрачно.",
                     key=f"{key_prefix}TRANSPARENCY_{name}",
                 )
+            st.subheader("Отступы подписей осей")
             padding_values = {}
             for name, value in config.PADDING.items():
                 padding_values[name] = st.number_input(
@@ -425,63 +499,80 @@ def render_settings_form(key_prefix: str = "cfg_") -> bool:
                     key=f"{key_prefix}PADDING_{name}",
                 )
 
-        apply = st.form_submit_button("Сохранить настройки", type="primary", width="stretch")
+        if not standalone:
+            apply = st.form_submit_button("Сохранить настройки", type="primary", width="stretch")
         with add_color_slot.container():
-            add_color = st.form_submit_button("Добавить цвет")
+            add_color = (
+                st.button("Добавить цвет")
+                if standalone else st.form_submit_button("Добавить цвет")
+            )
 
     if add_color:
         st.session_state[count_key] = count + 1
         st.rerun()
 
-    if apply:
-        probability_colors = standard_colors.copy()
-        try:
-            for probability, color in custom_colors:
-                key = probability_color_key(probability)
-                if key in probability_colors:
-                    raise ValueError(f"Цвет для обеспеченности {key}% уже указан.")
-                probability_colors[key] = to_hex(color)
-        except ValueError as exc:
-            st.error(str(exc))
-            return False
-        st.session_state[count_key] = len(probability_colors) - len(standard)
-        st.session_state[revision_key] = revision + 1
-        config.LONGITUDINAL_LINE_COLORS = line_colors
-        config.LONGITUDINAL_PROBABILITY_COLORS = probability_colors
-        config.LONGITUDINAL_SHEET_FORMAT = sheet_format
-        config.CALC_TYPE = CALC_LABELS.index(chosen_calc) + 1
-        config.SHEZI_TYPE = chosen_shezi
-        config.OVERFLOW = overflow_value
-        config.USE_H_INSTEAD_R = depth_value
-        config.PRC_CALCS_AFTER_MAX_Q = int(after_max_q)
-        config.HYDRAULIC_CURVE_SMOOTHED = smooth
-        config.HYDRAULIC_CURVE_SMOOTHING_TOLERANCE = tolerance
-        config.HYDRAULIC_CURVE_SMOOTHING_POINTS_PER_INTERVAL = int(points_per_interval)
-        config.HYDRAULIC_CURVE_SMOOTHING_PRESERVE_INITIAL_POINTS = int(preserve_initial)
-        config.HYDRAULIC_CURVE_SMOOTHING_WINDOW = int(smoothing_window)
-        config.HYDRAULIC_CURVE_SMOOTHING_STRENGTH = smoothing_strength
-        for tab_options in (profile_flags, longitudinal_flags, graph_flags):
-            for name in tab_options:
-                setattr(config, name, st.session_state[f"{key_prefix}{name}"])
-        config.PROFILE_WET_PERIMETER_NUM = st.session_state[f"{key_prefix}PROFILE_WET_PERIMETER_NUM"]
-        config.HYDRAULIC_CURVE_RAW_POINTS_ALPHA = st.session_state[f"{key_prefix}HYDRAULIC_CURVE_RAW_POINTS_ALPHA"]
-        config.DOC_TABLE_SHORT = st.session_state[f"{key_prefix}DOC_TABLE_SHORT"]
-        config.SITUATION_COLORS = st.session_state[f"{key_prefix}SITUATION_COLORS"]
-        config.REWRITE_DOC_FILE = st.session_state[f"{key_prefix}REWRITE_DOC_FILE"]
-        config.ALTITUDE_SYSTEM = altitude_system
-        config.STRING["table"] = table_prefix
-        config.STRING["figure"] = figure_prefix
-        for name, value in color_values.items():
-            config.COLOR[name] = value
-        for name, value in font_values.items():
-            config.FONT_SIZE[name] = value
-        for name, value in line_values.items():
-            config.LINE_WIDTH[name] = value
-        for name, value in transparency_values.items():
-            config.TRANSPARENCY[name] = value
-        for name, value in padding_values.items():
-            config.PADDING[name] = value
+    if not standalone and not apply:
+        return False
 
-        save_applied_settings()
-        st.session_state["settings_parameters_changed"] = True
-    return apply
+    error = None
+    probability_colors = standard_colors.copy()
+    try:
+        for probability, color in custom_colors:
+            key = probability_color_key(probability)
+            if key in probability_colors:
+                raise ValueError(f"Цвет для обеспеченности {key}% уже указан.")
+            probability_colors[key] = to_hex(color)
+    except ValueError as exc:
+        error = str(exc)
+
+    values = {
+        "LONGITUDINAL_LINE_COLORS": line_colors,
+        "LONGITUDINAL_PROBABILITY_COLORS": probability_colors,
+        "LONGITUDINAL_SHEET_FORMAT": sheet_format,
+        "CALC_TYPE": CALC_LABELS.index(chosen_calc) + 1,
+        "SHEZI_TYPE": chosen_shezi,
+        "OVERFLOW": overflow_value,
+        "USE_H_INSTEAD_R": depth_value,
+        "PRC_CALCS_AFTER_MAX_Q": int(after_max_q),
+        "HYDRAULIC_CURVE_SMOOTHED": smooth,
+        "HYDRAULIC_CURVE_SMOOTHING_TOLERANCE": tolerance,
+        "HYDRAULIC_CURVE_SMOOTHING_POINTS_PER_INTERVAL": int(points_per_interval),
+        "HYDRAULIC_CURVE_SMOOTHING_PRESERVE_INITIAL_POINTS": int(preserve_initial),
+        "HYDRAULIC_CURVE_SMOOTHING_WINDOW": int(smoothing_window),
+        "HYDRAULIC_CURVE_SMOOTHING_STRENGTH": smoothing_strength,
+        "ALTITUDE_SYSTEM": altitude_system,
+        "STRING": {**config.STRING, "table": table_prefix, "figure": figure_prefix},
+        "COLOR": {
+            name: config.COLOR[name] if to_hex(config.COLOR[name]) == value else value
+            for name, value in color_values.items()
+        },
+        "FONT_SIZE": {**config.FONT_SIZE, **font_values},
+        "LINE_WIDTH": {**config.LINE_WIDTH, **line_values},
+        "TRANSPARENCY": {**config.TRANSPARENCY, **transparency_values},
+        "PADDING": {**config.PADDING, **padding_values},
+    }
+    for name in (
+        *profile_flags, *longitudinal_flags, *graph_flags, "PROFILE_WET_PERIMETER_NUM",
+        "HYDRAULIC_CURVE_RAW_POINTS_ALPHA", "DOC_TABLE_SHORT", "GRAPHICS_TITLES_TEXT", "REWRITE_DOC_FILE",
+    ):
+        values[name] = st.session_state[f"{key_prefix}{name}"]
+
+    if standalone:
+        changed = error is not None or any(saved_settings[name] != value for name, value in values.items())
+        actions.caption("Есть изменения" if changed else "Сохранено в проекте")
+        apply = actions.button(
+            "Сохранить настройки", icon=":material/save:", type="primary", disabled=not changed,
+        )
+    if not apply:
+        return False
+    if error is not None:
+        st.error(error)
+        return False
+
+    st.session_state[count_key] = len(probability_colors) - len(standard)
+    st.session_state[revision_key] = revision + 1
+    for name, value in values.items():
+        setattr(config, name, value)
+    save_applied_settings()
+    st.session_state["settings_parameters_changed"] = True
+    return True

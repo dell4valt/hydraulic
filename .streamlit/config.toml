@@ -2,6 +2,10 @@
 toolbarMode = "minimal"
 
 [theme]
+base = "light"
+primaryColor = "#2563EB"
+textColor = "#1E293B"
+secondaryBackgroundColor = "#F8FAFC"
 paddingTop = "0.5rem"
 
 [theme.sidebar]

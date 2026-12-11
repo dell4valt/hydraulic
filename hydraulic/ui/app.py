@@ -1,10 +1,12 @@
 """Точка входа и навигация многостраничного Streamlit-приложения."""
 
 from functools import partial
+from html import escape
 from pathlib import Path
 
 import streamlit as st
 
+from hydraulic.ui.page_layout import page_toolbar, render_layout_style
 from hydraulic.ui.project_dialogs import render_project_dialog
 from hydraulic.ui.project_files import process_project_menu, render_project_menu
 from hydraulic.ui.project_ui import (
@@ -52,6 +54,7 @@ _PAGE_MENU_STYLE = """
 def run() -> None:
     pages_directory = Path(__file__).with_name("app_pages")
     st.set_page_config(page_title="Hydraulic", page_icon="🌊", layout="wide", initial_sidebar_state="expanded")
+    render_layout_style()
 
     calculation_page = st.Page(
         pages_directory / "calculation.py",
@@ -94,8 +97,9 @@ def run() -> None:
     if not editing_profiles:
         st.session_state.pop("profile_leave_action", None)
     st.html(_PAGE_MENU_STYLE)
-    project_export = process_project_menu()
-    with st.container(key="page_menu", horizontal=True, vertical_alignment="center", gap="xsmall"):
+    project_export = process_project_menu(guard_edits=editing_profiles)
+    header = st.container(key="workspace_header", gap="xsmall")
+    with header.container(key="page_menu", horizontal=True, vertical_alignment="center", gap="xsmall"):
         render_project_menu(project_export)
         for destination in menu_pages:
             active = page.url_path == destination.url_path
@@ -112,12 +116,27 @@ def run() -> None:
     st.session_state["project_settings"] = settings
     render_project_dialog()
 
-    with st.sidebar:
-        st.caption(st.session_state["project_name"])
-        if page.url_path != longitudinal_page.url_path:
+    with st.sidebar, st.container(key="project_context", gap="xsmall"):
+        with st.container(key="brand"):
+            st.markdown(":material/water_drop: Hydraulic")
+        with st.container(key="project_name_row", horizontal=True, vertical_alignment="center", gap="xsmall"):
+            st.text(st.session_state["project_name"])
+            if st.session_state.get("project_name_changed") or st.session_state.get("profile_project_changed"):
+                message = (
+                    "Проект изменён · Сохраните проект в файл" if st.session_state.get("project_name_changed")
+                    else "Створы изменены · Сохраните проект в файл"
+                )
+                st.html(
+                    '<span class="hydraulic-project-warning" role="img" tabindex="0" '
+                    'aria-describedby="hydraulic-project-warning-text" aria-label="Изменения проекта">'
+                    '<span aria-hidden="true">warning</span></span>'
+                    f'<span id="hydraulic-project-warning-text" role="tooltip">{escape(message)}</span>',
+                    width="content",
+                )
+        if page.url_path in (profiles_page.url_path, calculation_page.url_path, deformations_page.url_path):
             if st.session_state["project_profiles"]:
-                render_profile_selector()
+                render_profile_selector(guard_edits=editing_profiles)
             else:
                 st.caption("В проекте пока нет створов.")
-    with use_project_settings(settings):
+    with use_project_settings(settings), page_toolbar(header):
         page.run()

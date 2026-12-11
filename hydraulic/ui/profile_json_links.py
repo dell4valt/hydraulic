@@ -1,6 +1,7 @@
 """Ссылки на скачивание и импорт JSON створа."""
 
 import json
+from functools import partial
 
 import streamlit as st
 from pathvalidate import sanitize_filename
@@ -25,7 +26,7 @@ _PROFILE_JSON_LINKS = st.components.v2.component(
   justify-content: center;
   flex-wrap: wrap;
   gap: .15rem .25rem;
-  font-size: .6875rem;
+  font-size: .75rem;
 }
 .profile-json-links.docked {
   position: fixed;
@@ -140,6 +141,10 @@ def render_profile_json_links(profile: dict | None) -> None:
     except (ValueError, RecursionError) as exc:
         error_box.error(f"Не удалось импортировать створ: {exc}")
         return
+    st.session_state["profile_leave_action"] = partial(_import_profile, imported)
+
+
+def _import_profile(imported):
     add_project_profiles([imported])
     st.session_state.pop("new_profile_draft", None)
     st.toast("Створ импортирован.")
