@@ -248,7 +248,7 @@ def render_layout_style():
     [data-testid="stMultiSelect"]:not(:has(input:disabled)) [data-tag],
     :is([data-testid="stMultiSelectDropdown"], [data-testid="stSelectboxVirtualDropdown"])
     [role="option"][aria-selected="true"] [data-item-hl] {
-        background-color: color-mix(in srgb, var(--st-primary-color, #2563eb) 13%, var(--st-background-color, white));
+        background-color: rgb(237, 245, 255);
         color: var(--st-text-color, #1e293b);
     }
     :is([data-testid="stMultiSelectDropdown"], [data-testid="stSelectboxVirtualDropdown"])
