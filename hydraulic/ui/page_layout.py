@@ -195,6 +195,34 @@ def render_layout_style():
     .st-key-delete_profile button { color: #b91c1c; }
     .st-key-profile_switch { flex-wrap: nowrap; }
     .st-key-profile_switch button kbd { display: none; }
+    .st-key-settings_category [data-testid="stButtonGroup"] :has(> button[data-variant="segmented_control"]) {
+        flex-direction: column;
+        flex-wrap: nowrap;
+        align-items: stretch;
+        gap: .125rem;
+        overflow: visible;
+    }
+    .st-key-settings_category [data-testid="stButtonGroup"] button[data-variant="segmented_control"] {
+        width: 100%;
+        justify-content: flex-start;
+        margin: 0;
+        border: 0 !important;
+        border-radius: .25rem;
+        padding: .5rem .625rem .5rem .8125rem;
+        color: inherit;
+        background: transparent;
+    }
+    .st-key-settings_category [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:hover {
+        background: color-mix(in srgb, var(--st-primary-color, #2563eb) 5%, transparent);
+    }
+    .st-key-settings_category [data-testid="stButtonGroup"] button[data-variant="segmented_control"][data-selected] {
+        box-shadow: inset .1875rem 0 0 var(--st-primary-color, #2563eb);
+        background: color-mix(in srgb, var(--st-primary-color, #2563eb) 9%, transparent);
+    }
+    .st-key-settings_category [data-testid="stButtonGroup"] button[data-variant="segmented_control"]:focus-visible {
+        outline: 2px solid var(--st-primary-color, #2563eb);
+        outline-offset: -2px;
+    }
     :is(.st-key-longitudinal_profile_picker, .st-key-longitudinal_level_picker)
     :has(> [data-testid="stMultiSelectTagsContainer"]) {
         max-height: none;
