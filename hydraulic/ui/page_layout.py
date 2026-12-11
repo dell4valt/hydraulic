@@ -7,6 +7,7 @@ import streamlit as st
 
 
 _toolbar = ContextVar("page_toolbar")
+_WORKSPACE_SPACING = ".stMain .stMainBlockContainer { padding-inline: clamp(1rem, 3vw, 2rem); }"
 
 
 @contextmanager
@@ -29,6 +30,18 @@ def page_heading(title: str, context: str = ""):
 
 
 def render_layout_style():
+    # Keep spacing in the document head when Streamlit replaces page elements.
+    st.html(f"""
+    <span class="hydraulic-spacing-bootstrap" hidden></span>
+    <script>
+    if (!document.getElementById("hydraulic-workspace-spacing")) {{
+        const style = document.createElement("style");
+        style.id = "hydraulic-workspace-spacing";
+        style.textContent = { _WORKSPACE_SPACING!r };
+        document.head.append(style);
+    }}
+    </script>
+    """, unsafe_allow_javascript=True)
     st.html("""
     <style>
     div:has(> .st-key-workspace_header) {
@@ -53,9 +66,7 @@ def render_layout_style():
         font-family: inherit; font-style: italic; overflow-wrap: anywhere;
     }
     .st-key-page_heading p, .st-key-project_context p { overflow-wrap: anywhere; }
-    .stMainBlockContainer:has(.st-key-page_heading) {
-        padding-inline: clamp(1rem, 3vw, 2rem);
-    }
+    .stElementContainer:has(.hydraulic-spacing-bootstrap) { display: none; }
     .st-key-profile_editor h3 { font-size: 1.3125rem; padding-top: .5rem; }
     .st-key-profile_editor :is(input, table) { font-variant-numeric: tabular-nums; }
     .st-key-profile_editor [data-testid="stWidgetLabel"] p { font-size: .875rem; }
@@ -118,4 +129,4 @@ def render_layout_style():
         .st-key-profile_editor :is(input, button, [tabindex], [id]) { scroll-margin-top: calc(41dvh + 4rem); }
     }
     </style>
-    """)
+    """ + f"<style>{_WORKSPACE_SPACING}</style>")

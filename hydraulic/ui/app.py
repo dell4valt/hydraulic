@@ -53,6 +53,7 @@ _PAGE_MENU_STYLE = """
 def run() -> None:
     pages_directory = Path(__file__).with_name("app_pages")
     st.set_page_config(page_title="Hydraulic", page_icon="🌊", layout="wide", initial_sidebar_state="expanded")
+    render_layout_style()
 
     calculation_page = st.Page(
         pages_directory / "calculation.py",
@@ -95,7 +96,6 @@ def run() -> None:
     if not editing_profiles:
         st.session_state.pop("profile_leave_action", None)
     st.html(_PAGE_MENU_STYLE)
-    render_layout_style()
     project_export = process_project_menu(guard_edits=editing_profiles)
     header = st.container(key="workspace_header", gap="xsmall")
     with header.container(key="page_menu", horizontal=True, vertical_alignment="center", gap="xsmall"):
