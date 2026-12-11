@@ -110,6 +110,10 @@ def render_layout_style():
     [data-testid="stSidebar"] [data-testid="stMarkdownContainer"]:has(> hr:only-child) {
         display: flow-root;
     }
+    [data-testid="stSidebar"] .stElementContainer:has([data-testid="stMarkdownContainer"] > hr:only-child) {
+        /* Balance Streamlit's larger layout gap before a standalone divider. */
+        margin-block: -.625rem .25rem;
+    }
     [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] hr {
         margin-block: 0;
     }
