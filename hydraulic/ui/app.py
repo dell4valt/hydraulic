@@ -1,6 +1,7 @@
 """Точка входа и навигация многостраничного Streamlit-приложения."""
 
 from functools import partial
+from html import escape
 from pathlib import Path
 
 import streamlit as st
@@ -120,13 +121,16 @@ def run() -> None:
             st.markdown(":material/water_drop: Hydraulic")
         with st.container(key="project_name_row", horizontal=True, vertical_alignment="center", gap="xsmall"):
             st.text(st.session_state["project_name"])
-            if st.session_state.get("profile_project_changed"):
+            if st.session_state.get("project_name_changed") or st.session_state.get("profile_project_changed"):
+                message = (
+                    "Проект изменён · Сохраните проект в файл" if st.session_state.get("project_name_changed")
+                    else "Створы изменены · Сохраните проект в файл"
+                )
                 st.html(
                     '<span class="hydraulic-project-warning" role="img" tabindex="0" '
                     'aria-describedby="hydraulic-project-warning-text" aria-label="Изменения проекта">'
                     '<span aria-hidden="true">warning</span></span>'
-                    '<span id="hydraulic-project-warning-text" role="tooltip">'
-                    'Створы изменены · Сохраните проект в файл</span>',
+                    f'<span id="hydraulic-project-warning-text" role="tooltip">{escape(message)}</span>',
                     width="content",
                 )
         if page.url_path in (profiles_page.url_path, calculation_page.url_path, deformations_page.url_path):

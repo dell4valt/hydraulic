@@ -13,7 +13,6 @@ from hydraulic.ui.project_ui import effective_settings, replace_project, use_pro
 
 def _create_project() -> None:
     replace_project(Project("Новый проект", deepcopy(DEFAULT_SETTINGS), {}))
-    st.session_state.pop("project_dialog", None)
     st.toast("Проект создан.")
     st.switch_page("hydraulic/ui/app_pages/project.py")
 
@@ -33,7 +32,7 @@ def _cancel_replacement():
 
 @st.dialog("Заменить текущий проект?", on_dismiss=_cancel_replacement)
 def _confirm_replacement():
-    st.write("В проекте изменены створы. Чтобы сохранить их в файл, отмените переход и выберите «Проект → Сохранить».")
+    st.write("Проект изменён. Чтобы сохранить его в файл, отмените переход и выберите «Проект → Сохранить».")
     controls = st.container(horizontal=True)
     if controls.button("Отмена", key="cancel_replacement"):
         _cancel_replacement()
@@ -59,14 +58,16 @@ def process_project_menu(*, guard_edits=False) -> dict | None:
         return None
 
     action = request.get("action")
-    if action in ("create", "open") and not state.pop("replacement_approved", False) and state.get("profile_project_changed"):
+    if action in ("create", "open") and not state.pop("replacement_approved", False) and (
+        state.get("profile_project_changed") or state.get("project_name_changed")
+    ):
         state["pending_replacement"] = request
         _confirm_replacement()
         return None
     if action == "create":
         _create_project()
     elif action == "settings":
-        state["project_dialog"] = "settings"
+        state["project_dialog"] = True
     elif action == "open" and isinstance(request.get("text"), str):
         try:
             with use_project_settings(DEFAULT_SETTINGS):
@@ -75,7 +76,6 @@ def process_project_menu(*, guard_edits=False) -> dict | None:
             st.error(str(exc))
         else:
             replace_project(project)
-            state.pop("project_dialog", None)
             st.toast("Проект открыт.")
     elif action == "save" and isinstance(request.get("id"), str):
         profiles = state["project_profiles"]
@@ -101,6 +101,7 @@ def process_project_menu(*, guard_edits=False) -> dict | None:
     elif action == "exported" and request.get("id") and request["id"] == state.get("profile_export_id"):
         state.pop("profile_export_id", None)
         state.pop("profile_project_changed", None)
+        state.pop("project_name_changed", None)
     elif action == "error" and isinstance(request.get("message"), str):
         st.error(request["message"])
     return None

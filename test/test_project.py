@@ -948,11 +948,12 @@ def test_project_restores_native_profiles_and_settings_without_excel():
     assert app.session_state["project_name"] == "Новый проект"
     assert "project_dialog" not in app.session_state
     assert app.title[0].value == "Проект"
-    assert app.tabs[1].label == "Настройки расчёта и оформления"
+    assert not app.tabs
     assert app.sidebar.text[0].value == "Новый проект"
     assert app.file_uploader(key="project_page_excel_import_1")
     assert app.file_uploader(key="project_page_profile_json_upload_1")
     app.text_input(key="project_page_name_input").set_value("Проект реки").run()
+    click(app, "Сохранить название")
 
     app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
     click(app, "Новый створ")
@@ -977,15 +978,19 @@ def test_project_restores_native_profiles_and_settings_without_excel():
     project_action(app, "settings")
     assert app.get("dialog")
     click(app, "Продолжить без сохранения")
-    app.file_uploader(key="excel_import_1").upload("Створы.xlsx", workbook, WORKBOOK_MIME).run()
+    assert app.get("dialog")
+    assert not app.tabs
+    app.file_uploader(key="project_excel_import_1").upload("Створы.xlsx", workbook, WORKBOOK_MIME).run()
     click(app, "Добавить створы из Excel")
     assert not app.error
     assert len(app.session_state["project_profiles"]) == 3
 
-    app.text_input(key="project_cfg_ALTITUDE_SYSTEM").set_value("БС77")
-    app.color_picker(key="project_cfg_COLOR_water_line").set_value("#123456")
-    click(app, "Сохранить настройки")
     app.button(key="project_settings_close").click().run()
+    click(app, "Настройки")
+    app.switch_page("hydraulic/ui/app_pages/settings.py").run()
+    app.text_input(key="cfg_ALTITUDE_SYSTEM").set_value("БС77")
+    app.color_picker(key="cfg_COLOR_water_line").set_value("#123456").run()
+    click(app, "Сохранить настройки")
 
     app.switch_page("hydraulic/ui/app_pages/calculation.py").run()
     app.selectbox(key="profile_select").set_value(manual_id)

@@ -19,7 +19,7 @@ from hydraulic.ui.profile_point_axis import lock_profile_point_axis
 from hydraulic.ui.profile_point_click import read_profile_click
 from hydraulic.ui.profile_points import delete_profile_points, insert_profile_point, move_profile_point
 from hydraulic.ui.profile_preview import render_profile_preview
-from hydraulic.ui.project_ui import add_project_profiles, mark_profiles_changed
+from hydraulic.ui.project_ui import add_project_profiles, delete_project_profile, mark_profiles_changed
 
 
 _SECTOR_MODE_ICONS = {
@@ -949,20 +949,7 @@ def _confirm_delete(profile_id):
         st.rerun()
     if controls.button("Удалить", key="confirm_delete", type="primary"):
         _cancel_delete()
-        index = list(profiles).index(profile_id)
-        del profiles[profile_id]
-        state["active_profile_id"] = list(profiles)[min(index, len(profiles) - 1)] if profiles else None
-        state.get("project_deformations", {}).pop(profile_id, None)
-        state.get("calculation_results_by_source", {}).pop(profile_id, None)
-        longitudinal = state.get("longitudinal_state", {})
-        for field in ("stations", "slopes"):
-            longitudinal.get(field, {}).pop(profile_id, None)
-        if profile_id in longitudinal.get("profiles", []):
-            longitudinal["profiles"].remove(profile_id)
-        longitudinal.get("results", {}).pop(profile_id, None)
-        for field in ("all_profiles_report", "all_profiles_report_name", "all_profiles_calculation_key"):
-            state.pop(field, None)
-        mark_profiles_changed()
+        delete_project_profile(profile_id)
         st.rerun()
 
 

@@ -9,8 +9,8 @@ import streamlit as st
 _toolbar = ContextVar("page_toolbar")
 _WORKSPACE_SPACING = ".stMain .stMainBlockContainer { padding-inline: clamp(1rem, 3vw, 2rem); }"
 _WIDGET_TRANSLATIONS = r"""
-if (document.documentElement.dataset.hydraulicRussianWidgets !== "2") {
-    document.documentElement.dataset.hydraulicRussianWidgets = "2";
+if (document.documentElement.dataset.hydraulicRussianWidgets !== "5") {
+    document.documentElement.dataset.hydraulicRussianWidgets = "5";
     const labels = new Map([
         ["Choose options", "Выберите варианты"],
         ["Choose an option", "Выберите вариант"],
@@ -22,16 +22,39 @@ if (document.documentElement.dataset.hydraulicRussianWidgets !== "2") {
         ["Open", "Открыть список"],
         ["Drag and drop a file here", "Перетащите файл сюда"],
         ["Drag and drop files here", "Перетащите файлы сюда"],
+        ["Drag and drop directories here", "Перетащите папки сюда"],
+        ["Upload", "Загрузить"],
+        ["Upload directories", "Загрузить папки"],
+        ["Add files", "Добавить файлы"],
         ["Browse files", "Выбрать файлы"],
         ["Browse", "Выбрать"],
         ["Clear all", "Очистить выбор"],
         ["Skip to main content", "Перейти к основному содержимому"],
         ["Press Enter to apply", "Нажмите Enter, чтобы применить"],
     ]);
+    const fileUnits = {
+        B: "Б", KB: "КБ", MB: "МБ", GB: "ГБ", TB: "ТБ",
+        KiB: "КиБ", MiB: "МиБ", GiB: "ГиБ", TiB: "ТиБ",
+    };
+    const uploadErrors = new Map([
+        ["Error:", "Ошибка:"],
+        ["Only one file is allowed.", "Можно загрузить только один файл."],
+        ["Too many files", "Загружено слишком много файлов."],
+        ["File size is too small.", "Размер файла меньше допустимого."],
+        ["Unexpected error. Please try again.", "Не удалось загрузить файл. Попробуйте ещё раз."],
+        ["Upload failed", "Не удалось загрузить файл"],
+    ]);
+    function translateUploadError(value) {
+        const size = value.match(/^File must be (\d+(?:[.,]\d+)?)\s*([A-Za-z]+) or smaller\.$/);
+        if (size) return `Размер файла превышает лимит ${size[1].replace(".", ",")} ${fileUnits[size[2]] ?? size[2]}.`;
+        if (/^(?:\S+ )?files are not allowed\.$/.test(value)) return "Формат файла не поддерживается.";
+        return uploadErrors.get(value);
+    }
     const widgets = [
-        '[data-testid="stFileUploaderDropzone"]', '[data-baseweb="select"]',
+        '[data-testid="stFileUploader"]', '[data-baseweb="select"]',
         '[data-testid="stMultiSelect"]', '[data-testid="stMultiSelectDropdown"]',
-        '[data-testid="stInputInstructions"]', '[role="listbox"]', 'a[href="#stMain"]',
+        '[data-testid="InputInstructions"]', '[data-testid="stInputInstructions"]',
+        '[role="listbox"]', '[role="tooltip"]', 'a[href="#stMain"]',
     ].join(",");
     function translateWidget(root) {
         const nodes = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -42,11 +65,17 @@ if (document.documentElement.dataset.hydraulicRussianWidgets !== "2") {
             const bulkAction = dropdown && (value === "Select all" || matches);
             const emptyState = value === "No results" && (dropdown || root.matches('[role="listbox"]'));
             if (node.parentElement.closest('[role="option"]') && !bulkAction && !emptyState) continue;
-            const translated = (matches ? `Выбрать найденные (${matches[1]})` : labels.get(value))
-                ?? (root.matches('[data-testid="stFileUploaderDropzone"]')
-                    && /^\d+(?:[.,]\d+)?\s+\w+ per file$/.test(value)
-                    ? value.replace(" per file", " на файл")
-                    : null);
+            const uploader = root.matches('[data-testid="stFileUploader"]');
+            if (root.matches('[role="tooltip"]') || (uploader && node.parentElement.closest('[role="alert"]'))) {
+                const error = translateUploadError(value);
+                if (error) node.nodeValue = node.nodeValue.replace(value, error);
+                continue;
+            }
+            if (uploader && !node.parentElement.closest('[data-testid="stFileUploaderDropzone"]')) continue;
+            const limit = uploader && value.match(/^(\d+(?:[.,]\d+)?)\s*([A-Za-z]+) per file$/);
+            const translated = matches ? `Выбрать найденные (${matches[1]})`
+                : limit ? `До ${limit[1].replace(".", ",")} ${fileUnits[limit[2]] ?? limit[2]} на файл`
+                    : labels.get(value);
             if (translated) node.nodeValue = node.nodeValue.replace(value, translated);
         }
         for (const element of root.querySelectorAll("[placeholder], [aria-label]")) {
@@ -106,6 +135,23 @@ def render_layout_style():
     <style>
     .stMain [data-testid="stMarkdownContainer"] hr {
         margin-block: .5rem;
+    }
+    .project-profile-title { overflow-wrap: anywhere; }
+    .project-profile-title > span { font-weight: 400; }
+    .project-profile-title > strong { font-weight: 600; }
+    h3:has(> .project-profile-count) { color: #000; }
+    .project-profile-title > span,
+    .project-profile-count,
+    .st-key-project_profile_list [data-testid="stCaptionContainer"],
+    .st-key-project_profile_list [data-testid="stCaptionContainer"] p {
+        color: color-mix(in srgb, var(--st-text-color, #1e293b) 60%, var(--st-background-color, white)) !important;
+        opacity: 1;
+    }
+    .st-key-project_profile_list [data-testid="stCaptionContainer"] p {
+        font-size: .75rem;
+    }
+    .st-key-project_profile_list [class*="st-key-project_remove_"] button {
+        min-height: 1.75rem; min-width: 1.75rem; padding: 0; color: #b91c1c;
     }
     [data-testid="stSidebar"] [data-testid="stMarkdownContainer"]:has(> hr:only-child) {
         display: flow-root;

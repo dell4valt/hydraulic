@@ -103,6 +103,27 @@ def add_project_profiles(profiles: list[dict]) -> None:
     mark_profiles_changed()
 
 
+def delete_project_profile(profile_id: str) -> None:
+    state = st.session_state
+    profiles = state["project_profiles"]
+    index = list(profiles).index(profile_id)
+    del profiles[profile_id]
+    if state["active_profile_id"] == profile_id:
+        remaining = list(profiles)
+        state["active_profile_id"] = remaining[min(index, len(remaining) - 1)] if remaining else None
+    state.get("project_deformations", {}).pop(profile_id, None)
+    state.get("calculation_results_by_source", {}).pop(profile_id, None)
+    longitudinal = state.get("longitudinal_state", {})
+    for field in ("stations", "slopes"):
+        longitudinal.get(field, {}).pop(profile_id, None)
+    if profile_id in longitudinal.get("profiles", []):
+        longitudinal["profiles"].remove(profile_id)
+    longitudinal.get("results", {}).pop(profile_id, None)
+    for field in ("all_profiles_report", "all_profiles_report_name", "all_profiles_calculation_key"):
+        state.pop(field, None)
+    mark_profiles_changed()
+
+
 def _activate_profile(profile_id):
     st.session_state["active_profile_id"] = profile_id
     st.session_state.pop("new_profile_draft", None)
@@ -163,7 +184,11 @@ def replace_project(project: Project) -> None:
         ):
             del state[key]
     state.pop("new_profile_draft", None)
+    state.pop("project_dialog", None)
+    state.pop("project_profile_removals", None)
+    state.pop("project_profile_list_order", None)
     state.pop("profile_project_changed", None)
+    state.pop("project_name_changed", None)
     state.pop("profile_copy", None)
     state.pop("profile_export_id", None)
     state["project_settings"] = project.settings
@@ -190,11 +215,10 @@ def render_project_imports(*, key_prefix: str = "") -> bool:
     generation = state.get("project_generation", 0)
     imported = False
     st.subheader("Импорт исходных данных")
-    excel, json_files = st.columns(2, border=True)
+    excel, json_files = st.columns(2)
     with excel:
-        st.markdown("**Excel**")
         workbook = st.file_uploader(
-            "Книга со створами", type=["xlsx", "xlsm"], key=f"{key_prefix}excel_import_{generation}",
+            "Книга Excel со створами", type=["xlsx", "xlsm"], key=f"{key_prefix}excel_import_{generation}",
         )
         if st.button("Добавить створы из Excel", disabled=workbook is None, key=f"{key_prefix}import_excel_submit"):
             try:
@@ -209,7 +233,6 @@ def render_project_imports(*, key_prefix: str = "") -> bool:
                 imported = True
 
     with json_files:
-        st.markdown("**JSON**")
         uploads = st.file_uploader(
             "JSON-файлы створов", type=["json"], accept_multiple_files=True,
             key=f"{key_prefix}profile_json_upload_{generation}",
