@@ -65,6 +65,35 @@ def render_layout_style():
     .st-key-project_context [data-testid="stText"] {
         font-family: inherit; font-style: italic; overflow-wrap: anywhere;
     }
+    .st-key-project_name_row { position: relative; }
+    .st-key-project_name_row .stElementContainer:has(.hydraulic-project-warning) { position: static; }
+    .st-key-project_name_row .stHtml:has(.hydraulic-project-warning) { display: flex; align-items: center; }
+    .hydraulic-project-warning {
+        display: inline-flex;
+        align-items: center;
+        height: 1.5rem;
+        color: #a16207;
+        font: normal 1rem/1 "Material Symbols Rounded";
+        font-feature-settings: "liga";
+        cursor: default;
+    }
+    #hydraulic-project-warning-text {
+        position: absolute;
+        z-index: 6;
+        inset-inline: 0;
+        top: 100%;
+        padding: .5rem .75rem;
+        color: var(--st-background-color, white);
+        background: var(--st-text-color, #1e293b);
+        border-radius: var(--st-base-radius, .5rem);
+        font-size: .8125rem;
+        line-height: 1.4;
+        pointer-events: none;
+        visibility: hidden;
+    }
+    .hydraulic-project-warning:is(:hover, :focus-visible) + #hydraulic-project-warning-text {
+        visibility: visible;
+    }
     .st-key-page_heading p, .st-key-project_context p { overflow-wrap: anywhere; }
     .stElementContainer:has(.hydraulic-spacing-bootstrap) { display: none; }
     .st-key-profile_editor h3 { font-size: 1.3125rem; padding-top: .5rem; }

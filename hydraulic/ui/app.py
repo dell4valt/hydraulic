@@ -118,9 +118,17 @@ def run() -> None:
     with st.sidebar, st.container(key="project_context", gap="xsmall"):
         with st.container(key="brand"):
             st.markdown(":material/water_drop: Hydraulic")
-        st.text(st.session_state["project_name"])
-        if st.session_state.get("profile_project_changed"):
-            st.caption("Створы изменены · Сохраните проект в файл")
+        with st.container(key="project_name_row", horizontal=True, vertical_alignment="center", gap="xsmall"):
+            st.text(st.session_state["project_name"])
+            if st.session_state.get("profile_project_changed"):
+                st.html(
+                    '<span class="hydraulic-project-warning" role="img" tabindex="0" '
+                    'aria-describedby="hydraulic-project-warning-text" aria-label="Изменения проекта">'
+                    '<span aria-hidden="true">warning</span></span>'
+                    '<span id="hydraulic-project-warning-text" role="tooltip">'
+                    'Створы изменены · Сохраните проект в файл</span>',
+                    width="content",
+                )
         if page.url_path in (profiles_page.url_path, calculation_page.url_path, deformations_page.url_path):
             if st.session_state["project_profiles"]:
                 render_profile_selector(guard_edits=editing_profiles)
