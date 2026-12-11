@@ -532,7 +532,8 @@ def _edit_sector_on_chart(preview, points, sectors, valid_points, key, view_key)
 
     delete_action = fields.container(key="sector_delete_action", width="content")
     if delete_action.button(
-        "Удалить участок", icon=":material/delete:", key=f"{field_key}_delete", disabled=len(sectors) <= 1,
+        "Удалить участок", icon=":material/delete:", key=f"{field_key}_delete",
+        disabled=len(sectors) <= 1, shortcut="Delete",
         help="Диапазон перейдёт к соседнему участку. Последний участок удалить нельзя.",
     ):
         updated = [item.copy() for item in sectors]

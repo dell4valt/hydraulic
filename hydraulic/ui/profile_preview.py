@@ -570,7 +570,7 @@ def render_profile_preview(
             "order": {"field": "index", "type": "quantitative"},
         },
         "layer": [*situation_marks, *layers],
-        **({"usermeta": {"embedOptions": {"renderer": "svg"}}} if insert_points or drag_points else {}),
+        **({"usermeta": {"embedOptions": {"renderer": "svg"}}} if insert_points or drag_points or drag_targets else {}),
     }, width="stretch", key=widget_key,
        on_select=handle_point_selection if on_point_select is not None else "rerun", selection_mode=selections)
     with surface:

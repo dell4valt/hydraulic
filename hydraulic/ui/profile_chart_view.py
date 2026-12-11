@@ -87,6 +87,22 @@ _CHART_VIEW = st.components.v2.component(
         if (animation === undefined) animation = requestAnimationFrame(refresh);
       }
 
+      const cursorStyle = document.createElement("style");
+      cursorStyle.textContent = "html.hydraulic-boundary-drag, html.hydraulic-boundary-drag * { cursor: ew-resize !important; }";
+      document.head.append(cursorStyle);
+      function startBoundaryDrag(event) {
+        if (event.button === 0 && event.target instanceof Element
+            && event.target.closest(".sector_boundary_handle_marks")) {
+          document.documentElement.classList.add("hydraulic-boundary-drag");
+        }
+      }
+      function endBoundaryDrag() {
+        document.documentElement.classList.remove("hydraulic-boundary-drag");
+      }
+      surface.addEventListener("pointerdown", startBoundaryDrag, true);
+      window.addEventListener("pointerup", endBoundaryDrag, true);
+      window.addEventListener("pointercancel", endBoundaryDrag, true);
+      window.addEventListener("blur", endBoundaryDrag);
       const observer = new MutationObserver(records => {
         if (records.some(record => !overlay.contains(record.target))) schedule();
       });
@@ -95,6 +111,12 @@ _CHART_VIEW = st.components.v2.component(
       surface.addEventListener("wheel", schedule, {passive: true});
       schedule();
       return () => {
+        endBoundaryDrag();
+        cursorStyle.remove();
+        surface.removeEventListener("pointerdown", startBoundaryDrag, true);
+        window.removeEventListener("pointerup", endBoundaryDrag, true);
+        window.removeEventListener("pointercancel", endBoundaryDrag, true);
+        window.removeEventListener("blur", endBoundaryDrag);
         observer.disconnect();
         cancelAnimationFrame(animation);
         clearTimeout(idleCapture);
