@@ -208,6 +208,7 @@ with st.sidebar:
     st.divider()
     selected = st.multiselect(
         "Створы для построения", list(profiles),
+        placeholder="Выберите створы",
         format_func=lambda key: f"{numbers[key]}. {profiles[key]['title']}",
         key=selected_key, on_change=save_selection, args=(selected_key, "profiles"),
     )
@@ -241,6 +242,7 @@ if st.session_state.get(level_key) != visible_levels:
     st.session_state[level_key] = visible_levels
 levels = st.sidebar.multiselect(
     "Отображаемые уровни", options, key=level_key,
+    placeholder="Выберите уровни",
     on_change=save_selection, args=(level_key, "levels"),
 )
 

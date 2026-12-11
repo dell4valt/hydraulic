@@ -396,6 +396,7 @@ def render_profile_alignment(process) -> list:
 
         selected = st.multiselect(
             "Промерные поперечники", keys,
+            placeholder="Выберите поперечники",
             default=[item for item in parameters.get("alignment_profiles", []) if item in keys],
             format_func=profile_label, key=selection_key,
             on_change=save_parameter, args=("alignment_profiles", selection_key),
@@ -594,6 +595,7 @@ def render_reach_minimum(results, surveyed_level, water_level):
     selection_key = f"{key}_reach_profiles"
     st.multiselect(
         "Створы для подбора параметров участка", options,
+        placeholder="Выберите створы",
         default=[item for item in parameters.get("reach_profiles", options) if item in options],
         format_func=lambda item: " · ".join(filter(None, (profiles[item]["title"], profiles[item].get("date")))),
         key=selection_key, on_change=save_parameter, args=("reach_profiles", selection_key),

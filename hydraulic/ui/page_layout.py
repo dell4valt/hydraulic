@@ -8,6 +8,65 @@ import streamlit as st
 
 _toolbar = ContextVar("page_toolbar")
 _WORKSPACE_SPACING = ".stMain .stMainBlockContainer { padding-inline: clamp(1rem, 3vw, 2rem); }"
+_WIDGET_TRANSLATIONS = r"""
+if (document.documentElement.dataset.hydraulicRussianWidgets !== "2") {
+    document.documentElement.dataset.hydraulicRussianWidgets = "2";
+    const labels = new Map([
+        ["Choose options", "Выберите варианты"],
+        ["Choose an option", "Выберите вариант"],
+        ["No options to select", "Нет доступных вариантов"],
+        ["No options to select.", "Нет доступных вариантов"],
+        ["No results", "Ничего не найдено"],
+        ["Select all", "Выбрать все"],
+        ["Selected values", "Выбранные значения"],
+        ["Open", "Открыть список"],
+        ["Drag and drop a file here", "Перетащите файл сюда"],
+        ["Drag and drop files here", "Перетащите файлы сюда"],
+        ["Browse files", "Выбрать файлы"],
+        ["Browse", "Выбрать"],
+        ["Clear all", "Очистить выбор"],
+        ["Skip to main content", "Перейти к основному содержимому"],
+        ["Press Enter to apply", "Нажмите Enter, чтобы применить"],
+    ]);
+    const widgets = [
+        '[data-testid="stFileUploaderDropzone"]', '[data-baseweb="select"]',
+        '[data-testid="stMultiSelect"]', '[data-testid="stMultiSelectDropdown"]',
+        '[data-testid="stInputInstructions"]', '[role="listbox"]', 'a[href="#stMain"]',
+    ].join(",");
+    function translateWidget(root) {
+        const nodes = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+            const value = node.nodeValue.trim();
+            const dropdown = node.parentElement.closest('[data-testid="stMultiSelectDropdown"]');
+            const matches = dropdown && value.match(/^Select (\d+) matches$/);
+            const bulkAction = dropdown && (value === "Select all" || matches);
+            const emptyState = value === "No results" && (dropdown || root.matches('[role="listbox"]'));
+            if (node.parentElement.closest('[role="option"]') && !bulkAction && !emptyState) continue;
+            const translated = (matches ? `Выбрать найденные (${matches[1]})` : labels.get(value))
+                ?? (root.matches('[data-testid="stFileUploaderDropzone"]')
+                    && /^\d+(?:[.,]\d+)?\s+\w+ per file$/.test(value)
+                    ? value.replace(" per file", " на файл")
+                    : null);
+            if (translated) node.nodeValue = node.nodeValue.replace(value, translated);
+        }
+        for (const element of root.querySelectorAll("[placeholder], [aria-label]")) {
+            for (const attribute of ["placeholder", "aria-label"]) {
+                const value = element.getAttribute(attribute);
+                const translated = labels.get(value)
+                    ?? (attribute === "aria-label" && root.matches('[data-testid="stMultiSelect"]')
+                        && value?.startsWith("Remove ") ? `Убрать ${value.slice(7)}` : null);
+                if (translated) element.setAttribute(attribute, translated);
+            }
+        }
+    }
+    function translate() { document.querySelectorAll(widgets).forEach(translateWidget); }
+    new MutationObserver(translate).observe(document.body, {
+        subtree: true, childList: true, characterData: true,
+        attributes: true, attributeFilter: ["placeholder", "aria-label"],
+    });
+    translate();
+}
+"""
 
 
 @contextmanager
@@ -40,6 +99,7 @@ def render_layout_style():
         style.textContent = { _WORKSPACE_SPACING!r };
         document.head.append(style);
     }}
+    {_WIDGET_TRANSLATIONS}
     </script>
     """, unsafe_allow_javascript=True)
     st.html("""
