@@ -185,11 +185,6 @@ def save_longitudinal_inputs(widget_key, displayed_profiles):
     state["distance_editor_revision"] = state.get("distance_editor_revision", 0) + 1
 
 
-def set_selected_profiles(profile_ids):
-    st.session_state[selected_key] = profile_ids
-    save_selection(selected_key, "profiles")
-
-
 actions = page_heading("Продольный профиль")
 profiles = st.session_state["project_profiles"]
 if not profiles:
@@ -212,15 +207,6 @@ with st.sidebar.container(key="longitudinal_profile_picker"):
         wrap=True,
         format_func=lambda key: f"{numbers[key]}. {profiles[key]['title']}",
         key=selected_key, on_change=save_selection, args=(selected_key, "profiles"),
-    )
-    selection_actions = st.container(horizontal=True, gap="xsmall")
-    selection_actions.button(
-        "Выбрать все", disabled=len(selected) == len(profiles),
-        on_click=set_selected_profiles, args=(list(profiles),),
-    )
-    selection_actions.button(
-        "Снять выбор", disabled=not selected,
-        on_click=set_selected_profiles, args=([],),
     )
 
 if not selected:
