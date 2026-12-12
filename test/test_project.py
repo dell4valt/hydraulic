@@ -688,6 +688,9 @@ def test_profile_edits_situation_on_chart():
     assert borders.to_dict("records") == [{"type": "бровка левая", "point": 2}]
     select(click_boundary)
     borders = next(frame.value for frame in app.dataframe if frame.proto.id.endswith("_borders"))
+    assert borders["type"].tolist() == ["бровка правая"]
+    click(app, "Удалить бровку")
+    borders = next(frame.value for frame in app.dataframe if frame.proto.id.endswith("_borders"))
     assert borders.empty
     click_inner_point = {"sector_point": [{"index": 1}]}
     select(click_inner_point)
@@ -697,6 +700,9 @@ def test_profile_edits_situation_on_chart():
     borders = next(frame.value for frame in app.dataframe if frame.proto.id.endswith("_borders"))
     assert borders.to_dict("records") == [{"type": "бровка правая", "point": 1}]
     select(click_inner_point)
+    borders = next(frame.value for frame in app.dataframe if frame.proto.id.endswith("_borders"))
+    assert borders["type"].tolist() == ["бровка левая"]
+    click(app, "Удалить бровку")
     borders = next(frame.value for frame in app.dataframe if frame.proto.id.endswith("_borders"))
     assert borders.empty
 

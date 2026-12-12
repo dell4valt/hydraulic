@@ -37,7 +37,7 @@ def render_profile_preview(
     points: list[dict], sectors: list[dict], situation: list[dict], borders: list[dict], *,
     key: str, view_key: str, targets=(), select_sector=False, drag_targets: dict[int, list[int]] | None = None,
     select_situation=False, select_multiple=False, drag_below=False,
-    drag_points=False, insert_points=False, border_targets=(), highlight_sectors=False, highlight_situation=False,
+    drag_points=False, insert_points=False, border_targets=(), selected_bank=None, highlight_sectors=False, highlight_situation=False,
     top_limits=(), top_limit_anchor=None, manual_water_elevation=None, manual_waterline=None,
     scour_line=(), bank_crests=None, on_point_select=None,
     calculation_vertical=None, design_water_level=None,
@@ -197,6 +197,12 @@ def render_profile_preview(
     if targets or on_point_select is not None:
         hit_filter = {"filter": {"field": "index", "oneOf": list(targets)}}
         click_targets = "@sector_selection_points_marks:click"
+        if selected_bank is not None:
+            layers.append({
+                "transform": [{"filter": {"field": "index", "equal": selected_bank}}],
+                "mark": {"type": "rule", "clip": True, "color": "#2563EB", "strokeWidth": 4},
+                "encoding": {"y2": {"value": "height"}},
+            })
         if border_targets:
             layers.append({
                 "name": "situation_border_hit",

@@ -20,7 +20,7 @@ from hydraulic.ui.profile_location import select_profile_location
 from hydraulic.ui.profile_point_axis import lock_profile_point_axis
 from hydraulic.ui.profile_point_click import read_profile_click
 from hydraulic.ui.profile_points import delete_profile_points, insert_profile_point, move_profile_point
-from hydraulic.ui.profile_situation import situation_name, situation_types
+from hydraulic.ui.profile_situation import bank_type, situation_name, situation_types
 from hydraulic.ui.profile_preview import render_profile_preview
 from hydraulic.ui.situation_shortcuts import situation_cancelled
 from hydraulic.ui.roughness_table import select_roughness_row
@@ -397,37 +397,45 @@ def _edit_situation_on_chart(
         if all(value is not None and isfinite(value) for value in (point["x"], point["y"]))
     }
     if mode == "Бровка":
-        sides = {}
-        for index in occupied:
-            row = situation[index]
-            water = SituationSector.is_water(row["type"])
-            for field, kind in (("start_point", "бровка левая"), ("end_point", "бровка правая")):
-                sides.setdefault(row[field], []).append((water, kind))
+        spans = [(situation[i]["start_point"], situation[i]["end_point"]) for i in occupied]
+        water = [span for i, span in zip(occupied, spans) if SituationSector.is_water(situation[i]["type"])]
         existing = {
             row["point"]: index for index, row in enumerate(borders)
-            if (row["type"] or "").strip().lower().startswith("бровка")
+            if row["point"] in valid and (row["type"] or "").strip().casefold().startswith("бровка")
         }
-        st.caption("Щёлкните по одной точке или границе, чтобы поставить бровку, развернуть её и затем удалить.")
+        pending = f"{view_key}_pending_bank"
+        selected = state.pop(pending, None)
+        selection = f"{key}_bank_choice"
+        if selected in existing:
+            state[selection] = selected
+        if existing:
+            actions = st.container(horizontal=True, vertical_alignment="bottom")
+            selected = actions.selectbox(
+                "Выбранная бровка", sorted(existing), index=None, key=selection, width=260,
+                placeholder="Выберите бровку",
+                format_func=lambda i: f'{borders[existing[i]]["type"].capitalize()} · {points[i]["x"]} м',
+            )
+            if selected in existing and actions.container(
+                key="calculation_sector_delete_action", width="content",
+            ).button("Удалить бровку", icon=":material/delete:", help="Удалить бровку (Delete)",
+                     shortcut="Delete", key=f"{borders_key}_delete_bank_{selected}"):
+                return {"borders": [row for i, row in enumerate(borders) if i != existing[selected]]}
+        st.caption("Щёлкните по точке, чтобы установить бровку, или по бровке, чтобы развернуть её. "
+                   "Выберите бровку в списке для удаления (Delete).")
+        boundaries = {edge for span in spans for edge in span}
         point = preview(
-            targets=sorted(valid), border_targets=sorted((sides.keys() | existing.keys()) & valid),
-            key=f"{borders_key}_chart_bank",
+            targets=sorted(valid), border_targets=sorted((boundaries | existing.keys()) & valid),
+            selected_bank=selected, key=f"{borders_key}_chart_bank",
         )
         if point not in valid:
             return None
-        candidates = sides.get(point, [])
-        kinds = {kind for water, kind in candidates if water} or {kind for _, kind in candidates}
-        initial = next(iter(kinds)) if len(kinds) == 1 else "бровка левая"
-        reverse = "бровка правая" if initial == "бровка левая" else "бровка левая"
+        state[pending] = point
         if point not in existing:
-            return {"borders": [*borders, {"point": point, "type": initial}]}
+            return {"borders": [*borders, {"point": point, "type": bank_type(points, valid, water, point)}]}
         index = existing[point]
-        if borders[index]["type"].strip().lower() == reverse:
-            return {"borders": [
-                row for row in borders
-                if row["point"] != point or not (row["type"] or "").strip().lower().startswith("бровка")
-            ]}
+        left = borders[index]["type"].strip().casefold() == "бровка левая"
         updated = borders.copy()
-        updated[index] = {"point": point, "type": reverse}
+        updated[index] = {"point": point, "type": "бровка правая" if left else "бровка левая"}
         return {"borders": updated}
 
     names = situation_types(situation)

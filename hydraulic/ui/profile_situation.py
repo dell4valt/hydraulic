@@ -26,6 +26,30 @@ def situation_name(names: dict[str, str], value: str | None) -> str:
     return names.get(name.casefold(), name)
 
 
+def bank_type(points, valid, water_spans, index):
+    """Сначала учитываем ближайший урез, затем уклон и середину профиля."""
+    x = points[index]["x"]
+    edges = [
+        (abs(points[edge]["x"] - x), side)
+        for start, end in water_spans
+        for edge, side in ((start, "левая"), (end, "правая"))
+        if edge in valid
+    ]
+    if edges:
+        nearest = min(edges)[0]
+        sides = {side for distance, side in edges if distance == nearest}
+        if len(sides) == 1:
+            return "бровка " + sides.pop()
+
+    left = max((i for i in valid if i < index), default=index)
+    right = min((i for i in valid if i > index), default=index)
+    difference = points[right]["y"] - points[left]["y"]
+    if difference:
+        return "бровка левая" if difference < 0 else "бровка правая"
+    middle = (points[min(valid)]["x"] + points[max(valid)]["x"]) / 2
+    return "бровка левая" if x <= middle else "бровка правая"
+
+
 def situation_layers(
     points: dict[int, dict], sections: list[dict], borders: list[dict], *, select_section: bool = False,
     highlight_section: bool = False, manual_water_elevation: float | None = None,
