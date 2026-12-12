@@ -12,6 +12,15 @@ from hydraulic.ui.profile_point_click import click_anchors
 from hydraulic.ui.profile_situation import situation_layers
 
 
+def _sector_details(width, roughness, slope):
+    parts = [f"{width:.1f} м"]
+    if is_number(roughness):
+        parts.append(f"n = {roughness:.10g}")
+    if is_number(slope):
+        parts.append(f"i = {slope:.10g} ‰")
+    return " · ".join(parts).replace(".", ",")
+
+
 def _submerged_spans(points, level):
     """Возвращает интервалы пикетажа, на которых дно ниже уровня воды."""
     spans = []
@@ -70,9 +79,10 @@ def render_profile_preview(
         )
         if start in points_by_index and end in points_by_index:
             left, right = points_by_index[start]["x"], points_by_index[end]["x"]
-            width = f"{abs(right - left):.1f}".replace(".", ",")
+            width = abs(right - left)
             sector_labels.append({
-                **properties, "name": name, "x": (left + right) / 2, "width_label": f"{width} м",
+                **properties, "name": name, "x": (left + right) / 2, "width": width,
+                "width_label": _sector_details(width, sector["roughness"], sector["slope"]),
             })
 
     profile_color = {"color": "#8794A2"} if sector_points else {}
@@ -168,6 +178,7 @@ def render_profile_preview(
             })
         if sector_labels:
             name_size = config.FONT_SIZE["bottom_medium"]
+            detail_size = config.FONT_SIZE["bottom_small"] + 1
             layers.extend([{
                 "data": {"name": "sector_labels"},
                 "mark": {
@@ -182,11 +193,16 @@ def render_profile_preview(
                 "data": {"name": "sector_labels"},
                 "mark": {
                     "type": "text", "clip": True, "color": "#6B7280",
-                    "fontSize": config.FONT_SIZE["bottom_small"] + 1, "fontWeight": 600,
+                    "fontSize": detail_size, "fontWeight": 600, "lineBreak": "\n", "lineHeight": detail_size + 2,
                 },
                 "encoding": {
                     "y": {"value": 15 + name_size},
-                    "text": {"field": "width_label", "type": "nominal"},
+                    # На узких участках выводим каждый параметр с новой строки.
+                    "text": {"value": {"expr": (
+                        "abs(scale('x', datum.width) - scale('x', 0)) < "
+                        f"length(datum.width_label) * {detail_size * 0.56} + 8 "
+                        r"? join(split(datum.width_label, ' · '), '\n') : datum.width_label"
+                    )}},
                     "tooltip": [sector_label],
                 },
             }])

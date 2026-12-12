@@ -1020,7 +1020,8 @@ def test_profile_preview_shows_edited_sector_boundaries():
         (row["name"], row["x"], row["width_label"])
         for row in open_stream(label_data.data.data).read_all().to_pylist()
     ] == [
-        ("Русло", 2.5, "5,0 м"), ("Пойма", 7.5, "5,0 м"),
+        ("Русло", 2.5, "5,0 м · n = 0,01 · i = 1,5 ‰"),
+        ("Пойма", 7.5, "5,0 м · n = 0,6 · i = 2 ‰"),
     ]
     assert [(point["sector"], point["index"]) for point in points] == [
         ("1. Русло", 0), ("1. Русло", 1), ("2. Пойма", 1), ("2. Пойма", 2),
