@@ -22,6 +22,7 @@ from hydraulic.ui.profile_point_click import read_profile_click
 from hydraulic.ui.profile_points import delete_profile_points, insert_profile_point, move_profile_point
 from hydraulic.ui.profile_situation import situation_name, situation_types
 from hydraulic.ui.profile_preview import render_profile_preview
+from hydraulic.ui.situation_shortcuts import situation_cancelled
 from hydraulic.ui.roughness_table import select_roughness_row
 from hydraulic.ui.project_ui import add_project_profiles, delete_project_profile, mark_profiles_changed
 
@@ -377,6 +378,12 @@ def _edit_situation_on_chart(
         )
         if mode == "Произвольная линия":
             actions = st.container(key="situation_type_actions", width="content")
+    state = st.session_state
+    revision = f"{view_key}_situation_selection"
+    if mode and situation_cancelled(f"{view_key}_situation_escape"):
+        state[revision] = state.get(revision, 0) + 1
+        state.pop(f"{view_key}_top_limit_placement", None)
+    key = f"{key}_{state.get(revision, 0)}"
     if mode == "Произвольная линия":
         return _edit_top_limits(partial(preview, highlight_situation=True), points, top_limits, limits_key, view_key, actions)
     st.session_state.pop(f"{view_key}_top_limit_placement", None)
@@ -464,7 +471,8 @@ def _edit_situation_on_chart(
         ))
         delete_action = actions.container(key="sector_delete_action", width="content")
         if delete_action.button(
-            "Удалить участок ситуации", icon=":material/delete:", key=f"{key}_situation_delete_{selected}",
+            "Удалить участок ситуации", icon=":material/delete:", shortcut="Delete",
+            key=f"{key}_situation_delete_{selected}",
         ):
             return {"situation": [row for index, row in enumerate(situation) if index != selected]}
         if not kind or kind == old_kind:

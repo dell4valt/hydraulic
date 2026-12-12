@@ -702,6 +702,17 @@ def test_profile_edits_situation_on_chart():
 
     mode("Редактировать")
     select({"situation_section": [{"section": 1}]})
+    delete = next(button for button in app.button if button.label == "Удалить участок ситуации")
+    assert delete.proto.shortcut.lower() == "delete"
+    escape = next(item for item in app.get("bidi_component")
+                  if item.proto.component_name.endswith("hydraulic_situation_escape"))
+    widgets = app._tree.get_widget_states()
+    trigger = widgets.widgets.add(id=_make_trigger_id(escape.proto.id, "events"))
+    trigger.json_trigger_value = json.dumps([{"event": "cancel", "value": True}])
+    app._run(widgets)
+    assert not app.exception
+    assert all(button.label != "Удалить участок ситуации" for button in app.button)
+    select({"situation_section": [{"section": 1}]})
     click(app, "Удалить участок ситуации")
     for label, count in (("Отменить", 1), ("Повторить", 0)):
         next(widget for widget in app.segmented_control if widget.options == [label]).set_value(label).run()
