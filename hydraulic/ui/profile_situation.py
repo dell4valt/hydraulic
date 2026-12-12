@@ -50,33 +50,14 @@ def bank_type(points, valid, water_spans, index):
     return "бровка левая" if x <= middle else "бровка правая"
 
 
-def situation_layers(
-    points: dict[int, dict], sections: list[dict], borders: list[dict], *, select_section: bool = False,
-    highlight_section: bool = False, manual_water_elevation: float | None = None,
-    manual_waterline: bool | None = None,
-) -> tuple[dict, list, list]:
-    datasets = {}
-    layers = []
-    area_points = []
-    boundaries = []
-    labels = []
+def profile_waterlines(points, sections, manual_water_elevation, manual_waterline):
+    """Общие границы воды для поперечного профиля и карты."""
     waterlines = []
-    tooltip = [{"field": "type", "type": "nominal", "title": "Ситуация"}]
     for number, row in enumerate(sections, 1):
         start, end, kind = row["start_point"], row["end_point"], row["type"]
         if start not in points or end not in points or start >= end or not kind:
             continue
         sector = SituationSector(number, kind, start, end)
-        color = sector.get_color()
-        area_points.extend(
-            {**points[index], "section": number, "type": kind, "fill": color}
-            for index in range(start, end + 1) if index in points
-        )
-        boundaries.extend(
-            {**points[index], "type": kind, "section": number, "water": sector.is_water(kind)}
-            for index in (start, end)
-        )
-        labels.append({"x": (points[start]["x"] + points[end]["x"]) / 2, "type": kind, "section": number})
         level = sector.water_elevation(
             (points[start]["x"], points[start]["y"]), (points[end]["x"], points[end]["y"]),
         )
@@ -97,6 +78,37 @@ def situation_layers(
                      "y2": manual_water_elevation, "type": "УВ"}
                     for sx, _, _ in section.segments if sx[0] < sx[-1]
                 )
+
+    return waterlines
+
+
+def situation_layers(
+    points: dict[int, dict], sections: list[dict], borders: list[dict], *, select_section: bool = False,
+    highlight_section: bool = False, manual_water_elevation: float | None = None,
+    manual_waterline: bool | None = None,
+) -> tuple[dict, list, list]:
+    datasets = {}
+    layers = []
+    area_points = []
+    boundaries = []
+    labels = []
+    waterlines = profile_waterlines(points, sections, manual_water_elevation, manual_waterline)
+    tooltip = [{"field": "type", "type": "nominal", "title": "Ситуация"}]
+    for number, row in enumerate(sections, 1):
+        start, end, kind = row["start_point"], row["end_point"], row["type"]
+        if start not in points or end not in points or start >= end or not kind:
+            continue
+        sector = SituationSector(number, kind, start, end)
+        color = sector.get_color()
+        area_points.extend(
+            {**points[index], "section": number, "type": kind, "fill": color}
+            for index in range(start, end + 1) if index in points
+        )
+        boundaries.extend(
+            {**points[index], "type": kind, "section": number, "water": sector.is_water(kind)}
+            for index in (start, end)
+        )
+        labels.append({"x": (points[start]["x"] + points[end]["x"]) / 2, "type": kind, "section": number})
 
     bottom = {"value": "height"}
     border_color = to_hex(config.COLOR["border"])

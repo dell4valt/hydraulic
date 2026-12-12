@@ -16,6 +16,7 @@ from hydraulic.profile_validation import is_number, is_index, validate_profile_s
 OPTIONAL_FIELDS = {
     "date": "",
     "coords": "",
+    "azimuth": None,
     "waterline": "",
     "manual_waterline": None,
     "erosion_limit": None,
@@ -41,6 +42,9 @@ def validate_profile_data(data: object) -> dict:
     for key in ("title", "date", "coords", "top_limit_description"):
         if not isinstance(data[key], str):
             raise ValueError(f"Поле «{key}» должно быть строкой.")
+    angle = data["azimuth"]
+    if angle is not None and (not is_number(angle) or not 0 <= angle < 360):
+        raise ValueError("Азимут створа должен быть от 0° до 360° без включения 360°.")
     if not data["title"].strip():
         raise ValueError("Укажите название створа.")
     if not is_number(data["dh"]) or data["dh"] < 1:

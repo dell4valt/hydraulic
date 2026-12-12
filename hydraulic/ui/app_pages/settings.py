@@ -5,6 +5,7 @@ from contextlib import nullcontext
 import streamlit as st
 
 from hydraulic.project import DEFAULT_SETTINGS
+from hydraulic.ui.map_settings import render_map_settings
 from hydraulic.ui.page_layout import page_heading
 from hydraulic.ui.project_ui import use_project_settings
 from hydraulic.ui.settings_ui import SETTINGS_CATEGORIES, render_settings_form
@@ -39,15 +40,21 @@ def confirm_reset():
 actions = page_heading("Настройки")
 with st.sidebar:
     st.divider()
+    categories = {**SETTINGS_CATEGORIES, "map": "Карта"}
     category = st.segmented_control(
-        "Категории настроек", list(SETTINGS_CATEGORIES),
+        "Категории настроек", list(categories),
         default="calculation", required=True, width="stretch",
-        format_func=SETTINGS_CATEGORIES.__getitem__, key="settings_category",
+        format_func=categories.__getitem__, key="settings_category",
         label_visibility="collapsed",
     )
-    st.divider()
-    if st.button("Восстановить по умолчанию", icon=":material/restart_alt:", width="stretch"):
-        st.session_state["confirm_settings_reset"] = True
+    if category != "map":
+        st.divider()
+        if st.button("Восстановить по умолчанию", icon=":material/restart_alt:", width="stretch"):
+            st.session_state["confirm_settings_reset"] = True
+if category == "map":
+    render_map_settings()
+    st.stop()
+
 if st.session_state.get("confirm_settings_reset"):
     confirm_reset()
 

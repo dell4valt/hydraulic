@@ -1023,18 +1023,20 @@ def _edit_profile(data: dict, key: str, initial_manual_waterline: bool) -> dict:
         with coords_column:
             coords_key = f"{key}_coords"
             if pending := st.session_state.pop(f"{coords_key}_pending", None):
-                st.session_state[coords_key] = pending
+                st.session_state[coords_key], angle = pending
+                st.session_state["profile_map_angle"] = (key, angle)
+            angle_key, angle = st.session_state.get("profile_map_angle", (None, None))
+            if angle_key != key:
+                angle = data.get("azimuth")
             with st.container(key="profile_coordinates", gap=None):
                 coords = st.text_input(
                     "Координаты створа", data["coords"], key=coords_key,
-                    help="Широта и долгота середины профиля в WGS84 через запятую.",
+                    help="Широта и долгота оси русла в WGS84 через запятую.",
                 )
                 open_map = st.button(
                     "Выбрать на карте", icon=":material/location_on:", help="Выбрать на карте",
                     key=f"{key}_location", type="tertiary",
                 )
-            if open_map:
-                select_profile_location(coords_key, coords)
         with mode_column:
             manual_waterline = st.checkbox(
                 "Ручной урез воды", value=initial_manual_waterline, key=f"{key}_manual_waterline",
@@ -1140,6 +1142,11 @@ def _edit_profile(data: dict, key: str, initial_manual_waterline: bool) -> dict:
         st.session_state["profile_chart_history"] = history
 
     manual_water_elevation = data["waterline"] if waterline == initial_waterline else _number_or_text(waterline.strip())
+    if open_map:
+        select_profile_location(
+            coords_key, coords, angle, title, points, borders, sectors, situation, manual_water_elevation, manual_waterline,
+        )
+
     with preview:
         chart_edit = _edit_profile_on_chart(
             points, sectors, situation, borders,
@@ -1193,6 +1200,7 @@ def _edit_profile(data: dict, key: str, initial_manual_waterline: bool) -> dict:
         "title": title,
         "date": survey_date,
         "coords": coords,
+        "azimuth": angle if coords.strip() else None,
         "waterline": manual_water_elevation,
         "manual_waterline": manual_waterline,
         "dh": dh,
