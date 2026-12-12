@@ -16,14 +16,31 @@ def _check_points(points: list[dict]) -> None:
         raise ValueError("Пикетаж должен идти по возрастанию, а ширина профиля должна быть положительной.")
 
 
-def move_profile_point(points: list[dict], index: int, x: float, y: float) -> list[dict]:
+def point_shift_bounds(points, indices):
+    """Общий диапазон сдвига для всех выделенных цепочек точек."""
+    group = set(indices)
+    lower = max((points[i - 1]["x"] - points[i]["x"] for i in group if i and i - 1 not in group), default=None)
+    upper = min((points[i + 1]["x"] - points[i]["x"] for i in group
+                 if i + 1 < len(points) and i + 1 not in group), default=None)
+    return lower, upper
+
+
+def move_profile_points(points, indices, dx, dy, *, exact=False):
     _check_points(points)
-    if index:
-        x = max(x, points[index - 1]["x"])
-    if index + 1 < len(points):
-        x = min(x, points[index + 1]["x"])
+    lower, upper = point_shift_bounds(points, indices)
+    shift = max(lower if lower is not None else dx, min(dx, upper if upper is not None else dx))
+    if exact and shift != dx:
+        raise ValueError("При таком сдвиге точки выйдут за соседние пикетажи.")
+    group = set(indices)
     updated = points.copy()
-    updated[index] = {"x": x, "y": y}
+    for i in group:
+        x = points[i]["x"] + shift
+        # Сохраняем точный пикетаж соседа при образовании вертикальной стенки.
+        if i and i - 1 not in group and shift == points[i - 1]["x"] - points[i]["x"]:
+            x = points[i - 1]["x"]
+        if i + 1 < len(points) and i + 1 not in group and shift == points[i + 1]["x"] - points[i]["x"]:
+            x = points[i + 1]["x"]
+        updated[i] = {"x": x, "y": points[i]["y"] + dy}
     _check_points(updated)
     return updated
 

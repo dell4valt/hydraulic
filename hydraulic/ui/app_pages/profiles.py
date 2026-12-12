@@ -18,7 +18,7 @@ from hydraulic.ui.page_layout import page_heading
 from hydraulic.ui.profile_json_links import render_profile_json_links
 from hydraulic.ui.profile_location import select_profile_location
 from hydraulic.ui.profile_point_click import read_profile_click
-from hydraulic.ui.profile_points import delete_profile_points, insert_profile_point, move_profile_point
+from hydraulic.ui.profile_points import delete_profile_points, insert_profile_point, move_profile_points
 from hydraulic.ui.profile_situation import bank_type, situation_name, situation_types
 from hydraulic.ui.profile_preview import render_profile_preview
 from hydraulic.ui.situation_shortcuts import situation_cancelled
@@ -547,8 +547,8 @@ def _edit_points_on_chart(preview, points, sectors, situation, borders, key, vie
         return None
 
     selection = state.setdefault("profile_point_selection", {})
-    if selection.get("key") != key:
-        selection.update(key=key, indices=[], anchor=None)
+    if selection.get("key") != key or selection.get("size") != len(points):
+        selection.update(key=key, indices=[], anchor=None, size=len(points))
     selected = selection["indices"]
     enough = len(points) - len(selected) >= 2
     if len(selected) > 1:
@@ -564,7 +564,7 @@ def _edit_points_on_chart(preview, points, sectors, situation, borders, key, vie
     origin_revision = state.get(f"{view_key}_point_origin_revision", 0)
     with st.container(key="chart_insert_point"):
         preview(insert_points=True, selected_points=selected, key=f"{view_key}_chart_points_{origin_revision}")
-        event = read_profile_click(points, key=f"{key}_point_click")
+        event = read_profile_click(points, key=f"{key}_point_click", selected=selected)
     try:
         if delete and selected and enough:
             return delete_profile_points(points, sectors, situation, borders, selected)
@@ -574,9 +574,10 @@ def _edit_points_on_chart(preview, points, sectors, situation, borders, key, vie
         if is_index(index, len(points)):
             if event.get("origin") != points[index] or not all(is_number(event.get(k)) for k in ("dx", "dy")):
                 return None
-            updated = move_profile_point(points, index, points[index]["x"] + event["dx"], points[index]["y"] + event["dy"])
+            group = selected if index in selected else [index]
+            updated = move_profile_points(points, group, event["dx"], event["dy"])
             if updated != points:
-                selection.update(indices=[index], anchor=index, pending=True)
+                selection.update(indices=group, anchor=index, pending=True)
                 return {"points": updated}
             return None
         if "pick" in event:
@@ -1073,7 +1074,7 @@ def _edit_profile(data: dict, key: str, initial_manual_waterline: bool) -> dict:
             }
         selection = st.session_state.get("profile_point_selection", {})
         if "points" in updates and selection.pop("pending", False):
-            selection["key"] = st.session_state["profile_points_table_draft"]["editor_key"]
+            selection.update(key=st.session_state["profile_points_table_draft"]["editor_key"], size=len(updates["points"]))
         st.rerun()
 
     return {

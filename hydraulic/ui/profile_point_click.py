@@ -3,6 +3,7 @@
 import streamlit as st
 
 from hydraulic.ui.profile_point_axis import POINT_DRAG_JS
+from hydraulic.ui.profile_points import point_shift_bounds
 
 
 def click_anchors(points: list[dict]) -> list[dict]:
@@ -335,6 +336,15 @@ export default function ({data, parentElement, setTriggerValue}) {
       clearHover();
       drag = {...start, ...point, target: event.target, id: event.pointerId};
       line.hidden = marker.hidden = true;
+      if (!data.free) {
+        const i = point.pick;
+        const grouped = data.selected.includes(i);
+        drag.group = new Set(grouped ? data.selected : [i]);
+        drag.limits = grouped ? data.limits : [
+          (points[i - 1]?.x ?? -Infinity) - points[i].x,
+          (points[i + 1]?.x ?? Infinity) - points[i].x,
+        ];
+      }
       start = null;
       event.target.setPointerCapture(event.pointerId);
       cursorStyle.textContent = "* { cursor: " + (data.free ? cursor(point.hit) : "move") + " !important; }";
@@ -401,7 +411,8 @@ def read_profile_click(
 ) -> dict | None:
     result = _POINT_CLICK(
         key=key, data={"points": points, "anchors": click_anchors(points), "free": free, "anchor": anchor,
-                       "lines": lines, "editing": editing, "selected": selected},
+                       "lines": lines, "editing": editing, "selected": selected,
+                       "limits": None if free else point_shift_bounds(points, selected)},
         on_point_change=lambda: None, height=0,
     )
     return result.point

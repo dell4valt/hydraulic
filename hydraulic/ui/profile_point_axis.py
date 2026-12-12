@@ -14,8 +14,8 @@ POINT_DRAG_JS = """
     } else drag.axis = null;
     const {a, sx, sy, bounds} = drag.scale;
     const i = drag.pick, origin = points[i];
-    const dx = Math.max((points[i - 1]?.x ?? -Infinity) - origin.x,
-                        Math.min((points[i + 1]?.x ?? Infinity) - origin.x, Number((px / sx).toFixed(3))));
+    const [lower, upper] = drag.limits;
+    const dx = Math.max(lower ?? -Infinity, Math.min(upper ?? Infinity, Number((px / sx).toFixed(3))));
     const dy = Number((py / sy).toFixed(3));
     drag.value = {move: i, origin, dx, dy};
     const screenX = x => a.e + (x - low.x) * sx;
@@ -30,8 +30,16 @@ POINT_DRAG_JS = """
     context.strokeStyle = "#da6200";
     context.lineWidth = 2;
     context.beginPath();
-    for (let j = Math.max(0, i - 1); j <= Math.min(points.length - 1, i + 1); j++) {
-      context.lineTo(screenX(j === i ? x : points[j].x), screenY(j === i ? y : points[j].y));
+    for (const j of drag.group) {
+      const px = screenX(points[j].x + dx), py = screenY(points[j].y + dy);
+      context.moveTo(px, py);
+      context.arc(px, py, 5, 0, Math.PI * 2);
+      for (const k of [j - 1, j + 1]) {
+        if (!points[k] || (k < j && drag.group.has(k))) continue;
+        context.moveTo(px, py);
+        context.lineTo(screenX(points[k].x + (drag.group.has(k) ? dx : 0)),
+                       screenY(points[k].y + (drag.group.has(k) ? dy : 0)));
+      }
     }
     context.stroke();
     if (drag.axis) {
@@ -49,6 +57,9 @@ POINT_DRAG_JS = """
     }
     overlay.hidden = false;
     showMarker({clientX: screenX(x), clientY: screenY(y), target: drag.target}, {x, y});
+    if (drag.group.size > 1) {
+      coordinates.textContent = "ΔX: " + dx.toFixed(3) + " м\\nΔY: " + dy.toFixed(3) + " м";
+    }
   }
 
   function escape(event) {
