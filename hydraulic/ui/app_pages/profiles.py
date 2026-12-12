@@ -40,6 +40,32 @@ _SITUATION_MODE_ICONS = {
 }
 _SECTOR_TOOLBAR_STYLE = """
 <style>
+.st-key-chart_delete_action button:enabled {
+    color: #b91c1c;
+    border-color: color-mix(in srgb, #b91c1c 45%, transparent);
+}
+.st-key-chart_delete_action button:enabled:hover {
+    background-color: color-mix(in srgb, #b91c1c 7%, transparent);
+}
+.st-key-chart_delete_action button[data-testid] {
+    width: 3.125rem;
+    height: 2rem;
+    min-height: 2rem;
+    padding: 0;
+    gap: 0;
+}
+.st-key-chart_delete_action button [data-testid="stIconMaterial"] {
+    font-size: 1rem;
+}
+.st-key-chart_delete_field { padding-block: .25rem; }
+.st-key-chart_delete_action button kbd { display: none; }
+.st-key-chart_delete_action button [data-testid="stMarkdownContainer"] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+}
 .st-key-chart_sector_history { gap: 0; flex-wrap: nowrap; }
 .st-key-chart_sector_history button { position: relative; }
 .st-key-chart_sector_history .stElementContainer:has(button:is(:hover, :focus-visible)) { z-index: 2; }
@@ -153,6 +179,16 @@ _SECTOR_TOOLBAR_STYLE = """
 }
 </style>
 """
+
+
+def _chart_delete_button(parent, label, key, *, disabled=False, help_text=None, in_toolbar=False):
+    """Корзина высотой с сегмент панели, по центру соседних полей."""
+    if not in_toolbar:
+        parent = parent.container(key="chart_delete_field", width="content")
+    return parent.container(key="chart_delete_action", width="content").button(
+        label, icon=":material/delete:", key=key, shortcut="Delete", disabled=disabled,
+        help=help_text or f"{label} (Delete)",
+    )
 
 
 def _edit_rows(key, rows, columns, *, show_index=False):
@@ -319,10 +355,7 @@ def _edit_top_limits(preview, points, top_limits, limits_key, view_key, toolbar)
             line = top_limits[selected]
             fields = st.container(horizontal=True, vertical_alignment="bottom")
             updated = _line_fields(fields, line, f"{limits_key}_edit_{selected}")
-            if fields.container(key="calculation_sector_delete_action", width="content").button(
-                "Удалить линию", icon=":material/delete:", shortcut="Delete", help="Удалить линию (Delete)",
-                key=f"{limits_key}_delete_{selected}",
-            ):
+            if _chart_delete_button(fields, "Удалить линию", f"{limits_key}_delete_{selected}"):
                 state[f"{view_key}_situation_selection"] = state.get(f"{view_key}_situation_selection", 0) + 1
                 return {"top_limits": top_limits[:selected] + top_limits[selected + 1:]}
             if updated != line and _valid_line(updated):
@@ -447,10 +480,9 @@ def _edit_situation_on_chart(
                 placeholder="Выберите бровку",
                 format_func=lambda i: f'{borders[existing[i]]["type"].capitalize()} · {points[i]["x"]} м',
             )
-            if selected in existing and actions.container(
-                key="calculation_sector_delete_action", width="content",
-            ).button("Удалить бровку", icon=":material/delete:", help="Удалить бровку (Delete)",
-                     shortcut="Delete", key=f"{borders_key}_delete_bank_{selected}"):
+            if selected in existing and _chart_delete_button(
+                actions, "Удалить бровку", f"{borders_key}_delete_bank_{selected}",
+            ):
                 return {"borders": [row for i, row in enumerate(borders) if i != existing[selected]]}
         st.caption("Щёлкните по точке, чтобы установить бровку, или по бровке, чтобы развернуть её. "
                    "Выберите бровку в списке для удаления (Delete).")
@@ -509,11 +541,7 @@ def _edit_situation_on_chart(
             accept_new_options=True, placeholder="Выберите тип или введите новый",
             key=f"{key}_situation_type_{selected}", width=260,
         ))
-        delete_action = actions.container(key="sector_delete_action", width="content")
-        if delete_action.button(
-            "Удалить участок ситуации", icon=":material/delete:", shortcut="Delete",
-            key=f"{key}_situation_delete_{selected}",
-        ):
+        if _chart_delete_button(actions, "Удалить участок ситуации", f"{key}_situation_delete_{selected}"):
             return {"situation": [row for index, row in enumerate(situation) if index != selected]}
         if not kind or kind == old_kind:
             return None
@@ -586,9 +614,8 @@ def _edit_points_on_chart(preview, points, sectors, situation, borders, key, vie
     enough = len(points) - len(selected) >= 2
     actions = toolbar.container(horizontal=True, vertical_alignment="center", width="content", gap="small")
     actions.caption(f"Точка № {selected[0]}" if len(selected) == 1 else f"Выбрано точек: {len(selected)}", width="content")
-    delete = actions.container(key="calculation_sector_delete_action", width="content").button(
-        "Удалить выбранные точки", icon=":material/delete:", help="Удалить выбранные точки (Delete)", shortcut="Delete",
-        disabled=not selected or not enough, key=f"{key}_delete_points",
+    delete = _chart_delete_button(
+        actions, "Удалить выбранные точки", f"{key}_delete_points", disabled=not selected or not enough, in_toolbar=True,
     )
     st.caption("Щелчок рядом с профилем добавляет точку. Ctrl/⌘ + щелчок меняет выбор, "
                "Shift + щелчок выделяет диапазон. При перетаскивании Shift фиксирует ось.")
@@ -809,11 +836,9 @@ def _edit_sector_on_chart(preview, points, sectors, borders, valid_points, key, 
     ) and longitudinal_slope is not None:
         current["slope"] = longitudinal_slope
 
-    delete_action = fields.container(key="calculation_sector_delete_action", width="content")
-    if delete_action.button(
-        "Удалить участок", icon=":material/delete:", key=f"{field_key}_delete",
-        disabled=len(sectors) <= 1, shortcut="Delete",
-        help="Удалить участок. Диапазон перейдёт к соседнему участку. Последний участок удалить нельзя.",
+    if _chart_delete_button(
+        fields, "Удалить участок", f"{field_key}_delete", disabled=len(sectors) <= 1,
+        help_text="Удалить участок (Delete). Диапазон перейдёт к соседнему участку. Последний участок удалить нельзя.",
     ):
         updated = [item.copy() for item in sectors]
         removed = updated.pop(selected)

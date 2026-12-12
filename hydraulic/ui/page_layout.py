@@ -268,22 +268,6 @@ def render_layout_style():
     .st-key-profile_editor :is(input, button, [tabindex], [id]) { scroll-margin-top: 10rem; }
     .st-key-brand p { font-size: 1.25rem; font-weight: 650; color: #2563eb; }
     .st-key-delete_profile button { color: #b91c1c; }
-    :is(.st-key-sector_delete_action, .st-key-calculation_sector_delete_action) button:enabled {
-        color: #b91c1c;
-        border-color: color-mix(in srgb, #b91c1c 45%, transparent);
-    }
-    :is(.st-key-sector_delete_action, .st-key-calculation_sector_delete_action) button:enabled:hover {
-        background-color: color-mix(in srgb, #b91c1c 7%, transparent);
-    }
-    .st-key-calculation_sector_delete_action button { width: 2.5rem; padding-inline: 0; }
-    .st-key-calculation_sector_delete_action button kbd { display: none; }
-    .st-key-calculation_sector_delete_action button [data-testid="stMarkdownContainer"] {
-        position: absolute;
-        width: 1px;
-        height: 1px;
-        overflow: hidden;
-        clip-path: inset(50%);
-    }
     .st-key-profile_switch { flex-wrap: nowrap; }
     .st-key-profile_switch button kbd { display: none; }
     [data-testid="stMultiSelect"]:not(:has(input:disabled)) [data-tag],
