@@ -88,8 +88,14 @@ export default function ({data, parentElement, setTriggerValue}) {
   let frame;
   let pending;
 
-  function position(event) {
-    const svg = event.target.closest?.(selector);
+  function lineFields() {
+    const inputs = document.querySelectorAll(".st-key-top_limit_inputs input");
+    const number = input => input?.value.trim() ? Number(input.value.replace(",", ".")) : null;
+    return {description: inputs[0]?.value, elevation: number(inputs[1]),
+            start_x: number(inputs[2]), end_x: number(inputs[3])};
+  }
+
+  function projection(svg) {
     if (!svg) return null;
     const anchors = svg.querySelectorAll(".profile_insert_anchors_marks > path");
     if (anchors.length !== 2) return null;
@@ -99,17 +105,42 @@ export default function ({data, parentElement, setTriggerValue}) {
     const sx = (b.e - a.e) / (high.x - low.x);
     const sy = (b.f - a.f) / (high.y - low.y);
     if (!Number.isFinite(sx) || !Number.isFinite(sy) || !sx || !sy) return null;
+    return {a, sx, sy, bounds: svg.querySelector(".role-frame .background")?.getBoundingClientRect()};
+  }
+
+  function previewFields() {
+    line.hidden = marker.hidden = true;
+    if (!data.free) return;
+    const {start_x, end_x, elevation} = lineFields();
+    if (![start_x, end_x, elevation].every(Number.isFinite) || start_x >= end_x) return;
+    const scale = projection(document.querySelector(selector));
+    if (!scale?.bounds) return;
+    const {a, sx, sy, bounds} = scale;
+    const left = Math.max(bounds.left, a.e + (start_x - low.x) * sx);
+    const right = Math.min(bounds.right, a.e + (end_x - low.x) * sx);
+    const y = a.f + (elevation - low.y) * sy;
+    if (y < bounds.top || y > bounds.bottom || left >= right) return;
+    Object.assign(line.style, {left: left + "px", top: y + "px", width: (right - left) + "px"});
+    line.hidden = false;
+  }
+
+  function position(event) {
+    const scale = projection(event.target.closest?.(selector));
+    if (!scale) return null;
+    const {a, sx, sy, bounds} = scale;
     const {clientX, clientY} = event;
     const x = low.x + (clientX - a.e) / sx;
     const y = low.y + (clientY - a.f) / sy;
     if (data.free) {
-      const bounds = svg.querySelector(".role-frame .background")?.getBoundingClientRect();
       if (!bounds || clientX < bounds.left || clientX > bounds.right ||
           clientY < bounds.top || clientY > bounds.bottom) return null;
-      const anchor = data.anchor;
-      return anchor ? {
-        x, y: anchor.y, anchorX: a.e + (anchor.x - low.x) * sx, anchorY: a.f + (anchor.y - low.y) * sy,
-      } : {x, y};
+      const fields = lineFields();
+      const level = fields.elevation ?? data.anchor?.y ?? y;
+      const first = fields.start_x ?? data.anchor?.x;
+      return {
+        x, y: level, anchorY: a.f + (level - low.y) * sy,
+        anchorX: first == null ? undefined : a.e + (first - low.x) * sx,
+      };
     }
     const radiusX = hitRadius / Math.abs(sx);
     const first = ordered ? Math.max(1, lowerBound(points, x - radiusX)) : 1;
@@ -149,7 +180,7 @@ export default function ({data, parentElement, setTriggerValue}) {
       frame = undefined;
       const point = pending.buttons ? null : position(pending);
       if (point) showMarker(pending, point);
-      else line.hidden = marker.hidden = true;
+      else previewFields();
     });
   }
 
@@ -158,12 +189,7 @@ export default function ({data, parentElement, setTriggerValue}) {
     if (event.button !== 0 || !event.target.closest?.(selector)) return;
     start = {x: event.clientX, y: event.clientY};
     if (data.free && position(event)) {
-      const input = document.querySelector(".st-key-top_limit_visual_description input");
-      if (input) {
-        start.description = input.value;
-        // Отправляем координаты и текст одним событием, без отдельного обновления от потери фокуса.
-        if (document.activeElement === input) event.preventDefault();
-      }
+      start.fields = lineFields();
     }
   }
 
@@ -173,16 +199,24 @@ export default function ({data, parentElement, setTriggerValue}) {
     if (!point) return;
     showMarker(event, point);
     const value = {x: point.x, y: point.y};
-    if (start.description !== undefined) value.description = start.description;
+    if (start.fields) Object.assign(value, start.fields);
     setTriggerValue("point", value);
   }
 
+  if (data.free) {
+    document.addEventListener("input", previewFields);
+    document.addEventListener("scroll", previewFields, true);
+    window.addEventListener("resize", previewFields);
+  }
   document.addEventListener("pointerdown", pointerdown, true);
   document.addEventListener("pointermove", pointermove, true);
   document.addEventListener("click", click, true);
   return () => {
     cancelAnimationFrame(frame);
     line.hidden = marker.hidden = true;
+    document.removeEventListener("input", previewFields);
+    document.removeEventListener("scroll", previewFields, true);
+    window.removeEventListener("resize", previewFields);
     document.removeEventListener("pointerdown", pointerdown, true);
     document.removeEventListener("pointermove", pointermove, true);
     document.removeEventListener("click", click, true);

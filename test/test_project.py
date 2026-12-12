@@ -418,7 +418,7 @@ def test_profile_adds_multiple_upper_boundaries_from_situation_editor():
     next(field for field in app.text_input if field.label == "Описание линии").set_value("Мост")
     click(app, "Добавить линию")
 
-    next(field for field in app.radio if field.label == "Способ создания").set_value("На графике").run()
+    assert not any(field.label == "Способ создания" for field in app.radio)
     for x, y, description in ((7, 4, "Новый настил"), (2, 5, "  Настил  ")):
         component = next(item for item in app.get("bidi_component")
                          if item.proto.component_name.endswith("hydraulic_profile_point_click"))
@@ -431,6 +431,9 @@ def test_profile_adds_multiple_upper_boundaries_from_situation_editor():
         app._run(widgets)
         assert not app.exception
         assert next(field for field in app.text_input if field.label == "Описание линии").value == description
+        if x == 7:
+            assert next(field for field in app.number_input if field.label == "Отметка, м").value == 4
+            assert next(field for field in app.number_input if field.label == "Начальный пикетаж, м").value == 7
 
     next(field for field in app.segmented_control if field.label == "Действие с линией").set_value("Редактировать").run()
     next(field for field in app.selectbox if field.label == "Произвольная линия").set_value(0).run()

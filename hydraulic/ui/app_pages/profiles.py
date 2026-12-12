@@ -266,7 +266,7 @@ def _line_fields(fields, line, key):
     for field, label in (("elevation", "Отметка, м"), ("start_x", "Начальный пикетаж, м"),
                          ("end_x", "Конечный пикетаж, м")):
         updated[field] = fields.number_input(
-            label, value=line.get(field), key=f"{key}_{field}", format="%.10g", width=180,
+            label, value=float(line[field]) if is_number(line.get(field)) else None, key=f"{key}_{field}", format="%.10g", width=180,
         )
     return updated
 
@@ -312,26 +312,22 @@ def _edit_top_limits(preview, points, top_limits, limits_key, view_key, toolbar)
         preview(key=f"{view_key}_chart_top_limits")
         return None
 
-    method = st.radio("Способ создания", ["По отметке и пикетажу", "На графике"], horizontal=True)
-    if method == "По отметке и пикетажу":
-        state.pop(placement_key, None)
-        with st.form(f"{limits_key}_limit_form", border=False):
-            line = _line_fields(st.container(horizontal=True), {}, f"{limits_key}_add")
-            if st.form_submit_button("Добавить линию", type="primary") and _valid_line(line):
-                return {"top_limits": [*top_limits, line]}
-        preview(key=f"{view_key}_chart_top_limits")
-        return None
-
     placement = state.setdefault(placement_key, {})
-    description_key = f"{view_key}_limit_visual_description"
-    if "pending_description" in placement:
-        state[description_key] = placement.pop("pending_description")
-    with st.container(key="top_limit_visual_description", width="content"):
-        description = st.text_input("Описание линии", key=description_key, width=320)
     anchor = placement.get("anchor")
+    defaults = {"description": placement.get("description", "")}
+    if anchor:
+        defaults.update(start_x=anchor["x"], elevation=anchor["y"])
+    revision = state.get(f"{view_key}_situation_selection", 0)
+    form_key = f"{limits_key}_add_{revision}_{bool(anchor)}"
+    with st.container(key="top_limit_inputs"), st.form(form_key, border=False):
+        fields = st.container(horizontal=True, vertical_alignment="bottom")
+        line = _line_fields(fields, defaults, form_key)
+        if fields.form_submit_button("Добавить линию", type="primary") and _valid_line(line):
+            placement.clear()
+            return {"top_limits": [*top_limits, line]}
     st.caption(
-        "Щёлкните на графике, чтобы задать конечный пикетаж."
-        if anchor else "Щёлкните на графике, чтобы задать отметку и первый пикетаж."
+        "Укажите конец линии на графике. Esc отменяет построение."
+        if anchor else "Укажите две точки на графике или введите отметку и пикетажи и нажмите Enter."
     )
     valid_points = [
         point for point in points if all(is_number(point[field]) for field in ("x", "y"))
@@ -344,21 +340,31 @@ def _edit_top_limits(preview, points, top_limits, limits_key, view_key, toolbar)
         )
     if not click or not all(is_number(click.get(field)) for field in ("x", "y")):
         return None
-    click_description = click.get("description")
-    if isinstance(click_description, str):
-        description = click_description
+    description = click.get("description", line["description"])
+    if not isinstance(description, str):
+        return None
     x = round(click["x"], 3)
+    elevation = click.get("elevation", line["elevation"])
+    if elevation is None:
+        elevation = round(click["y"], 3)
+    if not is_number(elevation):
+        st.warning("Укажите числовую отметку линии.")
+        return None
     if anchor is None:
-        placement.update(anchor={"x": x, "y": round(click["y"], 3)}, pending_description=description)
+        placement.update(anchor={"x": x, "y": elevation}, description=description)
         st.rerun()
-    start, end = sorted((anchor["x"], x))
+    first = click.get("start_x", anchor["x"])
+    if not is_number(first):
+        st.warning("Укажите начальный пикетаж.")
+        return None
+    start, end = sorted((first, x))
     if start == end:
         st.warning("Выберите другой пикетаж для конца линии.")
         return None
     placement.clear()
-    placement["pending_description"] = description
+    placement["description"] = description
     return {"top_limits": [
-        *top_limits, {"elevation": anchor["y"], "start_x": start, "end_x": end, "description": description.strip()},
+        *top_limits, {"elevation": elevation, "start_x": start, "end_x": end, "description": description.strip()},
     ]}
 
 
