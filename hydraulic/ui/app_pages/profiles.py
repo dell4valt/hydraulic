@@ -40,6 +40,9 @@ _SITUATION_MODE_ICONS = {
 }
 _SECTOR_TOOLBAR_STYLE = """
 <style>
+.st-key-chart_scope [data-testid="stMarkdownContainer"] p {
+    font-size: 0.875rem;
+}
 .st-key-chart_delete_action button:enabled {
     color: #b91c1c;
     border-color: color-mix(in srgb, #b91c1c 45%, transparent);
@@ -314,7 +317,7 @@ def _valid_line(line):
     return False
 
 
-def _edit_top_limits(preview, points, top_limits, limits_key, view_key, toolbar, panel) -> dict | None:
+def _edit_top_limits(preview, points, top_limits, limits_key, view_key, toolbar, panel, show_selection) -> dict | None:
     state = st.session_state
     placement_key = f"{view_key}_top_limit_placement"
 
@@ -363,6 +366,8 @@ def _edit_top_limits(preview, points, top_limits, limits_key, view_key, toolbar,
         active = is_index(selected, len(top_limits))
         line = top_limits[selected] if active else {}
         updated = _line_fields(parameters, line, f"{limits_key}_edit_{selected}", disabled=not active)
+        if active:
+            show_selection(f"Линия №{selected + 1}", updated["description"])
         if _chart_delete_button(fields, "Удалить линию", f"{limits_key}_delete_{selected}", disabled=not active):
             state[f"{view_key}_situation_selection"] = revision + 1
             return {"top_limits": top_limits[:selected] + top_limits[selected + 1:]}
@@ -430,7 +435,7 @@ def _edit_top_limits(preview, points, top_limits, limits_key, view_key, toolbar,
 
 def _edit_situation_on_chart(
     preview, points: list[dict], situation: list[dict], borders: list[dict],
-    key: str, borders_key: str, view_key: str, toolbar, panel, top_limits, limits_key,
+    key: str, borders_key: str, view_key: str, toolbar, panel, top_limits, limits_key, show_selection,
 ) -> dict | None:
     options = list(_SITUATION_MODE_ICONS)
     occupied = [
@@ -461,7 +466,7 @@ def _edit_situation_on_chart(
     key = f"{key}_{state.get(revision, 0)}"
     if mode == "Произвольная линия":
         return _edit_top_limits(
-            partial(preview, highlight_situation=True), points, top_limits, limits_key, view_key, actions, panel,
+            partial(preview, highlight_situation=True), points, top_limits, limits_key, view_key, actions, panel, show_selection,
         )
     st.session_state.pop(f"{view_key}_top_limit_placement", None)
     if mode not in options:
@@ -491,6 +496,8 @@ def _edit_situation_on_chart(
             placeholder="Выберите бровку" if existing else "Нет бровок", disabled=not existing,
             format_func=lambda i: f'{borders[existing[i]]["type"].capitalize()} · {points[i]["x"]} м',
         )
+        if selected in existing:
+            show_selection(f"Бровка в точке № {selected}")
         if _chart_delete_button(
             actions, "Удалить бровку", f"{borders_key}_delete_bank_{selected}", disabled=selected not in existing,
         ):
@@ -549,6 +556,8 @@ def _edit_situation_on_chart(
             accept_new_options=True, placeholder="Выберите тип" if active else "Выберите участок",
             key=f"{key}_situation_type_{selected}", width=260, disabled=not active,
         ))
+        if active:
+            show_selection(f"Участок ситуации №{selected + 1}", kind or old_kind)
         if _chart_delete_button(
             actions, "Удалить участок ситуации", f"{key}_situation_delete_{selected}", disabled=not active,
         ):
@@ -610,24 +619,19 @@ def _point_coordinates(panel, points, selected, key):
     return updated
 
 
-def _edit_points_on_chart(preview, points, sectors, situation, borders, key, view_key, panel) -> dict | None:
+def _edit_points_on_chart(preview, points, sectors, situation, borders, key, view_key, panel, selection) -> dict | None:
     state = st.session_state
+    selected = selection["indices"]
     if len(points) < 2 or not all(is_number(p[axis]) for p in points for axis in ("x", "y")):
         preview(key=f"{key}_chart_view")
         st.info("Заполните пикетажи и отметки как минимум двух точек профиля.")
         return None
 
-    selection = state.setdefault("profile_point_selection", {})
-    if selection.get("key") != key or selection.get("size") != len(points):
-        selection.update(key=key, indices=[], anchor=None, size=len(points))
-    selected = selection["indices"]
     enough = len(points) - len(selected) >= 2
     fields = _chart_fields(panel)
     coordinates = fields.container(width="content")
-    actions = fields.container(horizontal=True, vertical_alignment="center", width="content", gap="small")
-    actions.caption(f"Точка № {selected[0]}" if len(selected) == 1 else f"Выбрано точек: {len(selected)}", width="content")
     delete = _chart_delete_button(
-        actions, "Удалить выбранные точки", f"{key}_delete_points", disabled=not selected or not enough,
+        fields, "Удалить выбранные точки", f"{key}_delete_points", disabled=not selected or not enough,
     )
     try:
         updated = _point_coordinates(coordinates, points, selected, f"{key}_{selection.get('revision', 0)}")
@@ -754,7 +758,7 @@ def _longitudinal_slope_for_sector() -> float | None:
     return slope * 1000 if is_number(slope) and slope > 0 else None
 
 
-def _edit_sector_on_chart(preview, points, sectors, borders, valid_points, key, view_key, panel):
+def _edit_sector_on_chart(preview, points, sectors, borders, valid_points, key, view_key, panel, show_selection):
     state = st.session_state
     fields = _chart_fields(panel)
     drag_targets = {}
@@ -807,6 +811,7 @@ def _edit_sector_on_chart(preview, points, sectors, borders, valid_points, key, 
         "Название", names, index=names.index(default_name), accept_new_options=True, width=_CHART_TEXT_WIDTH,
         key=f"{field_key}_name", help="Выберите подсказку или введите своё название и нажмите Enter.",
     ) or original_name
+    show_selection(f"Расчётный участок №{selected + 1}", current["name"])
     if current["name"] != default_name:
         manual_names.add((*bounds, current["name"]))
     roughness_field = fields.container(key="sector_roughness_field", width=_CHART_NUMBER_WIDTH, gap=None)
@@ -885,11 +890,31 @@ def _edit_profile_on_chart(
     st.html(_SECTOR_TOOLBAR_STYLE)
     panel = st.container(key="chart_editor", border=True, gap="small")
     toolbar = panel.container(horizontal=True, vertical_alignment="bottom", gap="medium")
-    scope = toolbar.segmented_control(
-        "Редактировать на графике", ["Расчётные участки", "Ситуация", "Точки профиля"], default="Расчётные участки",
-        required=True, wrap=True, key=f"{view_key}_chart_edit_scope",
-    )
     state = st.session_state
+    scope_key = f"{view_key}_chart_edit_scope"
+    selection = state.setdefault("profile_point_selection", {})
+    if selection.get("key") != points_key or selection.get("size") != len(points):
+        selection.update(key=points_key, indices=[], anchor=None, size=len(points))
+    title = "Редактировать на графике"
+    with toolbar.container(key="chart_scope", width="content", gap="xxsmall"):
+        heading = st.empty()
+        scope = st.segmented_control(
+            title, ["Расчётные участки", "Ситуация", "Точки профиля"], default="Расчётные участки",
+            required=True, wrap=True, key=scope_key, label_visibility="collapsed",
+        )
+
+    def show_selection(summary="", name=""):
+        if name:
+            # Символы в названии не должны менять Markdown-разметку подписи.
+            escaped = name.translate(str.maketrans({ch: "\\" + ch for ch in "\\[]*_~<>$&`"}))
+            summary += " " + " ".join(escaped.split())
+        heading.markdown(f"{title} :gray[· {summary}]" if summary else title)
+
+    show_selection()
+    if scope == "Точки профиля" and selection["indices"]:
+        indices = selection["indices"]
+        show_selection(f"Точка № {indices[0]}" if len(indices) == 1 else f"Выбрано точек: {len(indices)}")
+
     with toolbar.container(key="chart_sector_history", horizontal=True, gap=None, width="content"):
         for action, opposite, label, icon in (
             ("undo", "redo", "Отменить", "undo"),
@@ -914,10 +939,10 @@ def _edit_profile_on_chart(
                 }}
     if scope == "Ситуация":
         return _edit_situation_on_chart(
-            preview, points, situation, borders, situation_key, borders_key, view_key, toolbar, panel, top_limits, limits_key,
+            preview, points, situation, borders, situation_key, borders_key, view_key, toolbar, panel, top_limits, limits_key, show_selection,
         )
     if scope == "Точки профиля":
-        return _edit_points_on_chart(preview, points, sectors, situation, borders, points_key, view_key, panel)
+        return _edit_points_on_chart(preview, points, sectors, situation, borders, points_key, view_key, panel, selection)
 
     try:
         validate_profile_sectors(sectors, len(points))
@@ -945,7 +970,7 @@ def _edit_profile_on_chart(
         if all(value is not None and isfinite(value) for value in (point["x"], point["y"]))
     }
     if mode == "Редактировать":
-        return _edit_sector_on_chart(preview, points, sectors, borders, valid_points, key, view_key, panel)
+        return _edit_sector_on_chart(preview, points, sectors, borders, valid_points, key, view_key, panel, show_selection)
 
     targets = {index for sector in sectors for index in range(sector["start_point"] + 1, sector["end_point"])}
     st.caption("Щёлкните точку внутри участка, чтобы сразу разделить его по этой точке.")

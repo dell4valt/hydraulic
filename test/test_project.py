@@ -406,6 +406,10 @@ def test_new_profile_prompts_before_replacing_unsaved_edits(confirm, expected_ti
     assert next(field for field in app.text_input if field.label == "Название створа").value == "Новый створ"
 
 
+def chart_heading(app):
+    return next(item.value for item in app.markdown if item.value.startswith("Редактировать на графике"))
+
+
 def test_profile_adds_multiple_upper_boundaries_from_situation_editor():
     app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
     app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
@@ -438,6 +442,9 @@ def test_profile_adds_multiple_upper_boundaries_from_situation_editor():
 
     line_event({"pick": 0})
     assert next(field for field in app.selectbox if field.label == "Произвольная линия").value == 0
+    assert chart_heading(app) == "Редактировать на графике :gray[· Линия №1 Мост]"
+    next(field for field in app.text_input if field.label == "Описание линии").set_value("   ").run()
+    assert chart_heading(app) == "Редактировать на графике :gray[· Линия №1]"
     assert any(dataset.name == "selected_limit" for dataset in app.get("vega_lite_chart")[0].proto.datasets)
     for field, value, label in (("start_x", 1.15, "Начальный пикетаж, м"),
                                 ("end_x", 8.44, "Конечный пикетаж, м"), ("elevation", 3.7, "Отметка, м")):
@@ -449,6 +456,7 @@ def test_profile_adds_multiple_upper_boundaries_from_situation_editor():
     next(field for field in app.number_input if field.label == "Отметка, м").set_value(3.5)
     next(field for field in app.text_input if field.label == "Описание линии").set_value("Пролёт моста")
     app.run()
+    assert chart_heading(app) == "Редактировать на графике :gray[· Линия №1 Пролёт моста]"
     assert not app.exception
 
     chart = app.get("vega_lite_chart")[0].proto
@@ -566,6 +574,7 @@ def test_profile_edits_points_on_chart_and_preserves_references():
     assert not any(widget.label == "Точки на графике" for widget in app.segmented_control)
     point_event(x=3, y=1.1)
     assert app.session_state["profile_point_selection"]["indices"] == [1]
+    assert chart_heading(app) == "Редактировать на графике :gray[· Точка № 1]"
     assert table("points")["x"].tolist() == [0, 3, 6.5, 10]
     assert app.get("vega_lite_chart")[0].proto.id == chart.proto.id
     assert any(item.proto.id == frame.proto.id for item in app.get("bidi_component"))
@@ -585,6 +594,7 @@ def test_profile_edits_points_on_chart_and_preserves_references():
     point_event(pick=1)
     point_event(pick=3, range=True)
     assert app.session_state["profile_point_selection"]["indices"] == [1, 2, 3]
+    assert chart_heading(app) == "Редактировать на графике :gray[· Выбрано точек: 3]"
     point_event(move=2, origin={"x": 6.5, "y": 0.8}, dx=4, dy=1)
     assert table("points")["x"].tolist() == [0, 5, 8.5, 10, 10]
     assert table("points")["y"].tolist() == [2, 2.1, 1.8, 2.3, 2]
@@ -597,6 +607,7 @@ def test_profile_edits_points_on_chart_and_preserves_references():
     assert next(button for button in app.button if button.label == "Удалить выбранные точки").proto.disabled
     point_event(pick=None)
     assert app.session_state["profile_point_selection"]["indices"] == []
+    assert chart_heading(app) == "Редактировать на графике"
     point_event(pick=1)
     point_event(pick=3, toggle=True)
     next(field for field in app.text_input if field.label == "Смещение X, м").set_value("3")
@@ -692,6 +703,7 @@ def test_profile_edits_situation_on_chart():
     select({"sector_boundary_grab": [{"index": 1}], "sector_boundary_drag": {"x": [5, 9.8]}})
 
     select({"situation_section": [{"section": 1}]})
+    assert chart_heading(app) == "Редактировать на графике :gray[· Участок ситуации №1 Каменная наброска]"
     edit_type = next(widget for widget in app.selectbox if widget.label == "Тип выбранного участка ситуации")
     assert edit_type.value == custom
     assert custom in edit_type.options
@@ -710,6 +722,7 @@ def test_profile_edits_situation_on_chart():
     mode("Бровка")
     click_boundary = {"sector_point": [{"index": 2}]}
     select(click_boundary)
+    assert chart_heading(app) == "Редактировать на графике :gray[· Бровка в точке № 2]"
     borders = next(frame.value for frame in app.dataframe if frame.proto.id.endswith("_borders"))
     assert borders.to_dict("records") == [{"type": "бровка правая", "point": 2}]
     select(click_boundary)
@@ -746,6 +759,7 @@ def test_profile_edits_situation_on_chart():
     trigger.json_trigger_value = json.dumps([{"event": "cancel", "value": True}])
     app._run(widgets)
     assert not app.exception
+    assert chart_heading(app) == "Редактировать на графике"
     assert next(button for button in app.button if button.label == "Удалить участок ситуации").disabled
     assert next(field for field in app.selectbox if field.label == "Тип выбранного участка ситуации").disabled
     select({"situation_section": [{"section": 1}]})
@@ -841,6 +855,8 @@ def test_profile_edit_sectors_on_chart():
     assert list(zip(table.value["start_point"], table.value["end_point"])) == [(0, 2), (2, 3)]
     assert_zoom_restored()
     send_chart_selection({"sector_to_delete": [{"sector_index": 0}], "profile_zoom": zoom})
+    selected_name = next(field.value for field in app.selectbox if field.label == "Название")
+    assert chart_heading(app) == f"Редактировать на графике :gray[· Расчётный участок №1 {selected_name}]"
     assert all(field.label not in ("Начальная точка", "Конечная точка") for field in app.selectbox)
     next(button for button in app.button if button.label == "Удалить участок").click().run()
     assert not app.exception
@@ -862,6 +878,7 @@ def test_profile_edit_sectors_on_chart():
     name = next(field for field in app.selectbox if field.label == "Название")
     assert name.proto.accept_new_options
     name.set_value("Правая пойма").run()
+    assert chart_heading(app) == "Редактировать на графике :gray[· Расчётный участок №1 Правая пойма]"
     category = next(field for field in app.selectbox if field.label == "Колонка таблицы В.9")
     assert category.value == "Поймы"
     picker = next(item for item in app.get("bidi_component")
