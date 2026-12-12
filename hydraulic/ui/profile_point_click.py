@@ -1,4 +1,4 @@
-"""Передача координат щелчка на SVG-графике в редактор профиля."""
+"""Выбор точек и редактирование горизонтальных линий на SVG-графике профиля."""
 
 import streamlit as st
 
@@ -76,7 +76,8 @@ function lowerBound(points, x) {
 }
 
 export default function ({data, parentElement, setTriggerValue}) {
-  const container = data.free ? ".st-key-chart_insert_top_limit" : ".st-key-chart_insert_point";
+  const container = data.editing ? ".st-key-chart_edit_top_limit"
+      : data.free ? ".st-key-chart_insert_top_limit" : ".st-key-chart_insert_point";
   const selector = container + " [data-testid='stVegaLiteChart'] svg.marks";
   const marker = parentElement.querySelector(".point-preview");
   const line = parentElement.querySelector(".limit-preview");
@@ -110,7 +111,7 @@ export default function ({data, parentElement, setTriggerValue}) {
 
   function previewFields() {
     line.hidden = marker.hidden = true;
-    if (!data.free) return;
+    if (!data.free || data.editing) return;
     const {start_x, end_x, elevation} = lineFields();
     if (![start_x, end_x, elevation].every(Number.isFinite) || start_x >= end_x) return;
     const scale = projection(document.querySelector(selector));
@@ -145,7 +146,10 @@ export default function ({data, parentElement, setTriggerValue}) {
           const distance = distanceToSegment(clientX, clientY, left, top, right, top);
           if (distance < nearest || (distance === nearest && index === data.selected)) {
             nearest = distance;
-            hit = {index, left, right, top, bounds, sx, sy};
+            const dl = Math.abs(clientX - left), dr = Math.abs(clientX - right);
+            const radius = Math.min(9, (right - left) / 3);
+            const field = dl <= radius ? "start_x" : dr <= radius ? "end_x" : "elevation";
+            hit = {index, left, right, top, bounds, sx, sy, field};
           }
         }
         if (hit) return {hit};
@@ -174,6 +178,11 @@ export default function ({data, parentElement, setTriggerValue}) {
     return null;
   }
 
+  function cursor(hit) {
+    if (hit.index !== data.selected) return "pointer";
+    return hit.field === "elevation" ? "ns-resize" : "ew-resize";
+  }
+
   let hovered;
   function clearHover() {
     if (hovered) hovered.style.removeProperty("cursor");
@@ -185,7 +194,7 @@ export default function ({data, parentElement, setTriggerValue}) {
     if (point.hit) {
       const {left, right, top, bounds} = point.hit;
       hovered = event.target;
-      hovered.style.cursor = "pointer";
+      hovered.style.cursor = cursor(point.hit);
       marker.hidden = true;
       Object.assign(line.style, {
         left: Math.max(left, bounds.left) + "px", top: (top - 1.5) + "px",
@@ -202,6 +211,7 @@ export default function ({data, parentElement, setTriggerValue}) {
     marker.dataset.alignY = y < 56 ? "below" : "above";
     coordinates.textContent = `Пикетаж: ${point.x.toFixed(3)} м\nОтметка: ${point.y.toFixed(3)} м`;
     marker.hidden = false;
+    line.hidden = true;
     if (point.anchorX !== undefined) {
       line.style.left = `${Math.min(point.anchorX, event.clientX)}px`;
       line.style.top = `${y}px`;
@@ -210,7 +220,60 @@ export default function ({data, parentElement, setTriggerValue}) {
     }
   }
 
+  let drag;
+  const cursorStyle = document.createElement("style");
+
+  function moveLine(event) {
+    const {hit, x, y} = drag;
+    const {field, index, left, right, top, bounds, sx, sy} = hit;
+    const vertical = field === "elevation";
+    const delta = vertical ? event.clientY - y : event.clientX - x;
+    if (Math.abs(delta) < 3) {
+      drag.value = null;
+      line.hidden = marker.hidden = true;
+      return;
+    }
+    const row = data.lines[index];
+    const pixel = vertical ? top : field === "start_x" ? left : right;
+    const minimum = vertical ? bounds.top : Math.max(bounds.left, field === "end_x" ? left + 1 : -Infinity);
+    const maximum = vertical ? bounds.bottom : Math.min(bounds.right, field === "start_x" ? right - 1 : Infinity);
+    if (minimum > maximum) return;
+    const target = Math.min(maximum, Math.max(minimum, pixel + delta));
+    drag.value = Number((row[field] + (target - pixel) / (vertical ? sy : sx)).toFixed(3));
+    const a = field === "start_x" ? target : left;
+    const b = field === "end_x" ? target : right;
+    const level = vertical ? target : top;
+    Object.assign(line.style, {
+      left: Math.max(bounds.left, a) + "px", top: level + "px",
+      width: (Math.min(bounds.right, b) - Math.max(bounds.left, a)) + "px",
+    });
+    line.hidden = false;
+    marker.style.left = (vertical ? x : target) + "px";
+    marker.style.top = level + "px";
+    coordinates.textContent = (vertical ? "Отметка: " : "Пикетаж: ") + drag.value.toFixed(3) + " м";
+    marker.hidden = false;
+  }
+
+  function cancelDrag() {
+    if (!drag) return;
+    drag = null;
+    cursorStyle.remove();
+    line.hidden = marker.hidden = true;
+  }
+
+  function pointerup(event) {
+    if (!drag || event.pointerId !== drag.id) return;
+    moveLine(event);
+    const {hit, value} = drag;
+    cancelDrag();
+    if (value != null) setTriggerValue("point", {move: hit.index, field: hit.field, value});
+  }
+
   function pointermove(event) {
+    if (drag) {
+      if (event.pointerId === drag.id) moveLine(event);
+      return;
+    }
     pending = event;
     if (frame !== undefined) return;
     frame = requestAnimationFrame(() => {
@@ -226,7 +289,21 @@ export default function ({data, parentElement, setTriggerValue}) {
     start = null;
     if (event.button !== 0 || !event.target.closest?.(selector)) return;
     start = {x: event.clientX, y: event.clientY};
-    if (data.free && position(event)) {
+    if (!data.free) return;
+    const point = position(event);
+    if (!point) return;
+    if (point.hit && point.hit.index === data.selected) {
+      event.preventDefault();
+      event.stopPropagation();
+      cancelAnimationFrame(frame);
+      frame = undefined;
+      clearHover();
+      drag = {...start, hit: point.hit, id: event.pointerId};
+      start = null;
+      event.target.setPointerCapture(event.pointerId);
+      cursorStyle.textContent = "* { cursor: " + cursor(point.hit) + " !important; }";
+      document.head.append(cursorStyle);
+    } else {
       start.fields = lineFields();
     }
   }
@@ -246,6 +323,9 @@ export default function ({data, parentElement, setTriggerValue}) {
   }
 
   if (data.free) {
+    window.addEventListener("pointerup", pointerup, true);
+    window.addEventListener("pointercancel", cancelDrag, true);
+    window.addEventListener("blur", cancelDrag);
     document.addEventListener("input", previewFields);
     document.addEventListener("scroll", previewFields, true);
     window.addEventListener("resize", previewFields);
@@ -257,6 +337,10 @@ export default function ({data, parentElement, setTriggerValue}) {
     cancelAnimationFrame(frame);
     clearHover();
     line.hidden = marker.hidden = true;
+    cancelDrag();
+    window.removeEventListener("pointerup", pointerup, true);
+    window.removeEventListener("pointercancel", cancelDrag, true);
+    window.removeEventListener("blur", cancelDrag);
     document.removeEventListener("input", previewFields);
     document.removeEventListener("scroll", previewFields, true);
     window.removeEventListener("resize", previewFields);

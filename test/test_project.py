@@ -418,32 +418,34 @@ def test_profile_adds_multiple_upper_boundaries_from_situation_editor():
     next(field for field in app.text_input if field.label == "Описание линии").set_value("Мост")
     click(app, "Добавить линию")
 
-    assert not any(field.label == "Способ создания" for field in app.radio)
-    for x, y, description in ((7, 4, "Новый настил"), (2, 5, "  Настил  ")):
+    def line_event(value):
         component = next(item for item in app.get("bidi_component")
                          if item.proto.component_name.endswith("hydraulic_profile_point_click"))
         assert json.loads(component.proto.json)["free"]
         widgets = app._tree.get_widget_states()
         trigger = widgets.widgets.add(id=_make_trigger_id(component.proto.id, "events"))
-        trigger.json_trigger_value = json.dumps([{
-            "event": "point", "value": {"x": x, "y": y, "description": description},
-        }])
+        trigger.json_trigger_value = json.dumps([{"event": "point", "value": value}])
         app._run(widgets)
         assert not app.exception
+
+    assert not any(field.label == "Способ создания" for field in app.radio)
+    for x, y, description in ((7, 4, "Новый настил"), (2, 5, "  Настил  ")):
+        line_event({"x": x, "y": y, "description": description})
         assert next(field for field in app.text_input if field.label == "Описание линии").value == description
         if x == 7:
             assert next(field for field in app.number_input if field.label == "Отметка, м").value == 4
             assert next(field for field in app.number_input if field.label == "Начальный пикетаж, м").value == 7
 
-    component = next(item for item in app.get("bidi_component")
-                     if item.proto.component_name.endswith("hydraulic_profile_point_click"))
-    widgets = app._tree.get_widget_states()
-    trigger = widgets.widgets.add(id=_make_trigger_id(component.proto.id, "events"))
-    trigger.json_trigger_value = json.dumps([{"event": "point", "value": {"pick": 0}}])
-    app._run(widgets)
-    assert not app.exception
+    line_event({"pick": 0})
     assert next(field for field in app.selectbox if field.label == "Произвольная линия").value == 0
     assert any(dataset.name == "selected_limit" for dataset in app.get("vega_lite_chart")[0].proto.datasets)
+    for field, value, label in (("start_x", 1.15, "Начальный пикетаж, м"),
+                                ("end_x", 8.44, "Конечный пикетаж, м"), ("elevation", 3.7, "Отметка, м")):
+        line_event({"move": 0, "field": field, "value": value})
+        assert next(widget for widget in app.number_input if widget.label == label).value == value
+        next(widget for widget in app.segmented_control if widget.options == ["Отменить"]).set_value("Отменить").run()
+        assert not app.exception
+        assert next(widget for widget in app.number_input if widget.label == label).value != value
     next(field for field in app.number_input if field.label == "Отметка, м").set_value(3.5)
     next(field for field in app.text_input if field.label == "Описание линии").set_value("Пролёт моста")
     app.run()

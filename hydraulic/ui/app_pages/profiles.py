@@ -293,7 +293,7 @@ def _edit_top_limits(preview, points, top_limits, limits_key, view_key, toolbar)
 
     def chart(*, editing=False, selected=None, anchor=None):
         valid = [point for point in points if all(is_number(point[field]) for field in ("x", "y"))]
-        with st.container(key="chart_insert_top_limit"):
+        with st.container(key="chart_edit_top_limit" if editing else "chart_insert_top_limit"):
             preview(insert_points=True, top_limit_anchor=anchor, selected_limit=selected,
                     key=f"{view_key}_chart_insert_top_limit")
             if not valid:
@@ -308,7 +308,8 @@ def _edit_top_limits(preview, points, top_limits, limits_key, view_key, toolbar)
         return event
 
     mode = toolbar.segmented_control(
-        "Действие с линией", ["Добавить", "Редактировать"], default="Добавить", required=True,
+        "Действие с линией", ["Добавить", "Редактировать"],
+        default=None if method in state else "Добавить", required=True,
         format_func=lambda label: f":material/{'add' if label == 'Добавить' else 'edit'}: {label}",
         key=method, label_visibility="collapsed", wrap=True,
     )
@@ -333,8 +334,17 @@ def _edit_top_limits(preview, points, top_limits, limits_key, view_key, toolbar)
                 return {"top_limits": top_limits[:selected] + top_limits[selected + 1:]}
             if updated != line and _valid_line(updated):
                 return {"top_limits": [*top_limits[:selected], updated, *top_limits[selected + 1:]]}
-        st.caption("Щёлкните по линии на графике или выберите её в списке. Esc снимает выделение.")
-        chart(editing=True, selected=selected)
+        st.caption(
+            "Перетащите линию по вертикали или её концы по горизонтали. Esc снимает выделение."
+            if selected is not None else "Щёлкните по линии на графике или выберите её в списке."
+        )
+        event = chart(editing=True, selected=selected)
+        if event and is_index(selected, len(top_limits)) and event.get("move") == selected:
+            field, value = event.get("field"), event.get("value")
+            if field in ("elevation", "start_x", "end_x") and is_number(value):
+                updated = {**top_limits[selected], field: value}
+                if updated != top_limits[selected] and _valid_line(updated):
+                    return {"top_limits": [*top_limits[:selected], updated, *top_limits[selected + 1:]]}
         return None
 
     placement = state.setdefault(placement_key, {})
