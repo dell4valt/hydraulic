@@ -441,6 +441,11 @@ def test_profile_adds_multiple_upper_boundaries_from_situation_editor():
             assert next(field for field in app.number_input if field.label == "Начальный пикетаж, м").value == 7
 
     line_event({"pick": 0})
+    labels = [field.label for field in app.main if field.type in ("selectbox", "text_input", "number_input")]
+    start = labels.index("Произвольная линия")
+    assert labels[start:start + 5] == [
+        "Произвольная линия", "Описание линии", "Отметка, м", "Начальный пикетаж, м", "Конечный пикетаж, м",
+    ]
     assert next(field for field in app.selectbox if field.label == "Произвольная линия").value == 0
     assert chart_heading(app) == "Редактировать на графике :gray[· Линия №1 Мост]"
     next(field for field in app.text_input if field.label == "Описание линии").set_value("   ").run()

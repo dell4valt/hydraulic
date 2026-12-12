@@ -355,17 +355,16 @@ def _edit_top_limits(preview, points, top_limits, limits_key, view_key, toolbar,
     if mode == "Редактировать":
         state.pop(placement_key, None)
         fields = _chart_fields(panel)
-        parameters = fields.container(horizontal=True, gap="xsmall", width="content", vertical_alignment="bottom")
         selected = fields.selectbox(
             "Произвольная линия", range(len(top_limits)), index=None,
             placeholder="Выберите линию" if top_limits else "Нет линий",
             format_func=lambda i: f"{i + 1}. {top_limits[i]['description'] or 'Без описания'}"
                                   f" · {top_limits[i]['elevation']} м",
-            key=selection, width=158, disabled=not top_limits,
+            key=selection, width=300, disabled=not top_limits,
         )
         active = is_index(selected, len(top_limits))
         line = top_limits[selected] if active else {}
-        updated = _line_fields(parameters, line, f"{limits_key}_edit_{selected}", disabled=not active)
+        updated = _line_fields(fields, line, f"{limits_key}_edit_{selected}", disabled=not active)
         if active:
             show_selection(f"Линия №{selected + 1}", updated["description"])
         if _chart_delete_button(fields, "Удалить линию", f"{limits_key}_delete_{selected}", disabled=not active):
