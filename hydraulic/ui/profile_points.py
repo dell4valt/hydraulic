@@ -6,7 +6,7 @@ from math import isfinite
 from hydraulic.profile_validation import validate_profile_sectors
 
 
-def _check_points(points: list[dict]) -> None:
+def check_profile_points(points: list[dict]) -> None:
     if len(points) < 2:
         raise ValueError("В профиле должно остаться не меньше двух точек.")
     if any(value is None or not isfinite(value) for point in points for value in (point["x"], point["y"])):
@@ -26,7 +26,7 @@ def point_shift_bounds(points, indices):
 
 
 def move_profile_points(points, indices, dx, dy, *, exact=False):
-    _check_points(points)
+    check_profile_points(points)
     lower, upper = point_shift_bounds(points, indices)
     shift = max(lower if lower is not None else dx, min(dx, upper if upper is not None else dx))
     if exact and shift != dx:
@@ -41,7 +41,7 @@ def move_profile_points(points, indices, dx, dy, *, exact=False):
         if i + 1 < len(points) and i + 1 not in group and shift == points[i + 1]["x"] - points[i]["x"]:
             x = points[i + 1]["x"]
         updated[i] = {"x": x, "y": points[i]["y"] + dy}
-    _check_points(updated)
+    check_profile_points(updated)
     return updated
 
 
@@ -67,7 +67,7 @@ def _updates(points, sectors, situation, borders, mapping) -> dict:
 def insert_profile_point(points, sectors, situation, borders, index, x, y) -> dict:
     """Вставляет точку в указанную позицию, сохраняя привязки к прежним точкам."""
     updated = [*points[:index], {"x": x, "y": y}, *points[index:]]
-    _check_points(updated)
+    check_profile_points(updated)
     last = len(points) - 1
     changes = _updates(updated, sectors, situation, borders, [
         old if old < index else old + 1 for old in range(len(points))
@@ -82,11 +82,11 @@ def insert_profile_point(points, sectors, situation, borders, index, x, y) -> di
 
 def delete_profile_points(points, sectors, situation, borders, indexes) -> dict:
     """Удаляет выбранные точки и сохраняет порядок привязанных границ."""
-    _check_points(points)
+    check_profile_points(points)
     deleted = set(indexes)
     retained = [index for index in range(len(points)) if index not in deleted]
     updated = [points[index] for index in retained]
-    _check_points(updated)
+    check_profile_points(updated)
 
     anchors = {old: new for new, old in enumerate(retained)}
     anchors[0] = 0

@@ -18,7 +18,9 @@ from hydraulic.ui.page_layout import page_heading
 from hydraulic.ui.profile_json_links import render_profile_json_links
 from hydraulic.ui.profile_location import select_profile_location
 from hydraulic.ui.profile_point_click import read_profile_click
-from hydraulic.ui.profile_points import delete_profile_points, insert_profile_point, move_profile_points
+from hydraulic.ui.profile_points import (
+    check_profile_points, delete_profile_points, insert_profile_point, move_profile_points,
+)
 from hydraulic.ui.profile_situation import bank_type, situation_name, situation_types
 from hydraulic.ui.profile_preview import render_profile_preview
 from hydraulic.ui.situation_shortcuts import situation_cancelled
@@ -539,6 +541,33 @@ def _edit_situation_on_chart(
     return {"situation": [*situation, {"type": kind, "start_point": bounds[0], "end_point": bounds[1]}]}
 
 
+def _point_coordinates(points, selected, key):
+    """Пара координат или смещений передаётся в историю одной операцией."""
+    single = len(selected) == 1
+    labels = ("Пикетаж, м", "Отметка, м") if single else ("Смещение X, м", "Смещение Y, м")
+    point = points[selected[0]] if single else {"x": 0, "y": 0}
+    with st.form(f"{key}_coordinates", border=False):
+        fields = st.container(horizontal=True, vertical_alignment="bottom")
+        values = [
+            _number_or_text(fields.text_input(
+                label, str(point[axis]).replace(".", ","), key=f"{key}_{axis}", width=165,
+            ).strip())
+            for axis, label in zip(("x", "y"), labels)
+        ]
+        if not fields.form_submit_button("Задать координаты" if single else "Сместить точки",
+                                         icon=":material/check:", type="primary"):
+            return None
+    if not all(map(is_number, values)):
+        st.warning("Введите два числа. Для дробной части можно использовать запятую или точку.")
+        return None
+    x, y = values
+    if not single:
+        return move_profile_points(points, selected, x, y, exact=True)
+    updated = points.copy()
+    updated[selected[0]] = {"x": x, "y": y}
+    return updated
+
+
 def _edit_points_on_chart(preview, points, sectors, situation, borders, key, view_key, toolbar) -> dict | None:
     state = st.session_state
     if len(points) < 2 or not all(is_number(p[axis]) for p in points for axis in ("x", "y")):
@@ -551,7 +580,9 @@ def _edit_points_on_chart(preview, points, sectors, situation, borders, key, vie
         selection.update(key=key, indices=[], anchor=None, size=len(points))
     selected = selection["indices"]
     enough = len(points) - len(selected) >= 2
-    if len(selected) > 1:
+    if len(selected) == 1:
+        toolbar.caption(f"Точка № {selected[0]}")
+    elif len(selected) > 1:
         toolbar.caption(f"Выбрано точек: {len(selected)}")
     delete = toolbar.container(key="calculation_sector_delete_action", width="content").button(
         "Удалить выбранные точки", icon=":material/delete:", help="Удалить выбранные точки (Delete)", shortcut="Delete",
@@ -561,6 +592,15 @@ def _edit_points_on_chart(preview, points, sectors, situation, borders, key, vie
         st.caption("В профиле должно остаться не меньше двух точек.")
     st.caption("Щелчок рядом с профилем добавляет точку. Ctrl/⌘ + щелчок меняет выбор, "
                "Shift + щелчок выделяет диапазон. При перетаскивании Shift фиксирует ось.")
+    if selected:
+        try:
+            updated = _point_coordinates(points, selected, f"{key}_{selection.get('revision', 0)}")
+            if updated is not None and updated != points:
+                check_profile_points(updated)
+                selection["pending"] = True
+                return {"points": updated}
+        except ValueError as exc:
+            st.warning(str(exc))
     origin_revision = state.get(f"{view_key}_point_origin_revision", 0)
     with st.container(key="chart_insert_point"):
         preview(insert_points=True, selected_points=selected, key=f"{view_key}_chart_points_{origin_revision}")
@@ -581,6 +621,7 @@ def _edit_points_on_chart(preview, points, sectors, situation, borders, key, vie
                 return {"points": updated}
             return None
         if "pick" in event:
+            selection["revision"] = selection.get("revision", 0) + 1
             index = event["pick"]
             if not is_index(index, len(points)):
                 selection.update(indices=[], anchor=None)

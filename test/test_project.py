@@ -576,6 +576,12 @@ def test_profile_edits_points_on_chart_and_preserves_references():
 
     point_event(x=8, y=1.3)
     assert table("points")["x"].tolist() == [0, 3, 6.5, 8, 10]
+    next(field for field in app.text_input if field.label == "Пикетаж, м").set_value("8,125")
+    next(field for field in app.text_input if field.label == "Отметка, м").set_value("0.75")
+    click(app, "Задать координаты")
+    assert table("points").iloc[3].tolist() == [8.125, 0.75]
+    next(widget for widget in app.segmented_control if widget.options == ["Отменить"]).set_value("Отменить").run()
+    assert table("points").iloc[3].tolist() == [8, 1.3]
     point_event(pick=1)
     point_event(pick=3, range=True)
     assert app.session_state["profile_point_selection"]["indices"] == [1, 2, 3]
@@ -593,6 +599,14 @@ def test_profile_edits_points_on_chart_and_preserves_references():
     assert app.session_state["profile_point_selection"]["indices"] == []
     point_event(pick=1)
     point_event(pick=3, toggle=True)
+    next(field for field in app.text_input if field.label == "Смещение X, м").set_value("3")
+    click(app, "Сместить точки")
+    assert any("соседние пикетажи" in message.value for message in app.warning)
+    next(field for field in app.text_input if field.label == "Смещение X, м").set_value("-0,5")
+    next(field for field in app.text_input if field.label == "Смещение Y, м").set_value("1")
+    click(app, "Сместить точки")
+    assert table("points")["x"].tolist() == [0, 2.5, 6.5, 7.5, 10]
+    assert table("points")["y"].tolist() == [2, 2.1, 0.8, 2.3, 2]
     assert next(button for button in app.button if button.label == "Удалить выбранные точки").proto.shortcut.lower() == "delete"
     click(app, "Удалить выбранные точки")
     for label, count in (("Отменить", 5), ("Повторить", 3)):
