@@ -170,6 +170,11 @@ _SECTOR_TOOLBAR_STYLE = """
 .st-key-sector_slope_field .stElementContainer:hover button:disabled [data-testid="stMarkdownContainer"] {
     opacity: 1;
 }
+:is(.st-key-chart_sector_toolbar, .st-key-chart_situation_toolbar, .st-key-chart_sector_history)
+    button[data-variant="segmented_control"] [data-testid="stMarkdownContainer"] {
+    top: auto !important;
+    bottom: calc(100% + 0.3rem);
+}
 .st-key-chart_fields :is([data-testid="stNumberInputStepDown"], [data-testid="stNumberInputStepUp"]) {
     display: none;
 }
@@ -184,9 +189,9 @@ _CHART_TEXT_WIDTH = 208
 _CHART_NUMBER_WIDTH = 144
 
 
-def _chart_fields():
+def _chart_fields(parent=st):
     """Одна строка параметров под инструментами, с переносом на узком экране."""
-    return st.container(key="chart_fields", horizontal=True, vertical_alignment="bottom", gap="xsmall")
+    return parent.container(key="chart_fields", horizontal=True, vertical_alignment="bottom", gap="xsmall")
 
 
 def _chart_delete_button(parent, label, key, *, disabled=False, help_text=None, in_toolbar=False):
@@ -298,7 +303,7 @@ def _edit_probabilities(data: dict, key: str) -> tuple[list, int | None]:
 
 def _line_fields(fields, line, key, *, disabled=False):
     updated = {"description": fields.text_input(
-        "Описание линии", value=line.get("description", ""), key=f"{key}_description", width=_CHART_TEXT_WIDTH, disabled=disabled,
+        "Описание линии", value=line.get("description", ""), key=f"{key}_description", width=184, disabled=disabled,
     ).strip()}
     for field, label in (("elevation", "Отметка, м"), ("start_x", "Начальный пикетаж, м"),
                          ("end_x", "Конечный пикетаж, м")):
@@ -316,7 +321,7 @@ def _valid_line(line):
     return False
 
 
-def _edit_top_limits(preview, points, top_limits, limits_key, view_key, toolbar) -> dict | None:
+def _edit_top_limits(preview, points, top_limits, limits_key, view_key, toolbar, panel) -> dict | None:
     state = st.session_state
     placement_key = f"{view_key}_top_limit_placement"
 
@@ -353,14 +358,14 @@ def _edit_top_limits(preview, points, top_limits, limits_key, view_key, toolbar)
     )
     if mode == "Редактировать":
         state.pop(placement_key, None)
-        fields = _chart_fields()
+        fields = _chart_fields(panel)
         parameters = fields.container(horizontal=True, gap="xsmall", width="content", vertical_alignment="bottom")
         selected = fields.selectbox(
             "Произвольная линия", range(len(top_limits)), index=None,
             placeholder="Выберите линию" if top_limits else "Нет линий",
             format_func=lambda i: f"{i + 1}. {top_limits[i]['description'] or 'Без описания'}"
                                   f" · {top_limits[i]['elevation']} м",
-            key=selection, width=168, disabled=not top_limits,
+            key=selection, width=158, disabled=not top_limits,
         )
         active = is_index(selected, len(top_limits))
         line = top_limits[selected] if active else {}
@@ -389,7 +394,7 @@ def _edit_top_limits(preview, points, top_limits, limits_key, view_key, toolbar)
     if anchor:
         defaults.update(start_x=anchor["x"], elevation=anchor["y"])
     form_key = f"{limits_key}_add_{revision}_{bool(anchor)}"
-    with st.container(key="top_limit_inputs"), st.form(form_key, border=False):
+    with panel.container(key="top_limit_inputs"), st.form(form_key, border=False):
         fields = _chart_fields()
         line = _line_fields(fields, defaults, form_key)
         if fields.form_submit_button("Добавить линию", icon=":material/check:", type="primary") and _valid_line(line):
@@ -432,7 +437,7 @@ def _edit_top_limits(preview, points, top_limits, limits_key, view_key, toolbar)
 
 def _edit_situation_on_chart(
     preview, points: list[dict], situation: list[dict], borders: list[dict],
-    key: str, borders_key: str, view_key: str, toolbar, top_limits, limits_key,
+    key: str, borders_key: str, view_key: str, toolbar, panel, top_limits, limits_key,
 ) -> dict | None:
     options = list(_SITUATION_MODE_ICONS)
     occupied = [
@@ -462,7 +467,9 @@ def _edit_situation_on_chart(
         state.pop(f"{view_key}_top_limit_placement", None)
     key = f"{key}_{state.get(revision, 0)}"
     if mode == "Произвольная линия":
-        return _edit_top_limits(partial(preview, highlight_situation=True), points, top_limits, limits_key, view_key, actions)
+        return _edit_top_limits(
+            partial(preview, highlight_situation=True), points, top_limits, limits_key, view_key, actions, panel,
+        )
     st.session_state.pop(f"{view_key}_top_limit_placement", None)
     if mode not in options:
         preview(key=f"{key}_chart_view")
@@ -485,7 +492,7 @@ def _edit_situation_on_chart(
         selection = f"{key}_bank_choice"
         if selected in existing:
             state[selection] = selected
-        actions = _chart_fields()
+        actions = _chart_fields(panel)
         selected = actions.selectbox(
             "Выбранная бровка", sorted(existing), index=None, key=selection, width=_CHART_TEXT_WIDTH,
             placeholder="Выберите бровку" if existing else "Нет бровок", disabled=not existing,
@@ -515,7 +522,7 @@ def _edit_situation_on_chart(
     names = situation_types(situation)
     type_options = sorted(names.values(), key=str.casefold)
     if mode == "Редактировать":
-        actions = _chart_fields()
+        actions = _chart_fields(panel)
         references = {}
         for index in occupied:
             row = situation[index]
@@ -559,7 +566,7 @@ def _edit_situation_on_chart(
         updated[selected] = {**updated[selected], "type": kind}
         return {"situation": updated}
 
-    actions = _chart_fields()
+    actions = _chart_fields(panel)
     st.caption("Отметьте на профиле две точки для нового участка ситуации.")
     selected = preview(targets=sorted(valid), select_multiple=True, key=f"{key}_chart_add")
     bounds = sorted(set(selected or []))
@@ -580,12 +587,12 @@ def _edit_situation_on_chart(
     return {"situation": [*situation, {"type": kind, "start_point": bounds[0], "end_point": bounds[1]}]}
 
 
-def _point_coordinates(points, selected, key):
+def _point_coordinates(panel, points, selected, key):
     """Пара координат или смещений передаётся в историю одной операцией."""
     single = len(selected) <= 1
     labels = ("Пикетаж, м", "Отметка, м") if single else ("Смещение X, м", "Смещение Y, м")
     point = points[selected[0]] if single and selected else {"x": 0, "y": 0}
-    with st.form(f"{key}_coordinates", border=False):
+    with panel.form(f"{key}_coordinates", border=False):
         fields = _chart_fields()
         values = [
             _number_or_text(fields.text_input(
@@ -610,7 +617,7 @@ def _point_coordinates(points, selected, key):
     return updated
 
 
-def _edit_points_on_chart(preview, points, sectors, situation, borders, key, view_key, toolbar) -> dict | None:
+def _edit_points_on_chart(preview, points, sectors, situation, borders, key, view_key, toolbar, panel) -> dict | None:
     state = st.session_state
     if len(points) < 2 or not all(is_number(p[axis]) for p in points for axis in ("x", "y")):
         preview(key=f"{key}_chart_view")
@@ -628,7 +635,7 @@ def _edit_points_on_chart(preview, points, sectors, situation, borders, key, vie
         actions, "Удалить выбранные точки", f"{key}_delete_points", disabled=not selected or not enough, in_toolbar=True,
     )
     try:
-        updated = _point_coordinates(points, selected, f"{key}_{selection.get('revision', 0)}")
+        updated = _point_coordinates(panel, points, selected, f"{key}_{selection.get('revision', 0)}")
         if updated is not None and updated != points:
             check_profile_points(updated)
             selection["pending"] = True
@@ -752,9 +759,9 @@ def _longitudinal_slope_for_sector() -> float | None:
     return slope * 1000 if is_number(slope) and slope > 0 else None
 
 
-def _edit_sector_on_chart(preview, points, sectors, borders, valid_points, key, view_key):
+def _edit_sector_on_chart(preview, points, sectors, borders, valid_points, key, view_key, panel):
     state = st.session_state
-    fields = _chart_fields()
+    fields = _chart_fields(panel)
     drag_targets = {}
     for left, right in zip(sectors, sectors[1:]):
         origin = left["end_point"]
@@ -881,7 +888,8 @@ def _edit_profile_on_chart(
         manual_water_elevation=manual_water_elevation, manual_waterline=manual_waterline,
     )
     st.html(_SECTOR_TOOLBAR_STYLE)
-    toolbar = st.container(horizontal=True, vertical_alignment="bottom", gap="medium", border=True)
+    panel = st.container(key="chart_editor", border=True, gap="small")
+    toolbar = panel.container(horizontal=True, vertical_alignment="bottom", gap="medium")
     scope = toolbar.segmented_control(
         "Редактировать на графике", ["Расчётные участки", "Ситуация", "Точки профиля"], default="Расчётные участки",
         required=True, wrap=True, key=f"{view_key}_chart_edit_scope",
@@ -911,10 +919,10 @@ def _edit_profile_on_chart(
                 }}
     if scope == "Ситуация":
         return _edit_situation_on_chart(
-            preview, points, situation, borders, situation_key, borders_key, view_key, toolbar, top_limits, limits_key,
+            preview, points, situation, borders, situation_key, borders_key, view_key, toolbar, panel, top_limits, limits_key,
         )
     if scope == "Точки профиля":
-        return _edit_points_on_chart(preview, points, sectors, situation, borders, points_key, view_key, toolbar)
+        return _edit_points_on_chart(preview, points, sectors, situation, borders, points_key, view_key, toolbar, panel)
 
     try:
         validate_profile_sectors(sectors, len(points))
@@ -942,7 +950,7 @@ def _edit_profile_on_chart(
         if all(value is not None and isfinite(value) for value in (point["x"], point["y"]))
     }
     if mode == "Редактировать":
-        return _edit_sector_on_chart(preview, points, sectors, borders, valid_points, key, view_key)
+        return _edit_sector_on_chart(preview, points, sectors, borders, valid_points, key, view_key, panel)
 
     targets = {index for sector in sectors for index in range(sector["start_point"] + 1, sector["end_point"])}
     st.caption("Щёлкните точку внутри участка, чтобы сразу разделить его по этой точке.")
