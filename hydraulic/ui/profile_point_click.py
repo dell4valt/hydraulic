@@ -37,6 +37,12 @@ _POINT_CLICK = st.components.v2.component(
       transform: translate(-50%, -50%);
       pointer-events: none;
     }
+    .point-preview[data-hover] {
+      background: transparent;
+      border: 2px solid #2563eb;
+      box-shadow: 0 0 0 4px rgba(37, 99, 235, .16);
+    }
+    .point-preview[data-hover] .point-coordinates { display: none; }
     .point-coordinates {
       position: absolute;
       left: calc(100% + 8px);
@@ -211,11 +217,19 @@ export default function ({data, parentElement, setTriggerValue}) {
   }
 
   function showMarker(event, point) {
+    delete marker.dataset.hover;
     if (!data.free && !drag) {
       hovered = event.target;
       hovered.style.cursor = point.pick === null ? "default" : point.pick === undefined ? "crosshair" : "move";
       if ("pick" in point) {
-        marker.hidden = true;
+        marker.hidden = point.pick === null;
+        if (!marker.hidden) {
+          const {a, sx, sy} = point.scale;
+          const p = points[point.pick];
+          marker.dataset.hover = "true";
+          marker.style.left = (a.e + (p.x - low.x) * sx) + "px";
+          marker.style.top = (a.f + (p.y - low.y) * sy) + "px";
+        }
         return;
       }
     }
@@ -376,11 +390,9 @@ export default function ({data, parentElement, setTriggerValue}) {
   window.addEventListener("pointercancel", cancelDrag, true);
   window.addEventListener("blur", cancelDrag);
   if (!data.free) document.addEventListener("keydown", escape);
-  if (data.free) {
-    document.addEventListener("input", previewFields);
-    document.addEventListener("scroll", previewFields, true);
-    window.addEventListener("resize", previewFields);
-  }
+  if (data.free) document.addEventListener("input", previewFields);
+  document.addEventListener("scroll", previewFields, true);
+  window.addEventListener("resize", previewFields);
   document.addEventListener("pointerdown", pointerdown, true);
   document.addEventListener("pointermove", pointermove, true);
   document.addEventListener("click", click, true);

@@ -147,6 +147,7 @@ _SECTOR_TOOLBAR_STYLE = """
 .st-key-situation_type_actions [data-testid="stSelectbox"] div:has(> input):has(> button[aria-label="Open"]) {
     height: 2rem;
 }
+.st-key-chart_insert_point { padding-top: 0.75rem; }
 .st-key-chart_insert_top_limit [data-testid="stVegaLiteChart"] svg.marks {
     cursor: crosshair;
 }
@@ -543,19 +544,22 @@ def _edit_situation_on_chart(
 
 def _point_coordinates(points, selected, key):
     """Пара координат или смещений передаётся в историю одной операцией."""
-    single = len(selected) == 1
+    single = len(selected) <= 1
     labels = ("Пикетаж, м", "Отметка, м") if single else ("Смещение X, м", "Смещение Y, м")
-    point = points[selected[0]] if single else {"x": 0, "y": 0}
+    point = points[selected[0]] if single and selected else {"x": 0, "y": 0}
     with st.form(f"{key}_coordinates", border=False):
         fields = st.container(horizontal=True, vertical_alignment="bottom")
         values = [
             _number_or_text(fields.text_input(
-                label, str(point[axis]).replace(".", ","), key=f"{key}_{axis}", width=165,
+                label, str(point[axis]).replace(".", ",") if selected else "",
+                key=f"{key}_{axis}", width=155, disabled=not selected,
             ).strip())
             for axis, label in zip(("x", "y"), labels)
         ]
-        if not fields.form_submit_button("Задать координаты" if single else "Сместить точки",
-                                         icon=":material/check:", type="primary"):
+        if not fields.form_submit_button(
+            "Задать координаты" if single else "Сместить точки",
+            icon=":material/check:", type="primary", disabled=not selected,
+        ):
             return None
     if not all(map(is_number, values)):
         st.warning("Введите два числа. Для дробной части можно использовать запятую или точку.")
@@ -580,31 +584,28 @@ def _edit_points_on_chart(preview, points, sectors, situation, borders, key, vie
         selection.update(key=key, indices=[], anchor=None, size=len(points))
     selected = selection["indices"]
     enough = len(points) - len(selected) >= 2
-    if len(selected) == 1:
-        toolbar.caption(f"Точка № {selected[0]}")
-    elif len(selected) > 1:
-        toolbar.caption(f"Выбрано точек: {len(selected)}")
-    delete = toolbar.container(key="calculation_sector_delete_action", width="content").button(
+    actions = toolbar.container(horizontal=True, vertical_alignment="center", width="content", gap="small")
+    actions.caption(f"Точка № {selected[0]}" if len(selected) == 1 else f"Выбрано точек: {len(selected)}", width="content")
+    delete = actions.container(key="calculation_sector_delete_action", width="content").button(
         "Удалить выбранные точки", icon=":material/delete:", help="Удалить выбранные точки (Delete)", shortcut="Delete",
         disabled=not selected or not enough, key=f"{key}_delete_points",
     )
-    if not enough:
-        st.caption("В профиле должно остаться не меньше двух точек.")
     st.caption("Щелчок рядом с профилем добавляет точку. Ctrl/⌘ + щелчок меняет выбор, "
                "Shift + щелчок выделяет диапазон. При перетаскивании Shift фиксирует ось.")
-    if selected:
-        try:
-            updated = _point_coordinates(points, selected, f"{key}_{selection.get('revision', 0)}")
-            if updated is not None and updated != points:
-                check_profile_points(updated)
-                selection["pending"] = True
-                return {"points": updated}
-        except ValueError as exc:
-            st.warning(str(exc))
+    try:
+        updated = _point_coordinates(points, selected, f"{key}_{selection.get('revision', 0)}")
+        if updated is not None and updated != points:
+            check_profile_points(updated)
+            selection["pending"] = True
+            return {"points": updated}
+    except ValueError as exc:
+        st.warning(str(exc))
     origin_revision = state.get(f"{view_key}_point_origin_revision", 0)
     with st.container(key="chart_insert_point"):
         preview(insert_points=True, selected_points=selected, key=f"{view_key}_chart_points_{origin_revision}")
         event = read_profile_click(points, key=f"{key}_point_click", selected=selected)
+    if not enough:
+        st.caption("В профиле должно остаться не меньше двух точек.")
     try:
         if delete and selected and enough:
             return delete_profile_points(points, sectors, situation, borders, selected)

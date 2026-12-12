@@ -470,7 +470,7 @@ def render_profile_preview(
         layers.append({
             "name": "selected_profile_points",
             "transform": [{"filter": {"field": "index", "oneOf": list(selected_points)}}],
-            "mark": {"type": "point", "filled": True, "size": 135, "clip": True, "color": "#da6200",
+            "mark": {"type": "point", "filled": True, "size": 150, "clip": True, "color": "#da6200", "opacity": 1,
                      "stroke": "white", "strokeWidth": 1.5, "cursor": "move"},
         })
     if insert_points:
