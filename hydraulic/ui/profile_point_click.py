@@ -134,6 +134,23 @@ export default function ({data, parentElement, setTriggerValue}) {
     if (data.free) {
       if (!bounds || clientX < bounds.left || clientX > bounds.right ||
           clientY < bounds.top || clientY > bounds.bottom) return null;
+      if (!data.anchor) {
+        let nearest = 8;
+        let hit;
+        for (const [index, row] of data.lines.entries()) {
+          if (![row.start_x, row.end_x, row.elevation].every(Number.isFinite) || row.start_x >= row.end_x) continue;
+          const left = a.e + (row.start_x - low.x) * sx;
+          const right = a.e + (row.end_x - low.x) * sx;
+          const top = a.f + (row.elevation - low.y) * sy;
+          const distance = distanceToSegment(clientX, clientY, left, top, right, top);
+          if (distance < nearest || (distance === nearest && index === data.selected)) {
+            nearest = distance;
+            hit = {index, left, right, top, bounds, sx, sy};
+          }
+        }
+        if (hit) return {hit};
+        if (data.editing) return null;
+      }
       const fields = lineFields();
       const level = fields.elevation ?? data.anchor?.y ?? y;
       const first = fields.start_x ?? data.anchor?.x;
@@ -157,7 +174,27 @@ export default function ({data, parentElement, setTriggerValue}) {
     return null;
   }
 
+  let hovered;
+  function clearHover() {
+    if (hovered) hovered.style.removeProperty("cursor");
+    hovered = null;
+    line.style.removeProperty("border-top");
+  }
+
   function showMarker(event, point) {
+    if (point.hit) {
+      const {left, right, top, bounds} = point.hit;
+      hovered = event.target;
+      hovered.style.cursor = "pointer";
+      marker.hidden = true;
+      Object.assign(line.style, {
+        left: Math.max(left, bounds.left) + "px", top: (top - 1.5) + "px",
+        width: (Math.min(right, bounds.right) - Math.max(left, bounds.left)) + "px",
+        borderTop: "3px solid #2563EB",
+      });
+      line.hidden = false;
+      return;
+    }
     const y = point.anchorY ?? event.clientY;
     marker.style.left = `${event.clientX}px`;
     marker.style.top = `${y}px`;
@@ -178,6 +215,7 @@ export default function ({data, parentElement, setTriggerValue}) {
     if (frame !== undefined) return;
     frame = requestAnimationFrame(() => {
       frame = undefined;
+      clearHover();
       const point = pending.buttons ? null : position(pending);
       if (point) showMarker(pending, point);
       else previewFields();
@@ -197,6 +235,10 @@ export default function ({data, parentElement, setTriggerValue}) {
     if (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4) return;
     const point = position(event);
     if (!point) return;
+    if (point.hit) {
+      setTriggerValue("point", {pick: point.hit.index});
+      return;
+    }
     showMarker(event, point);
     const value = {x: point.x, y: point.y};
     if (start.fields) Object.assign(value, start.fields);
@@ -213,6 +255,7 @@ export default function ({data, parentElement, setTriggerValue}) {
   document.addEventListener("click", click, true);
   return () => {
     cancelAnimationFrame(frame);
+    clearHover();
     line.hidden = marker.hidden = true;
     document.removeEventListener("input", previewFields);
     document.removeEventListener("scroll", previewFields, true);
@@ -226,9 +269,13 @@ export default function ({data, parentElement, setTriggerValue}) {
 )
 
 
-def read_profile_click(points: list[dict], key: str, *, free: bool = False, anchor: dict | None = None) -> dict | None:
+def read_profile_click(
+    points: list[dict], key: str, *, free: bool = False, anchor: dict | None = None,
+    lines=(), editing=False, selected=None,
+) -> dict | None:
     result = _POINT_CLICK(
-        key=key, data={"points": points, "anchors": click_anchors(points), "free": free, "anchor": anchor},
+        key=key, data={"points": points, "anchors": click_anchors(points), "free": free, "anchor": anchor,
+                       "lines": lines, "editing": editing, "selected": selected},
         on_point_change=lambda: None, height=0,
     )
     return result.point

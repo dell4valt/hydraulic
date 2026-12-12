@@ -282,14 +282,38 @@ def _edit_top_limits(preview, points, top_limits, limits_key, view_key, toolbar)
     state = st.session_state
     placement_key = f"{view_key}_top_limit_placement"
 
+    revision = state.get(f"{view_key}_situation_selection", 0)
+    selection = f"{view_key}_limit_selected_{revision}"
+    method = f"{view_key}_limit_method"
+    pending = f"{view_key}_limit_pick"
+    picked = state.pop(pending, None)
+    if is_index(picked, len(top_limits)):
+        state[method] = "Редактировать"
+        state[selection] = picked
+
+    def chart(*, editing=False, selected=None, anchor=None):
+        valid = [point for point in points if all(is_number(point[field]) for field in ("x", "y"))]
+        with st.container(key="chart_insert_top_limit"):
+            preview(insert_points=True, top_limit_anchor=anchor, selected_limit=selected,
+                    key=f"{view_key}_chart_insert_top_limit")
+            if not valid:
+                return None
+            event = read_profile_click(
+                valid, key=f"{limits_key}_click_{revision}_{editing}_{bool(anchor)}", free=True,
+                anchor=anchor, lines=top_limits, editing=editing, selected=selected,
+            )
+        if event and is_index(event.get("pick"), len(top_limits)):
+            state[pending] = event["pick"]
+            st.rerun()
+        return event
+
     mode = toolbar.segmented_control(
         "Действие с линией", ["Добавить", "Редактировать"], default="Добавить", required=True,
         format_func=lambda label: f":material/{'add' if label == 'Добавить' else 'edit'}: {label}",
-        key=f"{view_key}_limit_method", label_visibility="collapsed", wrap=True,
+        key=method, label_visibility="collapsed", wrap=True,
     )
     if mode == "Редактировать":
         state.pop(placement_key, None)
-        selection = f"{view_key}_limit_selected_{state.get(f'{view_key}_situation_selection', 0)}"
         selected = st.selectbox(
             "Произвольная линия", range(len(top_limits)), index=None,
             placeholder="Выберите линию" if top_limits else "Сначала добавьте линию",
@@ -309,7 +333,8 @@ def _edit_top_limits(preview, points, top_limits, limits_key, view_key, toolbar)
                 return {"top_limits": top_limits[:selected] + top_limits[selected + 1:]}
             if updated != line and _valid_line(updated):
                 return {"top_limits": [*top_limits[:selected], updated, *top_limits[selected + 1:]]}
-        preview(key=f"{view_key}_chart_top_limits")
+        st.caption("Щёлкните по линии на графике или выберите её в списке. Esc снимает выделение.")
+        chart(editing=True, selected=selected)
         return None
 
     placement = state.setdefault(placement_key, {})
@@ -317,7 +342,6 @@ def _edit_top_limits(preview, points, top_limits, limits_key, view_key, toolbar)
     defaults = {"description": placement.get("description", "")}
     if anchor:
         defaults.update(start_x=anchor["x"], elevation=anchor["y"])
-    revision = state.get(f"{view_key}_situation_selection", 0)
     form_key = f"{limits_key}_add_{revision}_{bool(anchor)}"
     with st.container(key="top_limit_inputs"), st.form(form_key, border=False):
         fields = st.container(horizontal=True, vertical_alignment="bottom")
@@ -329,15 +353,7 @@ def _edit_top_limits(preview, points, top_limits, limits_key, view_key, toolbar)
         "Укажите конец линии на графике. Esc отменяет построение."
         if anchor else "Укажите две точки на графике или введите отметку и пикетажи и нажмите Enter."
     )
-    valid_points = [
-        point for point in points if all(is_number(point[field]) for field in ("x", "y"))
-    ]
-    with st.container(key="chart_insert_top_limit"):
-        preview(insert_points=True, top_limit_anchor=anchor, key=f"{view_key}_chart_insert_top_limit")
-        click = (
-            read_profile_click(valid_points, key=f"{limits_key}_click_{bool(anchor)}", free=True, anchor=anchor)
-            if valid_points else None
-        )
+    click = chart(anchor=anchor)
     if not click or not all(is_number(click.get(field)) for field in ("x", "y")):
         return None
     description = click.get("description", line["description"])

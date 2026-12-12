@@ -6,6 +6,7 @@ import streamlit as st
 from matplotlib.colors import to_hex
 
 from hydraulic import config
+from hydraulic.profile_validation import is_number
 from hydraulic.ui.profile_chart_view import keep_profile_chart_visible
 from hydraulic.ui.profile_point_click import click_anchors
 from hydraulic.ui.profile_situation import situation_layers
@@ -38,7 +39,7 @@ def render_profile_preview(
     key: str, view_key: str, targets=(), select_sector=False, drag_targets: dict[int, list[int]] | None = None,
     select_situation=False, select_multiple=False, drag_below=False,
     drag_points=False, insert_points=False, border_targets=(), selected_bank=None, highlight_sectors=False, highlight_situation=False,
-    top_limits=(), top_limit_anchor=None, manual_water_elevation=None, manual_waterline=None,
+    top_limits=(), top_limit_anchor=None, selected_limit=None, manual_water_elevation=None, manual_waterline=None,
     scour_line=(), bank_crests=None, on_point_select=None,
     calculation_vertical=None, design_water_level=None,
 ) -> int | tuple[int, int] | tuple[int, float, float] | list[int] | None:
@@ -527,6 +528,19 @@ def render_profile_preview(
                 "encoding": {"text": {"field": "label", "type": "nominal"}},
             },
         ])
+    if selected_limit is not None and 0 <= selected_limit < len(top_limits):
+        selected = top_limits[selected_limit]
+        if all(is_number(selected[field]) for field in ("start_x", "end_x", "elevation")):
+            interaction_data["selected_limit"] = [
+                {"x": selected[field], "y": selected["elevation"], "index": index}
+                for index, field in enumerate(("start_x", "end_x"))
+            ]
+            for mark in ({"type": "line", "strokeWidth": 3},
+                         {"type": "point", "filled": True, "size": 115, "stroke": "white"}):
+                layers.append({
+                    "data": {"name": "selected_limit"},
+                    "mark": {**mark, "clip": True, "color": "#2563EB"},
+                })
     if top_limit_anchor is not None:
         interaction_data["profile_top_limit_anchor"] = [top_limit_anchor]
         layers.append({

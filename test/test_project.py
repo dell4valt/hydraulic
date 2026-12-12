@@ -435,8 +435,15 @@ def test_profile_adds_multiple_upper_boundaries_from_situation_editor():
             assert next(field for field in app.number_input if field.label == "Отметка, м").value == 4
             assert next(field for field in app.number_input if field.label == "Начальный пикетаж, м").value == 7
 
-    next(field for field in app.segmented_control if field.label == "Действие с линией").set_value("Редактировать").run()
-    next(field for field in app.selectbox if field.label == "Произвольная линия").set_value(0).run()
+    component = next(item for item in app.get("bidi_component")
+                     if item.proto.component_name.endswith("hydraulic_profile_point_click"))
+    widgets = app._tree.get_widget_states()
+    trigger = widgets.widgets.add(id=_make_trigger_id(component.proto.id, "events"))
+    trigger.json_trigger_value = json.dumps([{"event": "point", "value": {"pick": 0}}])
+    app._run(widgets)
+    assert not app.exception
+    assert next(field for field in app.selectbox if field.label == "Произвольная линия").value == 0
+    assert any(dataset.name == "selected_limit" for dataset in app.get("vega_lite_chart")[0].proto.datasets)
     next(field for field in app.number_input if field.label == "Отметка, м").set_value(3.5)
     next(field for field in app.text_input if field.label == "Описание линии").set_value("Пролёт моста")
     app.run()
