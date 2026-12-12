@@ -746,7 +746,8 @@ def test_profile_edits_situation_on_chart():
     trigger.json_trigger_value = json.dumps([{"event": "cancel", "value": True}])
     app._run(widgets)
     assert not app.exception
-    assert all(button.label != "Удалить участок ситуации" for button in app.button)
+    assert next(button for button in app.button if button.label == "Удалить участок ситуации").disabled
+    assert next(field for field in app.selectbox if field.label == "Тип выбранного участка ситуации").disabled
     select({"situation_section": [{"section": 1}]})
     click(app, "Удалить участок ситуации")
     for label, count in (("Отменить", 1), ("Повторить", 0)):
@@ -822,6 +823,8 @@ def test_profile_edit_sectors_on_chart():
     assert_zoom_restored()
     chart = app.get("vega_lite_chart")[0]
     assert {"sector_to_delete", "sector_boundary_drag"} <= set(chart.proto.selection_mode)
+    assert next(field for field in app.selectbox if field.label == "Название").disabled
+    assert next(button for button in app.button if button.label == "Удалить участок").disabled
     assert all(toggle.label != "Перенос границ на графике" for toggle in app.toggle)
     layers = {layer.get("name"): layer for layer in json.loads(chart.proto.spec)["layer"]}
     assert "sector_boundary_line" not in layers

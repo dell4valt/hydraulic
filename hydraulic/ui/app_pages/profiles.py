@@ -170,15 +170,23 @@ _SECTOR_TOOLBAR_STYLE = """
 .st-key-sector_slope_field .stElementContainer:hover button:disabled [data-testid="stMarkdownContainer"] {
     opacity: 1;
 }
-.st-key-situation_type_actions [data-testid="stSelectbox"] div:has(> input):has(> button[aria-label="Open"]) {
-    height: 2rem;
+.st-key-chart_fields :is([data-testid="stNumberInputStepDown"], [data-testid="stNumberInputStepUp"]) {
+    display: none;
 }
-.st-key-chart_insert_point { padding-top: 0.75rem; }
 .st-key-chart_insert_top_limit [data-testid="stVegaLiteChart"] svg.marks {
     cursor: crosshair;
 }
 </style>
 """
+
+
+_CHART_TEXT_WIDTH = 208
+_CHART_NUMBER_WIDTH = 144
+
+
+def _chart_fields():
+    """Одна строка параметров под инструментами, с переносом на узком экране."""
+    return st.container(key="chart_fields", horizontal=True, vertical_alignment="bottom", gap="xsmall")
 
 
 def _chart_delete_button(parent, label, key, *, disabled=False, help_text=None, in_toolbar=False):
@@ -288,14 +296,15 @@ def _edit_probabilities(data: dict, key: str) -> tuple[list, int | None]:
     return probabilities, selected[0] if selected else None
 
 
-def _line_fields(fields, line, key):
+def _line_fields(fields, line, key, *, disabled=False):
     updated = {"description": fields.text_input(
-        "Описание линии", value=line.get("description", ""), key=f"{key}_description", width=260,
+        "Описание линии", value=line.get("description", ""), key=f"{key}_description", width=_CHART_TEXT_WIDTH, disabled=disabled,
     ).strip()}
     for field, label in (("elevation", "Отметка, м"), ("start_x", "Начальный пикетаж, м"),
                          ("end_x", "Конечный пикетаж, м")):
         updated[field] = fields.number_input(
-            label, value=float(line[field]) if is_number(line.get(field)) else None, key=f"{key}_{field}", format="%.10g", width=180,
+            label, value=float(line[field]) if is_number(line.get(field)) else None, key=f"{key}_{field}",
+            format="%.10g", width=_CHART_NUMBER_WIDTH, disabled=disabled,
         )
     return updated
 
@@ -344,25 +353,26 @@ def _edit_top_limits(preview, points, top_limits, limits_key, view_key, toolbar)
     )
     if mode == "Редактировать":
         state.pop(placement_key, None)
-        selected = st.selectbox(
+        fields = _chart_fields()
+        parameters = fields.container(horizontal=True, gap="xsmall", width="content", vertical_alignment="bottom")
+        selected = fields.selectbox(
             "Произвольная линия", range(len(top_limits)), index=None,
-            placeholder="Выберите линию" if top_limits else "Сначала добавьте линию",
+            placeholder="Выберите линию" if top_limits else "Нет линий",
             format_func=lambda i: f"{i + 1}. {top_limits[i]['description'] or 'Без описания'}"
                                   f" · {top_limits[i]['elevation']} м",
-            key=selection, width=320, disabled=not top_limits,
+            key=selection, width=168, disabled=not top_limits,
         )
-        if selected is not None and selected in range(len(top_limits)):
-            line = top_limits[selected]
-            fields = st.container(horizontal=True, vertical_alignment="bottom")
-            updated = _line_fields(fields, line, f"{limits_key}_edit_{selected}")
-            if _chart_delete_button(fields, "Удалить линию", f"{limits_key}_delete_{selected}"):
-                state[f"{view_key}_situation_selection"] = state.get(f"{view_key}_situation_selection", 0) + 1
-                return {"top_limits": top_limits[:selected] + top_limits[selected + 1:]}
-            if updated != line and _valid_line(updated):
-                return {"top_limits": [*top_limits[:selected], updated, *top_limits[selected + 1:]]}
+        active = is_index(selected, len(top_limits))
+        line = top_limits[selected] if active else {}
+        updated = _line_fields(parameters, line, f"{limits_key}_edit_{selected}", disabled=not active)
+        if _chart_delete_button(fields, "Удалить линию", f"{limits_key}_delete_{selected}", disabled=not active):
+            state[f"{view_key}_situation_selection"] = revision + 1
+            return {"top_limits": top_limits[:selected] + top_limits[selected + 1:]}
+        if active and updated != line and _valid_line(updated):
+            return {"top_limits": [*top_limits[:selected], updated, *top_limits[selected + 1:]]}
         st.caption(
             "Перетащите линию по вертикали или её концы по горизонтали. Esc снимает выделение."
-            if selected is not None else "Щёлкните по линии на графике или выберите её в списке."
+            if active else "Щёлкните по линии на графике или выберите её в списке."
         )
         event = chart(editing=True, selected=selected)
         if event and is_index(selected, len(top_limits)) and event.get("move") == selected:
@@ -380,9 +390,9 @@ def _edit_top_limits(preview, points, top_limits, limits_key, view_key, toolbar)
         defaults.update(start_x=anchor["x"], elevation=anchor["y"])
     form_key = f"{limits_key}_add_{revision}_{bool(anchor)}"
     with st.container(key="top_limit_inputs"), st.form(form_key, border=False):
-        fields = st.container(horizontal=True, vertical_alignment="bottom")
+        fields = _chart_fields()
         line = _line_fields(fields, defaults, form_key)
-        if fields.form_submit_button("Добавить линию", type="primary") and _valid_line(line):
+        if fields.form_submit_button("Добавить линию", icon=":material/check:", type="primary") and _valid_line(line):
             placement.clear()
             return {"top_limits": [*top_limits, line]}
     st.caption(
@@ -436,16 +446,18 @@ def _edit_situation_on_chart(
     with toolbar.container(
         key="chart_situation_toolbar", horizontal=True, vertical_alignment="bottom", width="content",
     ):
-        mode = st.segmented_control(
-            "Ситуация на графике", options,
-            key=mode_key, wrap=True, label_visibility="collapsed",
-            format_func=lambda label: f":material/{_SITUATION_MODE_ICONS[label]}: {label}",
-        )
+        with st.container(width="content", gap=None):
+            mode = st.segmented_control(
+                "Ситуация на графике", options,
+                key=mode_key, wrap=True, label_visibility="collapsed",
+                format_func=lambda label: f":material/{_SITUATION_MODE_ICONS[label]}: {label}",
+            )
+            cancelled = mode and situation_cancelled(f"{view_key}_situation_escape")
         if mode == "Произвольная линия":
             actions = st.container(key="situation_type_actions", width="content")
     state = st.session_state
     revision = f"{view_key}_situation_selection"
-    if mode and situation_cancelled(f"{view_key}_situation_escape"):
+    if cancelled:
         state[revision] = state.get(revision, 0) + 1
         state.pop(f"{view_key}_top_limit_placement", None)
     key = f"{key}_{state.get(revision, 0)}"
@@ -473,19 +485,17 @@ def _edit_situation_on_chart(
         selection = f"{key}_bank_choice"
         if selected in existing:
             state[selection] = selected
-        if existing:
-            actions = st.container(horizontal=True, vertical_alignment="bottom")
-            selected = actions.selectbox(
-                "Выбранная бровка", sorted(existing), index=None, key=selection, width=260,
-                placeholder="Выберите бровку",
-                format_func=lambda i: f'{borders[existing[i]]["type"].capitalize()} · {points[i]["x"]} м',
-            )
-            if selected in existing and _chart_delete_button(
-                actions, "Удалить бровку", f"{borders_key}_delete_bank_{selected}",
-            ):
-                return {"borders": [row for i, row in enumerate(borders) if i != existing[selected]]}
-        st.caption("Щёлкните по точке, чтобы установить бровку, или по бровке, чтобы развернуть её. "
-                   "Выберите бровку в списке для удаления (Delete).")
+        actions = _chart_fields()
+        selected = actions.selectbox(
+            "Выбранная бровка", sorted(existing), index=None, key=selection, width=_CHART_TEXT_WIDTH,
+            placeholder="Выберите бровку" if existing else "Нет бровок", disabled=not existing,
+            format_func=lambda i: f'{borders[existing[i]]["type"].capitalize()} · {points[i]["x"]} м',
+        )
+        if _chart_delete_button(
+            actions, "Удалить бровку", f"{borders_key}_delete_bank_{selected}", disabled=selected not in existing,
+        ):
+            return {"borders": [row for i, row in enumerate(borders) if i != existing[selected]]}
+        st.caption("Щелчок по точке ставит бровку, повторный — разворачивает. Для удаления выберите бровку в списке.")
         boundaries = {edge for span in spans for edge in span}
         point = preview(
             targets=sorted(valid), border_targets=sorted((boundaries | existing.keys()) & valid),
@@ -505,7 +515,7 @@ def _edit_situation_on_chart(
     names = situation_types(situation)
     type_options = sorted(names.values(), key=str.casefold)
     if mode == "Редактировать":
-        actions = st.container(horizontal=True, vertical_alignment="bottom")
+        actions = _chart_fields()
         references = {}
         for index in occupied:
             row = situation[index]
@@ -519,9 +529,9 @@ def _edit_situation_on_chart(
             candidates = sorted(valid.intersection(range(lower, upper)))
             if origin in valid and len(candidates) > 1:
                 drag_targets[origin] = candidates
-        instruction = "Выберите заливку участка ситуации, чтобы изменить его тип или удалить участок."
+        instruction = "Щёлкните по заливке участка, чтобы выбрать его."
         if drag_targets:
-            instruction += " Чтобы перенести границу, перетащите её к нужной точке профиля."
+            instruction += " Границы можно перетаскивать."
         st.caption(instruction)
         selected = preview(
             select_situation=True, drag_targets=drag_targets, drag_below=True, key=f"{key}_chart_edit",
@@ -532,24 +542,24 @@ def _edit_situation_on_chart(
             for index, field, _, _ in references[origin]:
                 updated[index][field] = point
             return {"situation": updated}
-        if type(selected) is not int or selected not in occupied:
-            return None
-
-        old_kind = situation_name(names, situation[selected]["type"])
+        active = type(selected) is int and selected in occupied
+        old_kind = situation_name(names, situation[selected]["type"]) if active else None
         kind = situation_name(names, actions.selectbox(
-            "Тип выбранного участка ситуации", type_options, index=type_options.index(old_kind),
-            accept_new_options=True, placeholder="Выберите тип или введите новый",
-            key=f"{key}_situation_type_{selected}", width=260,
+            "Тип выбранного участка ситуации", type_options, index=type_options.index(old_kind) if active else None,
+            accept_new_options=True, placeholder="Выберите тип" if active else "Выберите участок",
+            key=f"{key}_situation_type_{selected}", width=260, disabled=not active,
         ))
-        if _chart_delete_button(actions, "Удалить участок ситуации", f"{key}_situation_delete_{selected}"):
+        if _chart_delete_button(
+            actions, "Удалить участок ситуации", f"{key}_situation_delete_{selected}", disabled=not active,
+        ):
             return {"situation": [row for index, row in enumerate(situation) if index != selected]}
-        if not kind or kind == old_kind:
+        if not active or not kind or kind == old_kind:
             return None
         updated = situation.copy()
         updated[selected] = {**updated[selected], "type": kind}
         return {"situation": updated}
 
-    actions = st.container(horizontal=True, vertical_alignment="bottom")
+    actions = _chart_fields()
     st.caption("Отметьте на профиле две точки для нового участка ситуации.")
     selected = preview(targets=sorted(valid), select_multiple=True, key=f"{key}_chart_add")
     bounds = sorted(set(selected or []))
@@ -576,11 +586,11 @@ def _point_coordinates(points, selected, key):
     labels = ("Пикетаж, м", "Отметка, м") if single else ("Смещение X, м", "Смещение Y, м")
     point = points[selected[0]] if single and selected else {"x": 0, "y": 0}
     with st.form(f"{key}_coordinates", border=False):
-        fields = st.container(horizontal=True, vertical_alignment="bottom")
+        fields = _chart_fields()
         values = [
             _number_or_text(fields.text_input(
                 label, str(point[axis]).replace(".", ",") if selected else "",
-                key=f"{key}_{axis}", width=155, disabled=not selected,
+                key=f"{key}_{axis}", width=_CHART_NUMBER_WIDTH, disabled=not selected,
             ).strip())
             for axis, label in zip(("x", "y"), labels)
         ]
@@ -617,8 +627,6 @@ def _edit_points_on_chart(preview, points, sectors, situation, borders, key, vie
     delete = _chart_delete_button(
         actions, "Удалить выбранные точки", f"{key}_delete_points", disabled=not selected or not enough, in_toolbar=True,
     )
-    st.caption("Щелчок рядом с профилем добавляет точку. Ctrl/⌘ + щелчок меняет выбор, "
-               "Shift + щелчок выделяет диапазон. При перетаскивании Shift фиксирует ось.")
     try:
         updated = _point_coordinates(points, selected, f"{key}_{selection.get('revision', 0)}")
         if updated is not None and updated != points:
@@ -627,6 +635,7 @@ def _edit_points_on_chart(preview, points, sectors, situation, borders, key, vie
             return {"points": updated}
     except ValueError as exc:
         st.warning(str(exc))
+    st.caption("Щелчок — добавить или выбрать. Ctrl/⌘ — несколько точек. Shift — диапазон или движение по оси.")
     origin_revision = state.get(f"{view_key}_point_origin_revision", 0)
     with st.container(key="chart_insert_point"):
         preview(insert_points=True, selected_points=selected, key=f"{view_key}_chart_points_{origin_revision}")
@@ -745,7 +754,7 @@ def _longitudinal_slope_for_sector() -> float | None:
 
 def _edit_sector_on_chart(preview, points, sectors, borders, valid_points, key, view_key):
     state = st.session_state
-    fields = st.container(horizontal=True, vertical_alignment="bottom")
+    fields = _chart_fields()
     drag_targets = {}
     for left, right in zip(sectors, sectors[1:]):
         origin = left["end_point"]
@@ -755,9 +764,9 @@ def _edit_sector_on_chart(preview, points, sectors, borders, valid_points, key, 
 
     selection_key = f"{view_key}_sector_selection_revision"
     selection_revision = state.get(selection_key, 0)
-    instruction = "Выберите расчётный участок на графике, чтобы изменить его параметры или удалить."
+    instruction = "Щёлкните по расчётному участку, чтобы выбрать его."
     if drag_targets:
-        instruction += " Чтобы перенести границу, перетащите её к нужной точке профиля."
+        instruction += " Границы можно перетаскивать."
     st.caption(instruction)
     selected = preview(
         select_sector=True, drag_targets=drag_targets, highlight_sectors=True,
@@ -771,6 +780,10 @@ def _edit_sector_on_chart(preview, points, sectors, borders, valid_points, key, 
         state[selection_key] = selection_revision + 1
         return {"sectors": updated}
     if not is_index(selected, len(sectors)):
+        fields.selectbox("Название", [], placeholder="Выберите участок", disabled=True, width=_CHART_TEXT_WIDTH)
+        fields.number_input("n", value=None, disabled=True, width=_CHART_NUMBER_WIDTH)
+        fields.number_input("Уклон, ‰", value=None, disabled=True, width=_CHART_NUMBER_WIDTH)
+        _chart_delete_button(fields, "Удалить участок", f"{key}_delete_empty", disabled=True)
         return None
 
     sector = sectors[selected]
@@ -789,12 +802,12 @@ def _edit_sector_on_chart(preview, points, sectors, borders, valid_points, key, 
         default_name = suggested_name
     names = list(dict.fromkeys(["Левая пойма", "Русло", "Правая пойма", *(item["name"] for item in sectors)]))
     current["name"] = fields.selectbox(
-        "Название", names, index=names.index(default_name), accept_new_options=True, width=200,
+        "Название", names, index=names.index(default_name), accept_new_options=True, width=_CHART_TEXT_WIDTH,
         key=f"{field_key}_name", help="Выберите подсказку или введите своё название и нажмите Enter.",
     ) or original_name
     if current["name"] != default_name:
         manual_names.add((*bounds, current["name"]))
-    roughness_field = fields.container(key="sector_roughness_field", width=120, gap=None)
+    roughness_field = fields.container(key="sector_roughness_field", width=_CHART_NUMBER_WIDTH, gap=None)
     current["roughness"] = roughness_field.number_input(
         "n", value=float(sector["roughness"]), step=0.01, help="Коэффициент шероховатости",
         format="%.10g", key=f"{field_key}_roughness",
@@ -823,7 +836,7 @@ def _edit_sector_on_chart(preview, points, sectors, borders, valid_points, key, 
                 current["roughness"] = rows[selected_row][0]
         st.caption(f"[Таблица В.9 СП 529.1325800.2023]({ROUGHNESS_REFERENCE})")
 
-    slope_field = fields.container(key="sector_slope_field", width=145, gap=None)
+    slope_field = fields.container(key="sector_slope_field", width=_CHART_NUMBER_WIDTH, gap=None)
     current["slope"] = slope_field.number_input(
         "Уклон, ‰", value=float(sector["slope"]), step=0.1, format="%.10g", key=f"{field_key}_slope",
     )
