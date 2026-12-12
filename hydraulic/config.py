@@ -154,3 +154,9 @@ PADDING = {
 }
 
 STRING = {"table": "Таблица — ", "figure": "Рисунок — "}
+
+# Число десятичных знаков только при выводе данных.
+DECIMALS = {
+    "station": 3, "elevation": 2, "roughness": 3, "slope": 3, "gradient": 5, "flow": 2,
+    "speed": 2, "depth": 3, "width": 2, "area": 2, "coefficient": 3,
+}

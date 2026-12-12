@@ -2,6 +2,7 @@
 
 import streamlit as st
 
+from hydraulic import config
 from hydraulic.ui.profile_point_axis import POINT_DRAG_JS
 from hydraulic.ui.profile_points import point_shift_bounds
 
@@ -251,7 +252,7 @@ export default function ({data, parentElement, setTriggerValue}) {
     marker.style.top = `${y}px`;
     marker.dataset.align = window.innerWidth - event.clientX < 180 ? "left" : "right";
     marker.dataset.alignY = y < 56 ? "below" : "above";
-    coordinates.textContent = `Пикетаж: ${point.x.toFixed(3)} м\nОтметка: ${point.y.toFixed(3)} м`;
+    coordinates.textContent = `Пикетаж: ${point.x.toFixed(data.decimals.station)} м\nОтметка: ${point.y.toFixed(data.decimals.elevation)} м`;
     marker.hidden = false;
     line.hidden = true;
     if (point.anchorX !== undefined) {
@@ -292,7 +293,7 @@ export default function ({data, parentElement, setTriggerValue}) {
     line.hidden = false;
     marker.style.left = (vertical ? x : target) + "px";
     marker.style.top = level + "px";
-    coordinates.textContent = (vertical ? "Отметка: " : "Пикетаж: ") + drag.value.toFixed(3) + " м";
+    coordinates.textContent = (vertical ? "Отметка: " : "Пикетаж: ") + drag.value.toFixed(vertical ? data.decimals.elevation : data.decimals.station) + " м";
     marker.hidden = false;
   }
 
@@ -422,7 +423,7 @@ def read_profile_click(
     lines=(), editing=False, selected=None,
 ) -> dict | None:
     result = _POINT_CLICK(
-        key=key, data={"points": points, "anchors": click_anchors(points), "free": free, "anchor": anchor,
+        key=key, data={"decimals": config.DECIMALS, "points": points, "anchors": click_anchors(points), "free": free, "anchor": anchor,
                        "lines": lines, "editing": editing, "selected": selected,
                        "limits": None if free else point_shift_bounds(points, selected)},
         on_point_change=lambda: None, height=0,

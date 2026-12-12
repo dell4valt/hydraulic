@@ -4,8 +4,9 @@ from html import escape
 
 import streamlit as st
 
+from hydraulic.precision import display, spec
 from hydraulic.profile_data import make_morfostvor
-from hydraulic.ui.project_ui import delete_project_profile, mark_profiles_changed, render_profile_selector, render_project_imports
+from hydraulic.ui.project_ui import delete_project_profile, mark_profiles_changed, render_profile_selector, render_project_imports, use_project_settings
 
 
 def _render_project_name(name_key: str) -> bool:
@@ -104,7 +105,7 @@ def _render_profile_list(profiles):
                     stations = [point[0] for point in profile["points"] if point[0] is not None]
                     length_label = "Длина не указана"
                     if stations:
-                        length = f"{max(stations) - min(stations):.2f}".rstrip("0").rstrip(".").replace(".", ",")
+                        length = display(max(stations) - min(stations), "station").replace(".", ",")
                         length_label = f"{length} м"
                     details = [length_label, f"Участков: {len(profile['sectors'])}"]
                     if profile.get("date"):
@@ -112,8 +113,8 @@ def _render_profile_list(profiles):
                     st.caption(" · ".join(details))
                     water = make_morfostvor(profile).longitudinal_water_elevation
                     bottom = min(y for _, y in profile["points"])
-                    water_label = f"{water:.2f} м".replace(".", ",") if water is not None else "не указан"
-                    bottom_label = f"{bottom:.2f} м".replace(".", ",")
+                    water_label = f"{water:{spec('elevation')}} м".replace(".", ",") if water is not None else "не указан"
+                    bottom_label = f"{bottom:{spec('elevation')}} м".replace(".", ",")
                     st.caption(f"Урез воды: {water_label} · Низшее дно: {bottom_label}")
                 if st.button("×", key=f"project_remove_{profile_id}", type="tertiary",
                              help=f"Удалить створ «{profile['title']}»"):
@@ -156,7 +157,8 @@ def render_project_settings(*, modal: bool = False) -> None:
 
 @st.dialog("Настройки проекта", width="large", dismissible=False)
 def _project_settings_dialog() -> None:
-    render_project_settings(modal=True)
+    with use_project_settings(st.session_state["project_settings"]):
+        render_project_settings(modal=True)
 
 
 def render_project_dialog() -> None:

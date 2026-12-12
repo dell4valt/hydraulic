@@ -19,6 +19,7 @@ SETTINGS_CATEGORIES = {
     "graphs": "Графики",
     "report": "Отчёт",
     "style": "Оформление",
+    "precision": "Округление",
 }
 
 
@@ -108,7 +109,26 @@ def render_settings_form(key_prefix: str = "cfg_", *, category=None, actions=Non
             tabs = [sections.container(key=f"settings_section_{name}") for name in SETTINGS_CATEGORIES]
         else:
             tabs = st.tabs(list(SETTINGS_CATEGORIES.values()))
-        calculation_tab, profile_tab, longitudinal_tab, graphs_tab, report_tab, style_tab = tabs
+        calculation_tab, profile_tab, longitudinal_tab, graphs_tab, report_tab, style_tab, precision_tab = tabs
+        with precision_tab:
+            st.subheader("Знаки после запятой")
+            st.caption("Точность отображения в интерфейсе, на графиках и в отчёте. Исходные данные и расчёты сохраняют свою точность.")
+            labels = {
+                "station": "Пикетаж и расстояния, м", "elevation": "Отметки и уровни, м",
+                "roughness": "Коэффициент шероховатости n", "slope": "Уклоны, ‰", "gradient": "Уклоны, м/м",
+                "flow": "Расход, м³/с", "speed": "Скорость, м/с",
+                "depth": "Глубины, радиус и размыв, м", "width": "Ширина и смоченный периметр, м",
+                "area": "Площадь, м²", "coefficient": "Коэффициенты Шези и K",
+            }
+            decimals = {}
+            columns = st.columns(2)
+            for i, (kind, label) in enumerate(labels.items()):
+                decimals[kind] = columns[i % 2].number_input(
+                    label, min_value=0, max_value=6, value=config.DECIMALS[kind],
+                    key=f"{key_prefix}DECIMALS_{kind}",
+                )
+            if decimals["roughness"] < 2:
+                st.warning("При такой точности малые значения n могут отображаться как ноль.")
         with calculation_tab:
             st.subheader("Метод расчёта")
             flow_column, shezi_column = st.columns(2)
@@ -526,6 +546,7 @@ def render_settings_form(key_prefix: str = "cfg_", *, category=None, actions=Non
         error = str(exc)
 
     values = {
+        "DECIMALS": decimals,
         "LONGITUDINAL_LINE_COLORS": line_colors,
         "LONGITUDINAL_PROBABILITY_COLORS": probability_colors,
         "LONGITUDINAL_SHEET_FORMAT": sheet_format,

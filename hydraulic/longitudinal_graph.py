@@ -10,9 +10,9 @@ from matplotlib.colors import to_hex
 from matplotlib.figure import Figure
 from matplotlib.ticker import AutoLocator, FixedLocator
 
+from hydraulic.precision import display, station_label
 from hydraulic import config
 from hydraulic.graph import style_profile_axes
-from hydraulic.lib import get_pk
 
 
 WATER_SLOPE = "Уклон свободной поверхности, ‰"
@@ -37,14 +37,11 @@ _OTHER_COLORS = ("#007e69", "#844a94", "#b76300", "#38597d", "#8d5968", "#577a1e
 
 
 def _number(value: float) -> str:
-    return f"{value:.3f}".rstrip("0").rstrip(".")
+    return display(value, "station")
 
 
 def _picket(distance: float) -> str:
-    meters = round(distance, 3)
-    whole = int(meters)
-    fraction = f"{meters - whole:.3f}"[2:].rstrip("0")
-    return get_pk(whole) + (f".{fraction}" if fraction else "")
+    return station_label(distance)
 
 
 def _water_level(name: str) -> bool:
@@ -116,7 +113,7 @@ def _draw_sheet(stations, levels, styles, metric_axis, y_limits, y_ticks, page, 
     limits = (x[0] - padding, x[-1] + padding)
 
     level_rows = [(fill(f"{normalize_probability_label(level)}, м", width=24), [
-        f"{value:.2f}" if isfinite(value := station.elevations.get(level, np.nan)) else "—"
+        display(value, "elevation") if isfinite(value := station.elevations.get(level, np.nan)) else "—"
         for station in stations
     ], styles[level]) for level in levels]
     rows = [
@@ -132,7 +129,7 @@ def _draw_sheet(stations, levels, styles, metric_axis, y_limits, y_ticks, page, 
     ]
     if any(station.water_slope is not None for station in stations):
         rows.insert(3, (fill(WATER_SLOPE, width=22), [
-            f"{station.water_slope:.2f}" if station.water_slope is not None else "—" for station in stations
+            display(station.water_slope, "slope") if station.water_slope is not None else "—" for station in stations
         ], None))
     width, height = config.PROFILE_SIZE
     # Extend the station area when the whole profile is placed on one sheet.

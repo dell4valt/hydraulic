@@ -2,6 +2,8 @@
 
 import streamlit as st
 
+from hydraulic import config
+
 
 _TABLE = st.components.v2.component(
     "hydraulic_roughness_table",
@@ -47,9 +49,11 @@ export default function ({parentElement, data, setTriggerValue}) {
 
 
 def select_roughness_row(rows, key: str) -> int | None:
+    # Соседние нормативные значения должны оставаться различимыми.
+    digits = max(3, config.DECIMALS["roughness"])
     result = _TABLE(
         key=key,
-        data={"rows": [(f"{value:.3f}".replace(".", ","), description) for value, description in rows]},
+        data={"rows": [(f"{value:.{digits}f}".replace(".", ","), description) for value, description in rows]},
         on_row_change=lambda: None,
     )
     return result.row

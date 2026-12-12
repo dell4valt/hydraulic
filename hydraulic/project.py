@@ -33,6 +33,7 @@ LONGITUDINAL_DRAWING_SETTINGS = ("LONGITUDINAL_WATER_FILL", "LONGITUDINAL_SPLIT_
 
 _SHEZI_TYPES = tuple(config.SHEZI_TYPE_DEFAULTS)
 SETTING_RANGES = {
+    "DECIMALS": (0, 6),
     "CALC_TYPE": (1, 3),
     "PRC_CALCS_AFTER_MAX_Q": (0, 100),
     "HYDRAULIC_CURVE_SMOOTHING_TOLERANCE": (0.0, 0.08),
@@ -199,7 +200,7 @@ def load_project(data: bytes) -> Project:
         raise ValueError("Эта версия формата проекта не поддерживается.")
     settings = document.get("settings")
     if isinstance(settings, dict):
-        for name in LONGITUDINAL_DRAWING_SETTINGS:
+        for name in (*LONGITUDINAL_DRAWING_SETTINGS, "DECIMALS"):
             settings.setdefault(name, deepcopy(DEFAULT_SETTINGS[name]))
     _validate_settings(settings)
     if document["version"] == 1:

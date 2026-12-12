@@ -11,6 +11,7 @@ import streamlit as st
 from pathvalidate import sanitize_filename
 
 from hydraulic import config
+from hydraulic.precision import COLUMNS, display, fmt
 from hydraulic.deformation_profile import profile_scour
 from hydraulic.profile_data import make_morfostvor
 from hydraulic.project import SETTING_RANGES
@@ -368,13 +369,18 @@ if overview_tab.open:
                     render_calculated_profile()
             with main_charts[1]:
                 with st.container(border=True):
+                    summary = "\n".join(
+                        f"- **P{p}**: *{display(q, 'flow')}* м³/с, **H{p}:** *{display(h, 'elevation')}* м, "
+                        f"**V{p}:** *{display(v, 'speed')}* м/с"
+                        for p, q, h, v in levels[["P", "Q", "H", "V"]].itertuples(index=False, name=None)
+                    )
                     st.markdown("#### Сводка расчёта")
                     st.markdown(
                         f"Створ: **{calculated_context.get('profile_name', '—')}**  \n "
                         f"Тип расчёта: **{calculated_context.get('calc_type_label', '—')}**  \n "
                         f"Формула Шези: **{calculated_context.get('shezi_type', '—')}**  \n "
                         f"Расчётных участков: **{len(calculated.sectors_result) - 1}**  \n "
-                        f"Расчётных обеспеченностей: **{len(levels)}**  {', '.join(f' \n - **P{p}**: *{q}* м³/с, **H{p}:** *{h}* м, **V{p}:** *{v}* м/с' for p, q, h, v in zip(levels['P'], levels['Q'], levels['H'].round(2), levels['V'].round(2)))}",
+                        f"Расчётных обеспеченностей: **{len(levels)}**  \n{summary}",
                     )
 
             with st.container(border=True):
@@ -385,9 +391,9 @@ if overview_tab.open:
                 return float(values.max()) if not values.empty else float("nan")
 
             metric_cols = st.columns(4)
-            metric_cols[0].metric("Максимальный расход", f"{max_value('Q'):,.2f} м³/с")
-            metric_cols[1].metric("Наивысший уровень", f"{max_value('H'):,.2f} м")
-            metric_cols[2].metric("Максимальная скорость", f"{max_value('V'):,.2f} м/с")
+            metric_cols[0].metric("Максимальный расход", f"{display(max_value('Q'), 'flow')} м³/с")
+            metric_cols[1].metric("Наивысший уровень", f"{display(max_value('H'), 'elevation')} м")
+            metric_cols[2].metric("Максимальная скорость", f"{display(max_value('V'), 'speed')} м/с")
             metric_cols[3].metric("Расчётные уровни", f"{len(levels)}")
 
             st.caption(f"Расчётных участков: {len(calculated.sectors_result)}")
@@ -425,7 +431,14 @@ if tables_tab.open:
     with tables_tab:
         if has_selected_calculation:
             st.markdown("#### Результаты расчётов")
-            st.dataframe(calculated.levels_result, use_container_width=True, hide_index=True)
+            def formats(frame, labels=None):
+                return {
+                    label: st.column_config.NumberColumn(format=fmt(COLUMNS[field]))
+                    for field, label in zip(frame.columns, frame.columns if labels is None else labels)
+                    if field in COLUMNS
+                }
+
+            st.dataframe(calculated.levels_result, column_config=formats(calculated.levels_result), use_container_width=True, hide_index=True)
 
             st.markdown("#### Результаты расчётов по участкам (для РУВВ)")
             sector_results = calculated.sectors_result.rename(
@@ -440,9 +453,10 @@ if tables_tab.open:
                     "area": "Площадь, м²",
                 }
             )
-            st.dataframe(sector_results, use_container_width=True, hide_index=True)
+            st.dataframe(sector_results, column_config=formats(calculated.sectors_result, sector_results.columns), use_container_width=True, hide_index=True)
 
             with st.expander("Полная таблица расчёта по уровням", expanded=False):
-                st.dataframe(calculated.hydraulic_table.reset_index(), use_container_width=True, hide_index=True)
+                full_table = calculated.hydraulic_table.reset_index()
+                st.dataframe(full_table, column_config=formats(full_table), use_container_width=True, hide_index=True)
         else:
             st.info("Таблицы результатов появятся после расчёта профиля.")

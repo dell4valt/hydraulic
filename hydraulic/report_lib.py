@@ -9,6 +9,7 @@
 
 from report.core import Report
 from report.core import set_table_font_size
+from hydraulic.precision import COLUMNS, display
 from hydraulic.lib import text_sanitize
 
 
@@ -99,21 +100,21 @@ def insert_summary_QV_tables(stvors: list, out_filename: str) -> None:
         lev_cell = lev_table.add_row().cells
         lev_cell[0].text = str(stvor_num)
         lev_cell[1].text = str(stvor.title)
-        lev_cell[2].text = f"{stvor.ele_min:.2f}"
+        lev_cell[2].text = display(stvor.ele_min, "elevation")
 
         spd_cell = spd_table.add_row().cells
         spd_cell[0].text = str(stvor_num)
         spd_cell[1].text = str(stvor.title)
-        spd_cell[2].text = f"{stvor.ele_min:.2f}"
+        spd_cell[2].text = display(stvor.ele_min, "elevation")
 
-        water_elevations = ", ".join(f"{level:.2f}" for level in stvor.surveyed_water_elevations)
+        water_elevations = ", ".join(display(level, "elevation") for level in stvor.surveyed_water_elevations)
         lev_cell[3].text = spd_cell[3].text = water_elevations or "-"
 
         for column, label in enumerate(probabilities, len(base_headings)):
             if label in results:
                 level, speed = results[label]
-                lev_cell[column].text = f"{level:.2f}"
-                spd_cell[column].text = f"{speed:.2f}"
+                lev_cell[column].text = display(level, "elevation")
+                spd_cell[column].text = display(speed, "speed")
             else:
                 lev_cell[column].text = spd_cell[column].text = "—"
 
@@ -122,13 +123,9 @@ def insert_summary_QV_tables(stvors: list, out_filename: str) -> None:
         for i in range(stvor.sectors_result.index.max() + 1):
             ruvv_cell[0].text = f"{ruvv_n}"
             ruvv_cell[4].text = f"{stvor.sectors_result.loc[i]['name']}"
-            ruvv_cell[5].text = f"{stvor.sectors_result.loc[i]['slope']:.2f}".replace("nan", "-")
-            ruvv_cell[6].text = f"{stvor.sectors_result.loc[i]['roughness']:.3f}".replace("nan", "-")
-            ruvv_cell[7].text = f"{stvor.sectors_result.loc[i]['consumption']:.2f}".replace("nan", "-")
-            ruvv_cell[8].text = f"{stvor.sectors_result.loc[i]['depth']:.2f}".replace("nan", "-")
-            ruvv_cell[9].text = f"{stvor.sectors_result.loc[i]['speed']:.2f}".replace("nan", "-")
-            ruvv_cell[10].text = f"{stvor.sectors_result.loc[i]['width']:.2f}".replace("nan", "-")
-            ruvv_cell[11].text = f"{stvor.sectors_result.loc[i]['area']:.2f}".replace("nan", "-")
+            for column, field in enumerate(("slope", "roughness", "consumption", "depth", "speed", "width", "area"), 5):
+                value = stvor.sectors_result.loc[i][field]
+                ruvv_cell[column].text = display(value, COLUMNS[field]).replace("nan", "-")
             ruvv_cell = ruvv_table.add_row().cells
             ruvv_n += 1
 

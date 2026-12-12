@@ -18,8 +18,9 @@ from PIL import Image
 from pathvalidate import sanitize_filename
 from report.core import Report, set_table_font_size
 
+from hydraulic.precision import COLUMNS, display, report_formats, station_label
 from hydraulic import config
-from hydraulic.lib import get_pk, rmdir, text_sanitize
+from hydraulic.lib import rmdir, text_sanitize
 
 
 def _insert_profile_figure(report, profile, title, scour_line):
@@ -148,7 +149,7 @@ def generate_morfostvor_report(morfostvor, out_filename, rewrite=False, *, scour
             "Площадь живого сечения F, м²",
         ),
         col_widths=(1, 6, 6, 6, 6, 6),
-        col_format=("", ":g", ":g", ":.2f", ":.2f", ":.2f"),
+        col_format=("", ":g") + report_formats("flow", "elevation", "speed", "area"),
         rows_idx=True,
     )
     print("успешно!")
@@ -165,7 +166,7 @@ def generate_morfostvor_report(morfostvor, out_filename, rewrite=False, *, scour
     )
 
     topography_table = morfostvor.get_topography_table()
-    topography_table["x"] = topography_table["x"].apply(lambda x: get_pk(x, decimal=True))
+    topography_table["x"] = topography_table["x"].apply(station_label)
     topo_table = report.insert_df_to_table(
         topography_table,
         "Топографические данные створа",
@@ -178,7 +179,7 @@ def generate_morfostvor_report(morfostvor, out_filename, rewrite=False, *, scour
             "Уклон I, ‰",
         ),
         col_widths=(1, 3, 3, 5, 5, 5),
-        col_format=("", "", ":.2f", "", ":.3f", ":.2f"),
+        col_format=("", "") + report_formats("elevation") + ("",) + report_formats("roughness", "slope"),
         rows_idx=True,
     )
 
@@ -199,7 +200,7 @@ def generate_morfostvor_report(morfostvor, out_filename, rewrite=False, *, scour
                 sector.end_point + 1,
                 3 + 1,
                 3 + 1,
-                f"{sector.roughness:.3f}",
+                display(sector.roughness, "roughness"),
             )
             report.merge_table_cells(
                 topo_table,
@@ -207,7 +208,7 @@ def generate_morfostvor_report(morfostvor, out_filename, rewrite=False, *, scour
                 sector.end_point + 1,
                 4 + 1,
                 4 + 1,
-                f"{sector.slope:.2f}",
+                display(sector.slope, "slope"),
             )
         else:
             report.merge_table_cells(topo_table, sector.start_point + 1, sector.end_point, 2 + 1, 2 + 1, sector.name)
@@ -217,7 +218,7 @@ def generate_morfostvor_report(morfostvor, out_filename, rewrite=False, *, scour
                 sector.end_point,
                 3 + 1,
                 3 + 1,
-                f"{sector.roughness:.3f}",
+                display(sector.roughness, "roughness"),
             )
             report.merge_table_cells(
                 topo_table,
@@ -225,7 +226,7 @@ def generate_morfostvor_report(morfostvor, out_filename, rewrite=False, *, scour
                 sector.end_point,
                 4 + 1,
                 4 + 1,
-                f"{sector.slope:.2f}",
+                display(sector.slope, "slope"),
             )
 
     sectors_table = report.insert_df_to_table(
@@ -243,7 +244,7 @@ def generate_morfostvor_report(morfostvor, out_filename, rewrite=False, *, scour
             "F при РУВВ, м²",
         ),
         col_widths=(1.3, 4, 4, 4, 4, 4, 4, 4, 4),
-        col_format=(":d", "", ":g", ":.3f", ":.2f", ":.2f", ":.2f", ":.2f", ":.2f"),
+        col_format=(":d", "") + report_formats("slope", "roughness", "flow", "depth", "speed", "width", "area"),
         footer_text=(f"Примечание: Расчетный уровень высоких вод (РУВВ) принят по расходу {prob_text}."),
     )
     print("успешно!")
@@ -252,14 +253,13 @@ def generate_morfostvor_report(morfostvor, out_filename, rewrite=False, *, scour
     print("    — Записываем таблицу кривой расхода воды ... ", end="")
 
     table = morfostvor.hydraulic_table.reset_index(0).loc["Сумма"].reset_index(drop=True)
-    table_round = table.round(3)  # Округляем
 
     # В отчёт попадают только расчётные значения; сглаженные данные используются при отрисовке графиков.
     table_columns = ["УВ", "F", "B", "W", "Hср", "Hмакс", "R", "V", "Q", "Shezi"]
     flow_headers = ("Расход Q, м³/сек",)
-    table_round = table_round[table_columns]
+    table_round = table[table_columns]
     table_widths = (1,) + (4.5,) * len(table_columns)
-    table_formats = ("", ":.2f") + (":.3f",) * (len(table_columns) - 1)
+    table_formats = ("",) + report_formats(*(COLUMNS[key] for key in table_columns))
 
     if config.DOC_TABLE_SHORT:
         # Количество строк в таблице

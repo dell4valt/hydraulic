@@ -8,6 +8,7 @@ import pandas as pd
 import streamlit as st
 from pathvalidate import sanitize_filename
 
+from hydraulic.precision import fmt, spec
 from hydraulic import config
 from hydraulic.deformation_profile import profile_scour
 from hydraulic.longitudinal import station_distance, water_surface_slopes
@@ -87,9 +88,11 @@ def render_chart(table, levels, axis):
     x = alt.X(field=axis, type="quantitative", scale=alt.Scale(zero=False))
     if axis == ORDER:
         x = x.axis(values=table[ORDER].tolist(), format="d")
+    else:
+        x = x.axis(format=spec("station"))
     chart = alt.Chart(data).mark_line(point=True).encode(
         x=x,
-        y=alt.Y(field="Отметка, м", type="quantitative", scale=alt.Scale(zero=False)),
+        y=alt.Y(field="Отметка, м", type="quantitative", scale=alt.Scale(zero=False)).axis(format=spec("elevation")),
         color=alt.Color(
             field="Уровень", type="nominal", sort=levels,
             scale=alt.Scale(domain=levels, range=longitudinal_level_colors(levels)),
@@ -98,10 +101,10 @@ def render_chart(table, levels, axis):
         order=alt.Order(field=axis, type="quantitative"),
         tooltip=[
             alt.Tooltip(field=TITLE, type="nominal"),
-            alt.Tooltip(field=axis, type="quantitative"),
+            alt.Tooltip(field=axis, type="quantitative", format="d" if axis == ORDER else spec("station")),
             alt.Tooltip(field="Уровень", type="nominal"),
-            alt.Tooltip(field="Отметка, м", type="quantitative", format=".2f"),
-            alt.Tooltip(field=WATER_SLOPE, type="quantitative", format=".3f"),
+            alt.Tooltip(field="Отметка, м", type="quantitative", format=spec("elevation")),
+            alt.Tooltip(field=WATER_SLOPE, type="quantitative", format=spec("slope")),
         ],
     ).properties(height=420)
     st.altair_chart(chart, width="stretch")
@@ -315,15 +318,15 @@ st.data_editor(
     key=editor_key, on_change=save_longitudinal_inputs, args=(editor_key, displayed_profiles),
     column_config={
         DISTANCE: st.column_config.NumberColumn(
-            "Расстояние, м", min_value=0.0, format="%.3f",
+            "Расстояние, м", min_value=0.0, format=fmt("station"),
             help="Считывается из названия створа. Чтобы вернуть распознанное значение, очистите ячейку.",
         ),
         WATER_SLOPE: st.column_config.NumberColumn(
-            WATER_SLOPE, format="%.3f",
+            WATER_SLOPE, format=fmt("slope"),
             help="Внутри профиля уклон считается между предыдущим и следующим створами, на краях — по ближайшей паре. "
                  "Очистите ручное значение, чтобы вернуть автоматический уклон.",
         ),
-        **{level: st.column_config.NumberColumn(f"{level}, м", format="%.2f") for level in levels},
+        **{level: st.column_config.NumberColumn(f"{level}, м", format=fmt("elevation")) for level in levels},
     },
 )
 

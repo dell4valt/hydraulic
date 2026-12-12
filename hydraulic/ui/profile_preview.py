@@ -6,6 +6,7 @@ import streamlit as st
 from matplotlib.colors import to_hex
 
 from hydraulic import config
+from hydraulic.precision import display, spec
 from hydraulic.profile_validation import is_number
 from hydraulic.ui.profile_chart_view import keep_profile_chart_visible
 from hydraulic.ui.profile_point_click import click_anchors
@@ -13,11 +14,11 @@ from hydraulic.ui.profile_situation import situation_layers
 
 
 def _sector_details(width, roughness, slope):
-    parts = [f"{width:.1f} м"]
+    parts = [f"{display(width, 'width')} м"]
     if is_number(roughness):
-        parts.append(f"n = {roughness:.10g}")
+        parts.append(f"n = {display(roughness, 'roughness')}")
     if is_number(slope):
-        parts.append(f"i = {slope:.10g} ‰")
+        parts.append(f"i = {display(slope, 'slope')} ‰")
     return " · ".join(parts).replace(".", ",")
 
 
@@ -105,8 +106,8 @@ def render_profile_preview(
         zoom_parameter["value"] = view["initial_zoom"]
     coordinates = [
         {"field": "index", "type": "ordinal", "title": "Точка"},
-        {"field": "x", "type": "quantitative", "title": "Пикетаж, м"},
-        {"field": "y", "type": "quantitative", "title": "Отметка, м"},
+        {"field": "x", "type": "quantitative", "title": "Пикетаж, м", "format": spec("station")},
+        {"field": "y", "type": "quantitative", "title": "Отметка, м", "format": spec("elevation")},
     ]
     layers = [
         {
@@ -131,8 +132,8 @@ def render_profile_preview(
                 "opacity": {"value": 0.06},
                 "tooltip": [
                     sector_label,
-                    {"field": "roughness", "type": "quantitative", "title": "Коэффициент шероховатости n"},
-                    {"field": "slope", "type": "quantitative", "title": "Уклон, ‰"},
+                    {"field": "roughness", "type": "quantitative", "title": "Коэффициент шероховатости n", "format": spec("roughness")},
+                    {"field": "slope", "type": "quantitative", "title": "Уклон, ‰", "format": spec("slope")},
                 ],
             },
         }
@@ -342,9 +343,9 @@ def render_profile_preview(
                 "x2": {"field": "x2"},
                 "tooltip": [
                     {"field": "description", "type": "nominal", "title": "Произвольная линия"},
-                    {"field": "y", "type": "quantitative", "title": "Отметка, м"},
-                    {"field": "x", "type": "quantitative", "title": "Начальный пикетаж, м"},
-                    {"field": "x2", "type": "quantitative", "title": "Конечный пикетаж, м"},
+                    {"field": "y", "type": "quantitative", "title": "Отметка, м", "format": spec("elevation")},
+                    {"field": "x", "type": "quantitative", "title": "Начальный пикетаж, м", "format": spec("station")},
+                    {"field": "x2", "type": "quantitative", "title": "Конечный пикетаж, м", "format": spec("station")},
                 ],
             },
         })
@@ -371,8 +372,8 @@ def render_profile_preview(
             "data": {"name": "scour_line"},
             "mark": {"type": "line", "color": "#c52d32", "strokeWidth": 3, "strokeDash": [7, 5], "clip": True},
             "encoding": {"tooltip": [
-                {"field": "x", "type": "quantitative", "title": "Пикетаж, м", "format": ".3f"},
-                {"field": "y", "type": "quantitative", "title": "Отметка линии размыва, м", "format": ".2f"},
+                {"field": "x", "type": "quantitative", "title": "Пикетаж, м", "format": spec("station")},
+                {"field": "y", "type": "quantitative", "title": "Отметка линии размыва, м", "format": spec("elevation")},
             ]},
         })
     if bank_crests:
@@ -409,7 +410,7 @@ def render_profile_preview(
         ]
         start, end = max(design_spans, key=lambda span: span[1] - span[0])
         interaction_data["design_water_level_label"] = [{
-            "x": (start + end) / 2, "y": design_water_level, "label": f"Уровень 5% · {design_water_level:.2f} м",
+            "x": (start + end) / 2, "y": design_water_level, "label": f"Уровень 5% · {display(design_water_level, 'elevation')} м",
         }]
         layers.extend([
             {
@@ -516,10 +517,10 @@ def render_profile_preview(
             **situation_data, **interaction_data,
         },
         "encoding": {
-            "x": {"field": "x", "type": "quantitative", "title": "Пикетаж, м", "scale": {"zero": False}},
+            "x": {"field": "x", "type": "quantitative", "title": "Пикетаж, м", "axis": {"format": spec("station")}, "scale": {"zero": False}},
             "y": {
                 "field": "y", "type": "quantitative", "title": "Отметка, м",
-                "scale": {"zero": False, "padding": 55}, "stack": None,
+                "axis": {"format": spec("elevation")}, "scale": {"zero": False, "padding": 55}, "stack": None,
             },
             "order": {"field": "index", "type": "quantitative"},
         },

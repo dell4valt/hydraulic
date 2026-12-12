@@ -5,6 +5,7 @@ from math import isfinite
 import pandas as pd
 import streamlit as st
 
+from hydraulic.precision import display, fmt, spec
 from hydraulic.deformation_profile import (
     CREST_FIELDS,
     armor_diameter,
@@ -260,8 +261,8 @@ def render_mountain_method(results, scour_case) -> float | None:
         profile_id, profile_water_level, state["project_profiles"], state.get("longitudinal_state", {}),
     )
     manual_slope = number_parameter(
-        "mountain_slope", "Уклон свободной поверхности, м/м", min_value=0.0, step=0.001, format="%.3f",
-        placeholder=f"{profile_slope:.3f} с продольного профиля" if profile_slope is not None and profile_slope > 0 else "Введите уклон",
+        "mountain_slope", "Уклон свободной поверхности, м/м", min_value=0.0, step=0.001, format=fmt('gradient'),
+        placeholder=f"{profile_slope:{spec('gradient')}} с продольного профиля" if profile_slope is not None and profile_slope > 0 else "Введите уклон",
         help="Ручное значение заменяет уклон с продольного профиля. Очистите поле, чтобы вернуть автоподстановку.",
     )
     slope = manual_slope
@@ -290,7 +291,7 @@ def render_mountain_method(results, scour_case) -> float | None:
         with manual:
             st.markdown("**Ручной ввод**")
             manual_coefficient = number_parameter(
-                "mountain_coefficient", "Коэффициент K", min_value=0.0, step=0.01, format="%.3f",
+                "mountain_coefficient", "Коэффициент K", min_value=0.0, step=0.01, format=fmt('coefficient'),
                 placeholder="Например, 0,38",
                 help="Применяется ко всем расчётным расходам створа.",
             )
@@ -343,11 +344,13 @@ def render_mountain_method(results, scour_case) -> float | None:
     results.caption("Расходы и отметки воды взяты из суммарной кривой Q(H) створа.")
     table = pd.DataFrame(rows.values())
     elevation_columns = {"Уровень, м", "Прогнозная отметка дна, м"}
+    column_kinds = dict.fromkeys(elevation_columns, "elevation")
+    column_kinds.update({"Расход, м³/с": "flow", "K": "coefficient", "H/d отм": "coefficient"})
     results.dataframe(
         table,
         hide_index=True,
         column_config={
-            column: st.column_config.NumberColumn(format="%.2f" if column in elevation_columns else "%.3f")
+            column: st.column_config.NumberColumn(format=fmt(column_kinds.get(column, "depth")))
             for column in table.select_dtypes(include="number").columns
         },
     )
@@ -360,7 +363,7 @@ def render_mountain_method(results, scour_case) -> float | None:
         format_func=lambda label: rows[label]["Расчётный случай"],
         key=scenario_key, on_change=save_parameter, args=("mountain_scenario", scenario_key),
     )
-    results.metric("Размыв относительно наинизшей отметки дна", f"{rows[selected]['Вертикальный размыв, м']:.3f} м")
+    results.metric("Размыв относительно наинизшей отметки дна", f"{rows[selected]['Вертикальный размыв, м']:{spec('depth')}} м")
     return min(lowest_bed, rows[selected]["Прогнозная отметка дна, м"])
 
 
@@ -418,7 +421,7 @@ def render_profile_alignment(process) -> list:
                 help="1,2 — по совмещённым съёмкам с интервалом более 10 лет. 2 — при интервале менее 10 лет, при расчёте или по аналогу.",
             )
             if speed is not None and years is not None:
-                st.metric("Длина участка для подбора поперечников", f"{reserve * speed * years:.2f} м")
+                st.metric("Длина участка для подбора поперечников", f"{reserve * speed * years:{spec('station')}} м")
 
         axes = parameters.get("alignment_axes", {})
 
@@ -446,8 +449,8 @@ def render_profile_alignment(process) -> list:
                 state[axis_key] = axes.get(item)
             label = profile_label(item)
             override = st.number_input(
-                f"Пикетаж оси, м · {label}", value=None, format="%.3f",
-                placeholder=f"{axis:.3f} по бровкам" if axis is not None else "0.000 по умолчанию",
+                f"Пикетаж оси, м · {label}", value=None, format=fmt('station'),
+                placeholder=f"{axis:{spec('station')}} по бровкам" if axis is not None else f"{display(0, 'station')} по умолчанию",
                 key=axis_key, on_change=save_axis, args=(item, axis_key),
             )
             default_axis = axis if axis is not None else 0.0
@@ -484,7 +487,7 @@ def render_profile_alignment(process) -> list:
             st.warning(str(exc))
             envelope = []
         seasonal = number_parameter(
-            "alignment_seasonal", "Сезонное понижение дна, м", min_value=0.0, format="%.3f",
+            "alignment_seasonal", "Сезонное понижение дна, м", min_value=0.0, format=fmt('depth'),
             help="Введите сезонное понижение по материалам изысканий или расчёта. Поправка равномерно применяется к огибающей. Укажите 0, если понижение отсутствует.",
         )
         forecast = [(x, y - seasonal) for x, y in envelope] if seasonal is not None else []
@@ -495,7 +498,7 @@ def render_profile_alignment(process) -> list:
         tooltip = [
             {"field": "profile", "type": "nominal", "title": "Поперечник"},
             {"field": "label", "type": "nominal", "title": "Обозначение"},
-            {"field": "y", "type": "quantitative", "title": "Отметка, м", "format": ".2f"},
+            {"field": "y", "type": "quantitative", "title": "Отметка, м", "format": spec('elevation')},
         ]
         line_encoding = {"order": {"field": "order", "type": "quantitative"}}
         profile_layers = []
@@ -554,8 +557,8 @@ def render_profile_alignment(process) -> list:
             {
                 "datasets": {"aligned_waterlines": aligned_waterlines, "aligned_crests": aligned_crests},
                 "encoding": {
-                    "x": {"field": "x", "type": "quantitative", "title": "Расстояние от оси, м", "scale": {"zero": False}},
-                    "y": {"field": "y", "type": "quantitative", "title": "Отметка, м", "scale": {"zero": False}},
+                    "x": {"field": "x", "type": "quantitative", "title": "Расстояние от оси, м", "axis": {"format": spec("station")}, "scale": {"zero": False}},
+                    "y": {"field": "y", "type": "quantitative", "title": "Отметка, м", "axis": {"format": spec("elevation")}, "scale": {"zero": False}},
                     "color": {"field": "profile", "type": "nominal", "title": "Поперечники"},
                 },
                 "layer": [*profile_layers, envelope_layer, *overlays, *handles, anchors],
@@ -608,17 +611,18 @@ def render_reach_minimum(results, surveyed_level, water_level):
         ("reach_depth", "Максимальная глубина на участке, м", "Максимум глубин по выбранным створам с известным урезом."),
     ):
         suggestion = automatic.get(field)
+        kind = "depth" if field == "reach_depth" else "elevation"
         placeholder = (
-            f"{suggestion[0]:.2f} · {profiles[suggestion[1]]['title']}" if suggestion is not None else "Введите значение"
+            f"{suggestion[0]:{spec(kind)}} · {profiles[suggestion[1]]['title']}" if suggestion is not None else "Введите значение"
         )
-        number_parameter(field, label, format="%.2f", placeholder=placeholder, help=help_text + " Очистите ручное значение для автоподстановки.",
+        number_parameter(field, label, format=fmt(kind), placeholder=placeholder, help=help_text + " Очистите ручное значение для автоподстановки.",
                          **({"min_value": 0.0} if field == "reach_depth" else {}))
     number_parameter(
-        "reach_dune_coefficient", "Коэффициент высоты гряд", min_value=0.0, format="%.3f",
+        "reach_dune_coefficient", "Коэффициент высоты гряд", min_value=0.0, format=fmt('coefficient'),
         placeholder="0.130 по умолчанию", help="Задайте коэффициент по принятому обоснованию расчёта. Значение по умолчанию можно заменить.",
     )
     number_parameter(
-        "reach_survey_error", "Погрешность русловых промеров, м", min_value=0.0, format="%.3f",
+        "reach_survey_error", "Погрешность русловых промеров, м", min_value=0.0, format=fmt('depth'),
         placeholder="0.020 по умолчанию", help="Уточните погрешность по материалам русловой съёмки.",
     )
     try:
@@ -632,9 +636,9 @@ def render_reach_minimum(results, surveyed_level, water_level):
     elevation, height, deformation, error = forecast
     results.dataframe(pd.DataFrame({
         "Показатель": ["Высота гряд", "Дополнительная деформация от гряд", "Погрешность промеров", "Отметка ППР"],
-        "Значение, м": [height, deformation, error, elevation],
-    }), hide_index=True, column_config={"Значение, м": st.column_config.NumberColumn(format="%.3f")})
-    results.metric("Отметка ППР", f"{elevation:.2f} м")
+        "Значение, м": [display(v, "depth") for v in (height, deformation, error)] + [display(elevation, "elevation")],
+    }), hide_index=True)
+    results.metric("Отметка ППР", f"{elevation:{spec('elevation')}} м")
     return elevation
 
 
@@ -643,7 +647,7 @@ def render_reach_line(elevation, results):
     left, right = st.columns(2)
     for column, field, side in ((left, "left", "Левая"), (right, "right", "Правая")):
         with column:
-            number_parameter(f"reach_{field}_limit", f"{side} граница горизонтали, м", format="%.3f")
+            number_parameter(f"reach_{field}_limit", f"{side} граница горизонтали, м", format=fmt('station'))
     with st.expander("Отступление берегов и откосы"):
         number_parameter("reach_years", "Срок прогноза, лет", min_value=0.0)
         left, right = st.columns(2)
@@ -660,7 +664,7 @@ def render_reach_line(elevation, results):
         return []
     if forecast.retreats is not None:
         left_retreat, right_retreat = forecast.retreats
-        results.caption(f"Отступление берегов: левый {left_retreat:.2f} м, правый {right_retreat:.2f} м.")
+        results.caption(f"Отступление берегов: левый {left_retreat:{spec('width')}} м, правый {right_retreat:{spec('width')}} м.")
     return forecast.line
 
 
@@ -728,8 +732,8 @@ with inputs_column.container(key="deformation_inputs"):
         survey_override = number_parameter(
             "survey",
             "Отметка уреза воды на дату съёмки, м",
-            placeholder=f"{profile_water_level:.2f} из створа" if profile_water_level is not None else "Введите отметку",
-            format="%.2f",
+            placeholder=f"{profile_water_level:{spec('elevation')}} из створа" if profile_water_level is not None else "Введите отметку",
+            format=fmt('elevation'),
             help="Введите другую отметку для текущего расчёта. Очистите поле, чтобы снова использовать отметку из створа.",
         )
         surveyed_level = survey_override if survey_override is not None else profile_water_level
@@ -753,8 +757,8 @@ with inputs_column.container(key="deformation_inputs"):
         manual_level = number_parameter(
             "five_percent",
             "Отметка воды 5%-ной обеспеченности, м",
-            placeholder=f"{calculated_level:.2f} из расчёта" if calculated_level is not None else "Введите отметку",
-            format="%.2f",
+            placeholder=f"{calculated_level:{spec('elevation')}} из расчёта" if calculated_level is not None else "Введите отметку",
+            format=fmt('elevation'),
         )
         if manual_level is None and auto_level_error:
             st.info(f"Автоматическая отметка 5% недоступна. {auto_level_error}")
@@ -762,8 +766,8 @@ with inputs_column.container(key="deformation_inputs"):
         base = render_reach_minimum(results, surveyed_level, water_level) if reach_method else number_parameter(
             "base",
             "Наинизшая отметка глубинного размыва до учёта гряд, м",
-            format="%.2f",
-            placeholder=f"{aligned_minimum:.2f} из совмещения" if aligned_minimum is not None else "Введите отметку",
+            format=fmt('elevation'),
+            placeholder=f"{aligned_minimum:{spec('elevation')}} из совмещения" if aligned_minimum is not None else "Введите отметку",
             help="Ручная отметка заменяет минимум огибающей с сезонной поправкой.",
         )
         if use_scheme and base is None:
@@ -776,12 +780,12 @@ with inputs_column.container(key="deformation_inputs"):
                 st.warning("На расчётной вертикали отметка дна должна быть не выше уровня съёмки, а уровень съёмки — не выше уровня 5%-ной обеспеченности.")
             else:
                 results.latex(r"\Delta_{\mathrm{г}} = 0{,}1 \cdot 1{,}3 \cdot (H_{5\%} - H)")
-                results.caption(f"Глубина при съёмке {surveyed_level - bed:.3f} м · при уровне 5% {water_level - bed:.3f} м")
+                results.caption(f"Глубина при съёмке {surveyed_level - bed:{spec('depth')}} м · при уровне 5% {water_level - bed:{spec('depth')}} м")
                 deformation = dune_deformation(bed, surveyed_level, water_level)
-                results.metric("Дополнительная деформация дна", f"{deformation:.3f} м")
+                results.metric("Дополнительная деформация дна", f"{deformation:{spec('depth')}} м")
                 if base is not None and isfinite(base) and base <= lowest_bed:
                     adjusted = base - deformation
-                    results.metric("Наинизшая отметка размыва с учётом гряд", f"{adjusted:.2f} м")
+                    results.metric("Наинизшая отметка размыва с учётом гряд", f"{adjusted:{spec('elevation')}} м")
 
 with scour_parameters:
     scour_line = []
@@ -849,18 +853,18 @@ with scour_parameters:
             ):
                 with column:
                     retreats.append(number_parameter(
-                        field, f"Расчётное отступление {side} берега, м", min_value=0.0, step=0.1,
+                        field, f"Расчётное отступление {side} берега, м", min_value=0.0, step=0.1, format=fmt("width"),
                         help="Введите 0, если отступление этого берега отсутствует.",
                     ))
         if width_retreat:
             maximum_width = number_parameter(
                 "maximum_width", "Максимальная ширина между бровками на участке совмещения, м",
-                min_value=0.001, step=1.0, format="%.3f",
+                min_value=0.001, step=1.0, format=fmt('width'),
             )
             retreats = [None, None]
             if all(crest is not None for crest in crests.values()):
                 section_width = points[crests["Правая"]]["x"] - points[crests["Левая"]]["x"]
-                st.caption(f"Ширина между бровками в створе: {section_width:.3f} м")
+                st.caption(f"Ширина между бровками в створе: {section_width:{spec('width')}} м")
                 if maximum_width is not None:
                     try:
                         retreat = retreat_from_widths(maximum_width, section_width)
@@ -868,7 +872,7 @@ with scour_parameters:
                         st.warning(str(exc))
                     else:
                         retreats = [retreat, retreat]
-                        results.metric("Отступление каждой бровки по формуле (26)", f"{retreat:.3f} м")
+                        results.metric("Отступление каждой бровки по формуле (26)", f"{retreat:{spec('width')}} м")
         include_dunes = False
         if not mountain_method:
             dunes_key = f"{key}_include_dunes"
@@ -921,11 +925,11 @@ with chart:
                 )
         captions = []
         if vertical_method == "vsn":
-            captions.append(f"Расчётная вертикаль — точка {index + 1}, пикетаж {x:g} м, отметка дна {bed:.2f} м")
+            captions.append(f"Расчётная вертикаль — точка {index + 1}, пикетаж {x:{spec('station')}} м, отметка дна {bed:{spec('elevation')}} м")
         for bank, crest in crests.items() if use_scheme or reach_method else ():
             if crest is not None:
                 origin = "выбрана вручную" if saved_point(source["points"], parameters.get(crest_fields[bank])) is not None else "из створа"
-                captions.append(f"{bank} бровка — точка {crest + 1}, пикетаж {points[crest]['x']:g} м ({origin})")
+                captions.append(f"{bank} бровка — точка {crest + 1}, пикетаж {points[crest]['x']:{spec('station')}} м ({origin})")
         if captions:
             st.caption(" · ".join(captions))
         if point_mode == "vertical":
@@ -951,8 +955,8 @@ if scour_line:
             pd.DataFrame(scour_line, columns=["Пикетаж, м", "Отметка, м"]),
             hide_index=True,
             column_config={
-                "Пикетаж, м": st.column_config.NumberColumn(format="%.3f"),
-                "Отметка, м": st.column_config.NumberColumn(format="%.2f"),
+                "Пикетаж, м": st.column_config.NumberColumn(format=fmt('station')),
+                "Отметка, м": st.column_config.NumberColumn(format=fmt('elevation')),
             },
         )
 

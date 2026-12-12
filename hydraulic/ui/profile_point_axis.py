@@ -58,7 +58,7 @@ POINT_DRAG_JS = """
     overlay.hidden = false;
     showMarker({clientX: screenX(x), clientY: screenY(y), target: drag.target}, {x, y});
     if (drag.group.size > 1) {
-      coordinates.textContent = "ΔX: " + dx.toFixed(3) + " м\\nΔY: " + dy.toFixed(3) + " м";
+      coordinates.textContent = "ΔX: " + dx.toFixed(data.decimals.station) + " м\\nΔY: " + dy.toFixed(data.decimals.elevation) + " м";
     }
   }
 

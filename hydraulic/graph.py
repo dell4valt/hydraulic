@@ -15,15 +15,16 @@ from matplotlib.font_manager import FontProperties
 from matplotlib.patches import Rectangle
 from matplotlib.textpath import TextToPath
 
+from hydraulic.precision import COLUMNS, display, fmt, spec, station_label
 # from hydraulic.profile import Morfostvor
 import hydraulic.config as config
-from hydraulic.lib import closest_upper_multiple, get_pk, get_water_sections, text_sanitize
+from hydraulic.lib import closest_upper_multiple, get_water_sections, text_sanitize
 from hydraulic.models import WaterSection
 
 
 LEGACY_EROSION_LIMIT = "legacy_erosion_limit"
 PROFILE_POINT_GUIDE = "profile_point_guide"
-EROSION_ELEVATION_TEXT = r"$H_{{\mathrm{{ППР}}}} = {h:.2f}$"
+EROSION_ELEVATION_TEXT = r"$H_{{\mathrm{{ППР}}}} = {h}$"
 EROSION_LIMIT_TEXT = "▼" + EROSION_ELEVATION_TEXT
 
 
@@ -127,10 +128,7 @@ class Graph:
         )
         ax.yaxis.set_label_coords(-0.065, 0.5)
 
-        # Устанавливает параметры вывода значений осей
-        ax.yaxis.set_major_formatter(matplotlib.ticker.FormatStrFormatter("%.10g"))
-
-        # Настройка параметров отображение сетки
+        # Настройка параметров отображения сетки
         ax.grid(
             which="major",
             color=config.COLOR["ax_grid"],
@@ -197,7 +195,7 @@ class GraphCurve(Graph):
                         water_level_text = ax.text(
                             0.002,
                             row[y],
-                            f"$P_{{{row['P']:.2g}\\%}} = {row[y]:.2f}$",
+                            f"$P_{{{row['P']:.2g}\\%}} = {row[y]:{spec(COLUMNS.get(y, 'elevation'))}}$",
                             color=config.COLOR["water_level_text"],
                             fontsize=config.FONT_SIZE["water_level"],
                             weight="bold",
@@ -216,7 +214,7 @@ class GraphCurve(Graph):
                         water_level_text = ax.text(
                             0.002,
                             row[y],
-                            f"${row['P']} = {row[y]:.2f}$",
+                            f"${row['P']} = {row[y]:{spec(COLUMNS.get(y, 'elevation'))}}$",
                             color=config.COLOR["water_level_text"],
                             fontsize=config.FONT_SIZE["water_level"],
                             weight="bold",
@@ -253,6 +251,8 @@ class GraphCurve(Graph):
             y (str, optional): Значения по оси y. Defaults to 'УВ'.
         """
 
+        ax.xaxis.set_major_formatter(matplotlib.ticker.FormatStrFormatter(fmt(COLUMNS[x])))
+        ax.yaxis.set_major_formatter(matplotlib.ticker.FormatStrFormatter(fmt(COLUMNS[y])))
         df = morfostvor.hydraulic_table
         df = df.reset_index(level=0)  # Переводим индекс уровня воды в столбец
 
@@ -376,6 +376,7 @@ class GraphQWVH(GraphCurve):
     def _draw_graph(self, ax, df, x, color, label, offset):
         """Отрисовка одного графика графика."""
         self.style_axis(ax, offset, label, color)
+        ax.xaxis.set_major_formatter(matplotlib.ticker.FormatStrFormatter(fmt(COLUMNS[x])))
 
         # Подписи линий
         main_label = f"{x}_{{общ.}}"
@@ -457,7 +458,7 @@ class GraphQWVH(GraphCurve):
         ax.set_yticks(new_yticks)
 
         # Скрываем все значения на оси y, которые меньше оси x
-        ax.set_yticklabels([f"{y_tick:.2f}" if y_tick >= min_value else "" for y_tick in new_yticks])
+        ax.set_yticklabels([f"{y_tick:{spec('elevation')}}" if y_tick >= min_value else "" for y_tick in new_yticks])
 
         # Включаем основные засечки
         ax.minorticks_on()
@@ -544,7 +545,7 @@ class GraphQWVH(GraphCurve):
                 water_level_text = ax.text(
                     x,
                     y,
-                    f"$P_{{{row['P']:.2g}\\%}}={row[y_col]:.2f}$",
+                    f"$P_{{{row['P']:.2g}\\%}}={row[y_col]:{spec(COLUMNS.get(y_col, 'elevation'))}}$",
                     color="gray",
                     fontsize=9,
                     weight="black",
@@ -563,7 +564,7 @@ class GraphQWVH(GraphCurve):
                 water_level_text = ax.text(
                     x,
                     y,
-                    f"${row['P']} = {row[y_col]:.2f}$",
+                    f"${row['P']} = {row[y_col]:{spec(COLUMNS.get(y_col, 'elevation'))}}$",
                     color="gray",
                     fontsize=9,
                     weight="black",
@@ -607,7 +608,7 @@ class GraphQWVH(GraphCurve):
                 water_level_text = ax.text(
                     x + step_x / 25,
                     y + step_y / 5,
-                    f"$P_{{{row['P']:.2g}\\%}}={row[x_col]:.2f}$",
+                    f"$P_{{{row['P']:.2g}\\%}}={row[x_col]:{spec(COLUMNS.get(x_col, 'elevation'))}}$",
                     color=color,
                     fontsize=9,
                     weight="black",
@@ -628,7 +629,7 @@ class GraphQWVH(GraphCurve):
                 water_level_text = ax.text(
                     x + step_x / 25,
                     y + step_y / 8,
-                    f"${row['P']} = {row[x_col]:.2f}$",
+                    f"${row['P']} = {row[x_col]:{spec(COLUMNS.get(x_col, 'elevation'))}}$",
                     color=color,
                     fontsize=9,
                     weight="black",
@@ -711,7 +712,6 @@ class GraphQWVH(GraphCurve):
 
         ax.tick_params(which="minor", width=1.5, length=3)
         ax.xaxis.set_tick_params(labelcolor=color)
-        ax.yaxis.set_major_formatter(matplotlib.ticker.FormatStrFormatter("%.10g"))
         ax.set_xlabel(
             x_label,
             color=color,
@@ -748,6 +748,8 @@ class GraphQHV(GraphCurve):
             yy (str, optional): Вторые значения по оси y. Defaults to 'V'.
         """
 
+        ax.xaxis.set_major_formatter(matplotlib.ticker.FormatStrFormatter(fmt(COLUMNS[x])))
+        ax.yaxis.set_major_formatter(matplotlib.ticker.FormatStrFormatter(fmt(COLUMNS[y])))
         df = morfostvor.hydraulic_table
         df = df.reset_index(level=0)  # Переводим индекс уровня воды в столбец
 
@@ -872,7 +874,7 @@ class GraphQHV(GraphCurve):
         ax_secondary.yaxis.set_label_coords(1.05, 0.5)
 
         # Устанавливает параметры вывода значений осей
-        ax_secondary.yaxis.set_major_formatter(matplotlib.ticker.FormatStrFormatter("%.10g"))
+        ax_secondary.yaxis.set_major_formatter(matplotlib.ticker.FormatStrFormatter(fmt("speed")))
 
         # Устанавливаем отступы в графиках
         ax_secondary.margins(0.025)
@@ -988,7 +990,7 @@ def style_profile_axes(axis, title):
         fontsize=config.FONT_SIZE["ax_label"], fontstyle="italic", rotation="horizontal",
     )
     axis.yaxis.set_label_coords(-0.03, 1.03)
-    axis.yaxis.set_major_formatter(matplotlib.ticker.FormatStrFormatter("%.10g"))
+    axis.yaxis.set_major_formatter(matplotlib.ticker.FormatStrFormatter(fmt("elevation")))
     for which, color in (("major", "ax_grid"), ("minor", "ax_grid_sub")):
         axis.grid(which=which, color=config.COLOR[color], linestyle=":", linewidth=1, alpha=0.9, zorder=0)
     axis.set_axisbelow(True)
@@ -1084,7 +1086,7 @@ class GraphProfile(Graph):
                 verticalalignment="center",
             )
 
-        def __draw_sectors(morfostvor, parameter, y_mid, y_bot, y_top, float_precision=2):
+        def __draw_sectors(morfostvor, parameter, y_mid, y_bot, y_top):
             i = 0
             # Цикл по участкам
             for sector in morfostvor.sectors:
@@ -1100,7 +1102,7 @@ class GraphProfile(Graph):
                     self.ax_bottom.text(
                         x_mid,
                         y_mid,
-                        f"{value:.{float_precision}f}",
+                        display(value, COLUMNS[parameter]),
                         color=config.COLOR["bottom_text"],
                         fontsize=config.FONT_SIZE["bottom_main"],
                         verticalalignment="center",
@@ -1202,7 +1204,7 @@ class GraphProfile(Graph):
                 self.ax_bottom.text(
                     x,
                     y_mid,
-                    f"{y:.2f}",
+                    f"{y:{spec('elevation')}}",
                     color=config.COLOR["bottom_text"],
                     fontsize=config.FONT_SIZE["bottom_small"],
                     verticalalignment="center",
@@ -1271,7 +1273,7 @@ class GraphProfile(Graph):
                     self.ax_bottom.text(
                         (x + x1_) / 2,
                         y_mid,
-                        f"{round(x1_ - x):d}",
+                        f"{display(x1_ - x, 'station')}",
                         color=config.COLOR["bottom_text"],
                         fontsize=config.FONT_SIZE["bottom_main"],
                         verticalalignment="center",
@@ -1293,7 +1295,7 @@ class GraphProfile(Graph):
             label = "Коэфф. n"
             __draw_borders(x1, x2, y_top, y_bot)
             __draw_label(x2, y_mid, label)
-            __draw_sectors(self.morfostvor, "roughness", y_mid, y_bot, y_top, float_precision=3)
+            __draw_sectors(self.morfostvor, "roughness", y_mid, y_bot, y_top)
             self.footers_num += 1
 
         def draw_depth():
@@ -1507,7 +1509,7 @@ class GraphProfile(Graph):
                 self.ax_top.text(
                     cent_x,
                     p1,
-                    f"{round(sector.length):d} м",
+                    f"{display(sector.length, 'width')} м",
                     color=config.COLOR["sector_text"],
                     verticalalignment="center",
                     horizontalalignment="center",
@@ -1579,7 +1581,7 @@ class GraphProfile(Graph):
     def set_style(self):
         self.ax.set_ylim(self._y_lim)
         style_profile_axes(self.ax, self.morfostvor.title)
-        self.ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda x, pos: get_pk(x)))
+        self.ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda x, pos: station_label(x)))
 
         self.ax_bottom.spines["top"].set_visible(False)
         for side in ("left", "right", "bottom"):
@@ -1619,7 +1621,7 @@ class GraphProfile(Graph):
 
     def _draw_erosion_artists(self, x, y, label_x, h, text, *, gid=None):
         label = self.ax.text(
-            label_x, h, text.format(h=h), ha="center", va="bottom",
+            label_x, h, text.format(h=display(h, "elevation")) if text == EROSION_LIMIT_TEXT else text.format(h=h), ha="center", va="bottom",
             color=config.COLOR["erosion_limit_text"], fontsize=config.FONT_SIZE["erosion_limit"],
             weight="bold", zorder=20, gid=gid,
         )
@@ -1729,7 +1731,7 @@ class GraphProfile(Graph):
         top_limit_text = self.ax.text(
             cent_x,
             h + (y_step * 0.2),
-            f"{self.morfostvor.top_limit_description if text is None else text}\nH = {h:.2f}",
+            f"{self.morfostvor.top_limit_description if text is None else text}\nH = {h:{spec('elevation')}}",
             color=config.COLOR["top_limit_text"],
             fontsize=config.FONT_SIZE["top_limit"],
             weight="bold",
@@ -1809,7 +1811,7 @@ class GraphProfile(Graph):
             prefix = f"P_{{{name:2g}\\%}}"
         except ValueError:
             prefix = str(name)
-        return f"${prefix} = {level:.2f}$"
+        return f"${prefix} = {level:{spec('elevation')}}$"
 
     def draw_levels_on_profile(self, levels):
         """
@@ -1866,15 +1868,15 @@ class GraphProfile(Graph):
                 try:
                     if self.morfostvor.levels_result["H"][self.morfostvor.design_water_level_index] == water_level:
                         label.append(
-                            f"$\\mathbf{{ P_{{ {row['P']:2g}\\% }} = {water_level:.2f}\\ м\\ {config.ALTITUDE_SYSTEM} }}$\n"
+                            f"$\\mathbf{{ P_{{ {row['P']:2g}\\% }} = {water_level:{spec('elevation')}}\\ м\\ {config.ALTITUDE_SYSTEM} }}$\n"
                         )
                     else:
-                        label.append(f"$P_{{{row['P']:2g}\\%}} = {water_level:.2f}$ м {config.ALTITUDE_SYSTEM}\n")
+                        label.append(f"$P_{{{row['P']:2g}\\%}} = {water_level:{spec('elevation')}}$ м {config.ALTITUDE_SYSTEM}\n")
                 except ValueError:
                     if self.morfostvor.levels_result["H"][self.morfostvor.design_water_level_index] == water_level:
-                        label.append(f"$\\mathbf{{ {row['P']} = {water_level:.2f}\\ м\\ {config.ALTITUDE_SYSTEM} }}$\n")
+                        label.append(f"$\\mathbf{{ {row['P']} = {water_level:{spec('elevation')}}\\ м\\ {config.ALTITUDE_SYSTEM} }}$\n")
                     else:
-                        label.append(f"${row['P']} = {water_level:.2f}$ м {config.ALTITUDE_SYSTEM}\n")
+                        label.append(f"${row['P']} = {water_level:{spec('elevation')}}$ м {config.ALTITUDE_SYSTEM}\n")
 
         surveyed_levels = self.morfostvor.surveyed_water_elevations
         situation_lines = self.morfostvor.situation_waterlines
@@ -1907,7 +1909,7 @@ class GraphProfile(Graph):
             if label:
                 label.append("\n")
             for name, level in zip(surveyed_names, surveyed_levels):
-                label.append(f"${name} = {level:.2f}$ м {config.ALTITUDE_SYSTEM}\n")
+                label.append(f"${name} = {level:{spec('elevation')}}$ м {config.ALTITUDE_SYSTEM}\n")
 
             if self.morfostvor.date:
                 label.append(f"({self.morfostvor.date})\n")
@@ -1929,12 +1931,12 @@ class GraphProfile(Graph):
 
         prob_el = self.morfostvor.levels_result.iloc[self.morfostvor.design_water_level_index]["H"]
 
-        label.append(f"\nРУВВ = {prob_el:.2f} м {config.ALTITUDE_SYSTEM}")
+        label.append(f"\nРУВВ = {prob_el:{spec('elevation')}} м {config.ALTITUDE_SYSTEM}")
         try:
             label.append(f"\n(принят по {prob_text})")
         except ValueError:
             label.append(
-                f"${self.morfostvor.probability[self.morfostvor.design_water_level_index][0]} = {water_level:.2f}$ м {config.ALTITUDE_SYSTEM}\n"
+                f"${self.morfostvor.probability[self.morfostvor.design_water_level_index][0]} = {water_level:{spec('elevation')}}$ м {config.ALTITUDE_SYSTEM}\n"
             )
 
         erosion_elevation = self.scour_elevation
@@ -1943,7 +1945,7 @@ class GraphProfile(Graph):
             if legacy and not isinstance(legacy, str):
                 erosion_elevation = legacy
         if erosion_elevation is not None:
-            elevation_label = EROSION_ELEVATION_TEXT.format(h=erosion_elevation)
+            elevation_label = EROSION_ELEVATION_TEXT.format(h=display(erosion_elevation, "elevation"))
             label.append(f"\n\n{elevation_label} м {config.ALTITUDE_SYSTEM}")
 
         if references:

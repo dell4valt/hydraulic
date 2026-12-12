@@ -9,6 +9,7 @@ from math import isfinite
 import pandas as pd
 import streamlit as st
 
+from hydraulic.precision import COLUMNS, display, fmt
 from hydraulic.longitudinal import station_distance, water_surface_slopes
 from hydraulic.models import SituationSector
 from hydraulic.profile_data import make_morfostvor, validate_profile_data
@@ -206,7 +207,9 @@ def _edit_rows(key, rows, columns, *, show_index=False):
     })
     config = {}
     for name, (label, dtype) in columns.items():
-        if dtype == "Int64":
+        if dtype == "Float64" and name in COLUMNS:
+            config[name] = st.column_config.NumberColumn(label, format=fmt(COLUMNS[name]))
+        elif dtype == "Int64":
             config[name] = st.column_config.NumberColumn(label, step=1)
         else:
             config[name] = label
@@ -305,7 +308,7 @@ def _line_fields(fields, line, key, *, disabled=False):
                          ("end_x", "Конечный пикетаж, м")):
         updated[field] = fields.number_input(
             label, value=float(line[field]) if is_number(line.get(field)) else None, key=f"{key}_{field}",
-            format="%.10g", width=_CHART_NUMBER_WIDTH, disabled=disabled,
+            format=fmt(COLUMNS[field]), width=_CHART_NUMBER_WIDTH, disabled=disabled,
         )
     return updated
 
@@ -359,7 +362,7 @@ def _edit_top_limits(preview, points, top_limits, limits_key, view_key, toolbar,
             "Произвольная линия", range(len(top_limits)), index=None,
             placeholder="Выберите линию" if top_limits else "Нет линий",
             format_func=lambda i: f"{i + 1}. {top_limits[i]['description'] or 'Без описания'}"
-                                  f" · {top_limits[i]['elevation']} м",
+                                  f" · {display(top_limits[i]['elevation'], 'elevation') if is_number(top_limits[i]['elevation']) else '—'} м",
             key=selection, width=300, disabled=not top_limits,
         )
         active = is_index(selected, len(top_limits))
@@ -493,7 +496,7 @@ def _edit_situation_on_chart(
         selected = actions.selectbox(
             "Выбранная бровка", sorted(existing), index=None, key=selection, width=_CHART_TEXT_WIDTH,
             placeholder="Выберите бровку" if existing else "Нет бровок", disabled=not existing,
-            format_func=lambda i: f'{borders[existing[i]]["type"].capitalize()} · {points[i]["x"]} м',
+            format_func=lambda i: f'{borders[existing[i]]["type"].capitalize()} · {display(points[i]["x"], "station")} м',
         )
         if selected in existing:
             show_selection(f"Бровка в точке № {selected}")
@@ -595,13 +598,14 @@ def _point_coordinates(panel, points, selected, key):
     point = points[selected[0]] if single and selected else {"x": 0, "y": 0}
     with panel.form(f"{key}_coordinates", border=False):
         fields = st.container(horizontal=True, vertical_alignment="bottom", gap="xsmall")
-        values = [
-            _number_or_text(fields.text_input(
-                label, str(point[axis]).replace(".", ",") if selected else "",
+        values = []
+        for axis, label in zip(("x", "y"), labels):
+            initial = display(point[axis], COLUMNS[axis]).replace(".", ",") if selected else ""
+            text = fields.text_input(
+                label, initial,
                 key=f"{key}_{axis}", width=_CHART_NUMBER_WIDTH, disabled=not selected,
-            ).strip())
-            for axis, label in zip(("x", "y"), labels)
-        ]
+            ).strip()
+            values.append(point[axis] if text == initial else _number_or_text(text))
         if not fields.form_submit_button(
             "Задать координаты" if single else "Сместить точки",
             icon=":material/check:", type="primary", disabled=not selected,
@@ -816,7 +820,7 @@ def _edit_sector_on_chart(preview, points, sectors, borders, valid_points, key, 
     roughness_field = fields.container(key="sector_roughness_field", width=_CHART_NUMBER_WIDTH, gap=None)
     current["roughness"] = roughness_field.number_input(
         "n", value=float(sector["roughness"]), step=0.01, help="Коэффициент шероховатости",
-        format="%.10g", key=f"{field_key}_roughness",
+        format=fmt("roughness"), key=f"{field_key}_roughness",
     )
     with roughness_field.popover(
         "Подобрать коэффициент шероховатости n по таблице", icon=":material/table_view:",
@@ -844,7 +848,7 @@ def _edit_sector_on_chart(preview, points, sectors, borders, valid_points, key, 
 
     slope_field = fields.container(key="sector_slope_field", width=_CHART_NUMBER_WIDTH, gap=None)
     current["slope"] = slope_field.number_input(
-        "Уклон, ‰", value=float(sector["slope"]), step=0.1, format="%.10g", key=f"{field_key}_slope",
+        "Уклон, ‰", value=float(sector["slope"]), step=0.1, format=fmt("slope"), key=f"{field_key}_slope",
     )
     longitudinal_slope = _longitudinal_slope_for_sector()
     if slope_field.segmented_control(
@@ -1037,8 +1041,9 @@ def _edit_profile(data: dict, key: str, initial_manual_waterline: bool) -> dict:
                 help="Снимите галочку, чтобы определять урез автоматически по участкам ситуации.",
             )
         with waterline_column:
+            initial_waterline = display(data["waterline"], "elevation") if is_number(data["waterline"]) else str(data["waterline"])
             waterline = st.text_input(
-                "Урез воды вручную, м", str(data["waterline"]), key=f"{key}_waterline",
+                "Урез воды вручную, м", initial_waterline, key=f"{key}_waterline",
                 disabled=not manual_waterline,
             )
 
@@ -1088,7 +1093,7 @@ def _edit_profile(data: dict, key: str, initial_manual_waterline: bool) -> dict:
             erosion_limit = st.number_input(
                 "Отметка границы размыва, м",
                 value=None if data["erosion_limit"] is None else float(data["erosion_limit"]),
-                key=f"{key}_erosion_limit",
+                key=f"{key}_erosion_limit", format=fmt("elevation"),
             )
             limits = _edit_rows(erosion_draft["editor_key"], erosion_draft["rows"], {
                 "x": ("Пикетаж границы размыва, м", "Float64"),
@@ -1098,7 +1103,7 @@ def _edit_profile(data: dict, key: str, initial_manual_waterline: bool) -> dict:
             top_limit = st.number_input(
                 "Отметка верхней границы, м",
                 value=None if data["top_limit"] is None else float(data["top_limit"]),
-                key=f"{key}_top_limit",
+                key=f"{key}_top_limit", format=fmt("elevation"),
             )
             top_description = st.text_input(
                 "Подпись верхней границы", data["top_limit_description"], key=f"{key}_top_limit_description",
@@ -1134,7 +1139,7 @@ def _edit_profile(data: dict, key: str, initial_manual_waterline: bool) -> dict:
         history = {"key": key, "current": deepcopy(current), "undo": [], "redo": [], "revision": 0}
         st.session_state["profile_chart_history"] = history
 
-    manual_water_elevation = _number_or_text(waterline.strip())
+    manual_water_elevation = data["waterline"] if waterline == initial_waterline else _number_or_text(waterline.strip())
     with preview:
         chart_edit = _edit_profile_on_chart(
             points, sectors, situation, borders,
@@ -1188,7 +1193,7 @@ def _edit_profile(data: dict, key: str, initial_manual_waterline: bool) -> dict:
         "title": title,
         "date": survey_date,
         "coords": coords,
-        "waterline": data["waterline"] if waterline == str(data["waterline"]) else manual_water_elevation,
+        "waterline": manual_water_elevation,
         "manual_waterline": manual_waterline,
         "dh": dh,
         "points": [[row["x"], row["y"]] for row in points],
