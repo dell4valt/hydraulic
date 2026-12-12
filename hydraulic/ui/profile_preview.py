@@ -38,7 +38,7 @@ def render_profile_preview(
     points: list[dict], sectors: list[dict], situation: list[dict], borders: list[dict], *,
     key: str, view_key: str, targets=(), select_sector=False, drag_targets: dict[int, list[int]] | None = None,
     select_situation=False, select_multiple=False, drag_below=False,
-    drag_points=False, selected_points=(), insert_points=False, border_targets=(), selected_bank=None, highlight_sectors=False, highlight_situation=False,
+    selected_points=None, insert_points=False, border_targets=(), selected_bank=None, highlight_sectors=False, highlight_situation=False,
     top_limits=(), top_limit_anchor=None, selected_limit=None, manual_water_elevation=None, manual_waterline=None,
     scour_line=(), bank_crests=None, on_point_select=None,
     calculation_vertical=None, design_water_level=None,
@@ -85,8 +85,8 @@ def render_profile_preview(
         # Начальный масштаб фиксируем на время жизни графика, чтобы прокрутка не пересоздавала его.
         view.update(chart_key=key, initial_zoom=view["zoom"], last_selection={}, instance=view["instance"] + 1)
     zoom_parameter = {"name": "profile_zoom", "select": {"type": "interval"}, "bind": "scales"}
-    if drag_targets or drag_points:
-        handle = "profile_point_handle_marks" if drag_points else "sector_boundary_handle_marks"
+    if drag_targets:
+        handle = "sector_boundary_handle_marks"
         zoom_parameter["select"]["translate"] = (
             f"[pointerdown[!event.item || event.item.mark.name !== '{handle}'], "
             "window:pointerup] > window:pointermove!"
@@ -231,97 +231,6 @@ def render_profile_preview(
                 "tooltip": coordinates,
             },
         })
-    point_handles = []
-    if drag_points:
-        point_handles = [
-            {
-                **point,
-                "min_x": points[point["index"] - 1]["x"] if point["index"] > 0 else None,
-                "max_x": points[point["index"] + 1]["x"] if point["index"] + 1 < len(points) else None,
-            }
-            for point in plot_points
-        ]
-        layers.append({
-            "name": "profile_point_handle",
-            "data": {"name": "profile_point_handles"},
-            "mark": {"type": "point", "filled": True, "size": 120, "clip": True, "cursor": "move", "color": "#156da8"},
-            "params": [
-                {
-                    "name": "profile_point_grab",
-                    "select": {
-                        "type": "point", "fields": ["index", "x", "y"], "on": "@profile_point_handle_marks:pointerdown",
-                        "toggle": False, "clear": False,
-                    },
-                },
-                *[
-                    {
-                        "name": f"profile_point_{axis}",
-                        "select": {
-                            "type": "interval", "encodings": [axis], "translate": False, "zoom": False,
-                            "on": "[@profile_point_handle_marks:pointerdown, window:pointerup] > window:pointermove!",
-                            "clear": "window:pointercancel", "mark": {"fillOpacity": 0, "strokeOpacity": 0},
-                        },
-                    }
-                    for axis in ("x", "y")
-                ],
-            ],
-            "encoding": {"tooltip": coordinates},
-        })
-        position = {}
-        for axis in ("x", "y"):
-            extent = f"profile_point_{axis}.{axis}"
-            origin = f"datum.{axis}"
-            position[axis] = (
-                f"isArray({extent}) ? (abs({extent}[0] - {origin}) >= abs({extent}[1] - {origin}) "
-                f"? {extent}[0] : {extent}[1]) : {origin}"
-            )
-        position["x"] = (
-            f"clamp({position['x']}, isValid(datum.min_x) ? datum.min_x : -MAX_VALUE, "
-            "isValid(datum.max_x) ? datum.max_x : MAX_VALUE)"
-        )
-        drag_position = {axis: {"value": {"expr": f"scale('{axis}', datum.drag_{axis})"}} for axis in ("x", "y")}
-        sx, sy = "scale('x', datum.drag_x)", "scale('y', datum.drag_y)"
-        tooltip_left = f"clamp({sx} + 187 <= width ? {sx} + 12 : {sx} - 187, 0, max(0, width - 175))"
-        tooltip_top = f"clamp({sy} >= 56 ? {sy} - 56 : {sy} + 12, 0, max(0, height - 43))"
-        layers.append({
-            "data": {"name": "profile_point_handles"},
-            "transform": [
-                {"filter": {"param": "profile_point_grab", "empty": False}},
-                {"filter": "isArray(profile_point_x.x) || isArray(profile_point_y.y)"},
-                *[{"calculate": expression, "as": f"drag_{axis}"} for axis, expression in position.items()],
-                {
-                    "calculate": "['Пикетаж: ' + format(datum.drag_x, '.3f') + ' м', "
-                                 "'Отметка: ' + format(datum.drag_y, '.3f') + ' м']",
-                    "as": "drag_coordinates",
-                },
-            ],
-            "layer": [
-                {
-                    "mark": {"type": "point", "filled": True, "size": 120, "clip": True, "color": "#da6200"},
-                    "encoding": drag_position,
-                },
-                {
-                    "mark": {"type": "rect", "cornerRadius": 4, "color": "#303640", "clip": True},
-                    "encoding": {
-                        "x": {"value": {"expr": tooltip_left}},
-                        "x2": {"value": {"expr": f"{tooltip_left} + 175"}},
-                        "y": {"value": {"expr": tooltip_top}},
-                        "y2": {"value": {"expr": f"{tooltip_top} + 43"}},
-                    },
-                },
-                {
-                    "mark": {
-                        "type": "text", "align": "left", "baseline": "top", "fontSize": 12,
-                        "lineHeight": 15, "color": "white", "clip": True,
-                    },
-                    "encoding": {
-                        "x": {"value": {"expr": f"{tooltip_left} + 8"}},
-                        "y": {"value": {"expr": f"{tooltip_top} + 6"}},
-                        "text": {"field": "drag_coordinates", "type": "nominal"},
-                    },
-                },
-            ],
-        })
     drag_candidates = []
     if drag_targets:
         is_boundary = {"filter": {"field": "index", "oneOf": list(drag_targets)}}
@@ -389,8 +298,6 @@ def render_profile_preview(
         selections.append("sector_to_delete")
     if select_situation and "situation_areas" in situation_data:
         selections.append("situation_section")
-    elif drag_points:
-        selections.extend(["profile_point_grab", "profile_point_x", "profile_point_y"])
     if drag_targets:
         selections.extend(["sector_boundary_grab", "sector_boundary_drag"])
     elif targets or on_point_select is not None:
@@ -553,8 +460,12 @@ def render_profile_preview(
             if layer.get("name") == "sector_selection_points":
                 layers.append(layers.pop(index))
                 break
-    if drag_points:
-        interaction_data["profile_point_handles"] = point_handles
+    if selected_points is not None:
+        layers.append({
+            "name": "profile_point_handle",
+            "mark": {"type": "point", "filled": True, "size": 115, "clip": True,
+                     "color": "#156da8", "cursor": "move"},
+        })
     if selected_points:
         layers.append({
             "name": "selected_profile_points",
@@ -597,7 +508,7 @@ def render_profile_preview(
             "order": {"field": "index", "type": "quantitative"},
         },
         "layer": [*situation_marks, *layers],
-        **({"usermeta": {"embedOptions": {"renderer": "svg"}}} if insert_points or drag_points or drag_targets else {}),
+        **({"usermeta": {"embedOptions": {"renderer": "svg"}}} if insert_points or drag_targets else {}),
     }, width="stretch", key=widget_key,
        on_select=handle_point_selection if on_point_select is not None else "rerun", selection_mode=selections)
     with surface:
@@ -622,22 +533,6 @@ def render_profile_preview(
                 return boundary, point
         if not (select_sector or select_situation):
             return None
-    if drag_points:
-        grabbed = chart.selection.get("profile_point_grab")
-        index = grabbed[0].get("index") if grabbed else None
-        if index not in points_by_index:
-            return None
-        # При обновлении данных Vega ещё хранит выбор последнего жеста.
-        if any(grabbed[0].get(axis) != points_by_index[index][axis] for axis in ("x", "y")):
-            return None
-        position = []
-        for axis in ("x", "y"):
-            origin = points_by_index[index][axis]
-            bounds = (chart.selection.get(f"profile_point_{axis}") or {}).get(axis, [])
-            position.append(round(max(bounds, key=lambda value: abs(value - origin)), 3) if bounds else origin)
-        if position != [points_by_index[index]["x"], points_by_index[index]["y"]]:
-            return index, *position
-        return None
     if select_situation:
         selected = chart.selection.get("situation_section")
         return selected[0]["section"] - 1 if selected and type(selected[0].get("section")) is int else None

@@ -1,68 +1,65 @@
-"""Ограничение перетаскивания точки одной осью при нажатом Shift."""
+"""Предпросмотр перемещения точек в координатах SVG-графика."""
 
-import streamlit as st
+POINT_DRAG_JS = """
+  const overlay = parentElement.querySelector(".point-drag");
 
-
-_POINT_AXIS = st.components.v2.component(
-    "hydraulic_profile_point_axis",
-    js="""
-export default function () {
-  const selector = ".st-key-profile_chart_surface .profile_point_handle_marks";
-  let drag;
-  let forwarding = false;
-
-  function begin(event) {
-    if (event.button !== 0 || !event.target.closest?.(selector)) return;
-    drag = {id: event.pointerId, x: event.clientX, y: event.clientY, axis: null, target: event.target};
-  }
-
-  function move(event) {
-    if (forwarding || !drag || event.pointerId !== drag.id || !(event.buttons & 1)) return;
-    if (!event.shiftKey) {
-      drag.axis = null;
-      return;
+  function movePoints(event) {
+    let px = event.clientX - drag.x, py = event.clientY - drag.y;
+    if (!drag.moved && Math.hypot(px, py) <= 4) return;
+    drag.moved = true;
+    if (event.shiftKey) {
+      drag.axis ??= Math.abs(px) >= Math.abs(py) ? "x" : "y";
+      if (drag.axis === "x") py = 0;
+      else px = 0;
+    } else drag.axis = null;
+    const {a, sx, sy, bounds} = drag.scale;
+    const i = drag.pick, origin = points[i];
+    const dx = Math.max((points[i - 1]?.x ?? -Infinity) - origin.x,
+                        Math.min((points[i + 1]?.x ?? Infinity) - origin.x, Number((px / sx).toFixed(3))));
+    const dy = Number((py / sy).toFixed(3));
+    drag.value = {move: i, origin, dx, dy};
+    const screenX = x => a.e + (x - low.x) * sx;
+    const screenY = y => a.f + (y - low.y) * sy;
+    const x = origin.x + dx, y = origin.y + dy;
+    const context = overlay.getContext("2d");
+    overlay.width = Math.ceil(bounds.width);
+    overlay.height = Math.ceil(bounds.height);
+    overlay.style.left = bounds.left + "px";
+    overlay.style.top = bounds.top + "px";
+    context.translate(-bounds.left, -bounds.top);
+    context.strokeStyle = "#da6200";
+    context.lineWidth = 2;
+    context.beginPath();
+    for (let j = Math.max(0, i - 1); j <= Math.min(points.length - 1, i + 1); j++) {
+      context.lineTo(screenX(j === i ? x : points[j].x), screenY(j === i ? y : points[j].y));
     }
-    const dx = Math.abs(event.clientX - drag.x);
-    const dy = Math.abs(event.clientY - drag.y);
-    if (!drag.axis && Math.max(dx, dy) >= 4) drag.axis = dx >= dy ? "x" : "y";
-    const clientX = drag.axis === "x" ? event.clientX : drag.x;
-    const clientY = drag.axis === "y" ? event.clientY : drag.y;
-    if (clientX === event.clientX && clientY === event.clientY) return;
+    context.stroke();
+    if (drag.axis) {
+      context.setLineDash([4, 4]);
+      context.lineWidth = 1;
+      context.beginPath();
+      if (drag.axis === "x") {
+        context.moveTo(bounds.left, screenY(y));
+        context.lineTo(bounds.right, screenY(y));
+      } else {
+        context.moveTo(screenX(x), bounds.top);
+        context.lineTo(screenX(x), bounds.bottom);
+      }
+      context.stroke();
+    }
+    overlay.hidden = false;
+    showMarker({clientX: screenX(x), clientY: screenY(y), target: drag.target}, {x, y});
+  }
 
-    // Vega receives the constrained pointer coordinates through its usual drag handlers.
-    event.stopImmediatePropagation();
-    event.preventDefault();
-    forwarding = true;
-    try {
-      drag.target.dispatchEvent(new PointerEvent("pointermove", {
-        bubbles: true, cancelable: true, composed: true,
-        pointerId: event.pointerId, pointerType: event.pointerType, isPrimary: event.isPrimary,
-        button: event.button, buttons: event.buttons, shiftKey: true,
-        clientX, clientY,
-      }));
-    } finally {
-      forwarding = false;
+  function escape(event) {
+    if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+    if (drag) {
+      cancelDrag();
+      event.preventDefault();
+    } else if (!document.querySelector('[role="dialog"], [role="listbox"]') &&
+               !event.composedPath().some(node => node instanceof Element &&
+                 (node.isContentEditable || node.matches('input,textarea,select,[role="grid"]')))) {
+      setTriggerValue("point", {pick: null});
     }
   }
-
-  function end(event) {
-    if (event.pointerId === drag?.id) drag = null;
-  }
-
-  document.addEventListener("pointerdown", begin, true);
-  window.addEventListener("pointermove", move, true);
-  window.addEventListener("pointerup", end, true);
-  window.addEventListener("pointercancel", end, true);
-  return () => {
-    document.removeEventListener("pointerdown", begin, true);
-    window.removeEventListener("pointermove", move, true);
-    window.removeEventListener("pointerup", end, true);
-    window.removeEventListener("pointercancel", end, true);
-  };
-}
-""",
-)
-
-
-def lock_profile_point_axis() -> None:
-    _POINT_AXIS(key="profile_point_axis", height=0, width="content")
+"""

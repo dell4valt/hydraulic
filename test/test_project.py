@@ -537,32 +537,6 @@ def test_profile_edits_points_on_chart_and_preserves_references():
     edit_profile_table(app, "borders", added_rows=[{"type": "бровка левая", "point": 1}])
     app.segmented_control[0].set_value("Точки профиля").run()
 
-    def select(selection):
-        chart = app.get("vega_lite_chart")[0]
-        widgets = app._tree.get_widget_states()
-        widget = widgets.widgets.add(id=chart.proto.id)
-        widget.string_value = json.dumps({"selection": selection})
-        app._run(widgets)
-        assert not app.exception
-
-    def table(suffix):
-        return next(frame.value for frame in app.dataframe if frame.proto.id.endswith(f"_{suffix}"))
-
-    before_move = app.get("vega_lite_chart")[0].proto.id
-    drag = {"profile_point_grab": [{"index": 1, "x": 5, "y": 0}],
-            "profile_point_x": {"x": [5, 6]}, "profile_point_y": {"y": [0, 0.5]}}
-    select(drag)
-    assert table("points").iloc[1].tolist() == [6, 0.5]
-    select({"profile_point_grab": [{"index": 1, "x": 6, "y": 0.5}],
-            "profile_point_x": {"x": [6, 6.5]}, "profile_point_y": {"y": [0.5, 0.8]}})
-    assert table("points").iloc[1].tolist() == [6.5, 0.8]
-    assert app.get("vega_lite_chart")[0].proto.id == before_move
-    select(drag)
-    assert table("points").iloc[1].tolist() == [6.5, 0.8]
-
-    chart = app.get("vega_lite_chart")[0]
-    assert json.loads(chart.proto.spec)["usermeta"]["embedOptions"]["renderer"] == "svg"
-    frame = next(item for item in app.get("bidi_component") if item.proto.component_name.endswith("hydraulic_profile_chart_view"))
     def point_event(**value):
         component = next(item for item in app.get("bidi_component")
                          if item.proto.component_name.endswith("hydraulic_profile_point_click"))
@@ -571,6 +545,23 @@ def test_profile_edits_points_on_chart_and_preserves_references():
         trigger.json_trigger_value = json.dumps([{"event": "point", "value": value}])
         app._run(widgets)
         assert not app.exception
+
+    def table(suffix):
+        return next(frame.value for frame in app.dataframe if frame.proto.id.endswith(f"_{suffix}"))
+
+    before_move = app.get("vega_lite_chart")[0].proto.id
+    drag = dict(move=1, origin={"x": 5, "y": 0}, dx=1, dy=0.5)
+    point_event(**drag)
+    assert table("points").iloc[1].tolist() == [6, 0.5]
+    point_event(move=1, origin={"x": 6, "y": 0.5}, dx=0.5, dy=0.3)
+    assert table("points").iloc[1].tolist() == [6.5, 0.8]
+    assert app.get("vega_lite_chart")[0].proto.id == before_move
+    point_event(**drag)
+    assert table("points").iloc[1].tolist() == [6.5, 0.8]
+
+    chart = app.get("vega_lite_chart")[0]
+    assert json.loads(chart.proto.spec)["usermeta"]["embedOptions"]["renderer"] == "svg"
+    frame = next(item for item in app.get("bidi_component") if item.proto.component_name.endswith("hydraulic_profile_chart_view"))
 
     assert not any(widget.label == "Точки на графике" for widget in app.segmented_control)
     point_event(x=3, y=1.1)
@@ -608,8 +599,7 @@ def test_profile_edits_points_on_chart_and_preserves_references():
     ])
     app.segmented_control[0].set_value("Точки профиля").run()
     for destination, expected in ((-2, [0, 8.5, 12]), (-1, [0, 9.5, 13])):
-        select({"profile_point_grab": [{"index": 0, "x": 0, "y": 2}],
-                "profile_point_x": {"x": [destination, 0]}})
+        point_event(move=0, origin={"x": 0, "y": 2}, dx=destination, dy=0)
         assert table("points")["x"].tolist() == expected
     assert table("erosion")["x"].tolist() == [4, 6]
     assert table("top_limits")[["start_x", "end_x"]].iloc[0].tolist() == [5, 7]

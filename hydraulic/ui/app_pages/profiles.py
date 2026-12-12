@@ -17,7 +17,6 @@ from hydraulic.roughness import ROUGHNESS_REFERENCE, ROUGHNESS_SCALE
 from hydraulic.ui.page_layout import page_heading
 from hydraulic.ui.profile_json_links import render_profile_json_links
 from hydraulic.ui.profile_location import select_profile_location
-from hydraulic.ui.profile_point_axis import lock_profile_point_axis
 from hydraulic.ui.profile_point_click import read_profile_click
 from hydraulic.ui.profile_points import delete_profile_points, insert_profile_point, move_profile_point
 from hydraulic.ui.profile_situation import bank_type, situation_name, situation_types
@@ -148,10 +147,6 @@ _SECTOR_TOOLBAR_STYLE = """
 }
 .st-key-chart_insert_top_limit [data-testid="stVegaLiteChart"] svg.marks {
     cursor: crosshair;
-}
-.st-key-profile_chart_surface
-    :is(.profile_point_x_brush, .profile_point_y_brush, .profile_point_x_brush_bg, .profile_point_y_brush_bg) path {
-    pointer-events: none;
 }
 </style>
 """
@@ -565,17 +560,21 @@ def _edit_points_on_chart(preview, points, sectors, situation, borders, key, vie
     st.caption("Щёлкните рядом с профилем, чтобы добавить точку. Выберите точку щелчком или перетащите её.")
     origin_revision = state.get(f"{view_key}_point_origin_revision", 0)
     with st.container(key="chart_insert_point"):
-        move = preview(insert_points=True, drag_points=True, selected_points=selected,
-                       key=f"{view_key}_chart_points_{origin_revision}")
-        lock_profile_point_axis()
+        preview(insert_points=True, selected_points=selected, key=f"{view_key}_chart_points_{origin_revision}")
         event = read_profile_click(points, key=f"{key}_point_click")
     try:
         if delete and selected and enough:
             return delete_profile_points(points, sectors, situation, borders, selected)
-        if move is not None:
-            updated = move_profile_point(points, *move)
-            return {"points": updated} if updated != points else None
         if not event:
+            return None
+        index = event.get("move")
+        if is_index(index, len(points)):
+            if event.get("origin") != points[index] or not all(is_number(event.get(k)) for k in ("dx", "dy")):
+                return None
+            updated = move_profile_point(points, index, points[index]["x"] + event["dx"], points[index]["y"] + event["dy"])
+            if updated != points:
+                selection.update(indices=[index], anchor=index, pending=True)
+                return {"points": updated}
             return None
         if "pick" in event:
             index = event["pick"]

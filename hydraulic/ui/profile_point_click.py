@@ -2,6 +2,8 @@
 
 import streamlit as st
 
+from hydraulic.ui.profile_point_axis import POINT_DRAG_JS
+
 
 def click_anchors(points: list[dict]) -> list[dict]:
     x = [point["x"] for point in points]
@@ -17,10 +19,12 @@ def click_anchors(points: list[dict]) -> list[dict]:
 _POINT_CLICK = st.components.v2.component(
     "hydraulic_profile_point_click",
     html=(
+        '<canvas class="point-drag" aria-hidden="true" hidden></canvas>'
         '<span class="limit-preview" aria-hidden="true" hidden></span>'
         '<span class="point-preview" aria-hidden="true" hidden><span class="point-coordinates"></span></span>'
     ),
     css="""
+    .point-drag { position: fixed; z-index: 3; pointer-events: none; }
     .point-preview {
       position: fixed;
       z-index: 4;
@@ -206,7 +210,7 @@ export default function ({data, parentElement, setTriggerValue}) {
   }
 
   function showMarker(event, point) {
-    if (!data.free) {
+    if (!data.free && !drag) {
       hovered = event.target;
       hovered.style.cursor = point.pick === null ? "default" : point.pick === undefined ? "crosshair" : "move";
       if ("pick" in point) {
@@ -277,7 +281,9 @@ export default function ({data, parentElement, setTriggerValue}) {
     marker.hidden = false;
   }
 
+""" + POINT_DRAG_JS + """
   function cancelDrag() {
+    overlay.hidden = true;
     if (!drag) return;
     drag = null;
     cursorStyle.remove();
@@ -286,6 +292,13 @@ export default function ({data, parentElement, setTriggerValue}) {
 
   function pointerup(event) {
     if (!drag || event.pointerId !== drag.id) return;
+    if (!data.free) {
+      movePoints(event);
+      const {pick, moved, value} = drag;
+      cancelDrag();
+      setTriggerValue("point", moved ? value : {pick, toggle: event.ctrlKey || event.metaKey});
+      return;
+    }
     moveLine(event);
     const {hit, value} = drag;
     cancelDrag();
@@ -294,7 +307,7 @@ export default function ({data, parentElement, setTriggerValue}) {
 
   function pointermove(event) {
     if (drag) {
-      if (event.pointerId === drag.id) moveLine(event);
+      if (event.pointerId === drag.id) (data.free ? moveLine : movePoints)(event);
       return;
     }
     pending = event;
@@ -312,21 +325,21 @@ export default function ({data, parentElement, setTriggerValue}) {
     start = null;
     if (event.button !== 0 || !event.target.closest?.(selector)) return;
     start = {x: event.clientX, y: event.clientY};
-    if (!data.free) return;
     const point = position(event);
     if (!point) return;
-    if (point.hit && point.hit.index === data.selected) {
+    if (point.pick != null || (point.hit && point.hit.index === data.selected)) {
       event.preventDefault();
       event.stopPropagation();
       cancelAnimationFrame(frame);
       frame = undefined;
       clearHover();
-      drag = {...start, hit: point.hit, id: event.pointerId};
+      drag = {...start, ...point, target: event.target, id: event.pointerId};
+      line.hidden = marker.hidden = true;
       start = null;
       event.target.setPointerCapture(event.pointerId);
-      cursorStyle.textContent = "* { cursor: " + cursor(point.hit) + " !important; }";
+      cursorStyle.textContent = "* { cursor: " + (data.free ? cursor(point.hit) : "move") + " !important; }";
       document.head.append(cursorStyle);
-    } else {
+    } else if (data.free) {
       start.fields = lineFields();
     }
   }
@@ -349,10 +362,11 @@ export default function ({data, parentElement, setTriggerValue}) {
     setTriggerValue("point", value);
   }
 
+  window.addEventListener("pointerup", pointerup, true);
+  window.addEventListener("pointercancel", cancelDrag, true);
+  window.addEventListener("blur", cancelDrag);
+  if (!data.free) document.addEventListener("keydown", escape);
   if (data.free) {
-    window.addEventListener("pointerup", pointerup, true);
-    window.addEventListener("pointercancel", cancelDrag, true);
-    window.addEventListener("blur", cancelDrag);
     document.addEventListener("input", previewFields);
     document.addEventListener("scroll", previewFields, true);
     window.addEventListener("resize", previewFields);
@@ -365,6 +379,7 @@ export default function ({data, parentElement, setTriggerValue}) {
     clearHover();
     line.hidden = marker.hidden = true;
     cancelDrag();
+    document.removeEventListener("keydown", escape);
     window.removeEventListener("pointerup", pointerup, true);
     window.removeEventListener("pointercancel", cancelDrag, true);
     window.removeEventListener("blur", cancelDrag);
