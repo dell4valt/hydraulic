@@ -54,7 +54,7 @@ _POINT_CLICK = st.components.v2.component(
     }
     """,
     js="""
-const hitRadius = 200;
+const hitRadius = 80;
 
 function distanceToSegment(px, py, ax, ay, bx, by) {
   const dx = bx - ax;
@@ -163,6 +163,21 @@ export default function ({data, parentElement, setTriggerValue}) {
         anchorX: first == null ? undefined : a.e + (first - low.x) * sx,
       };
     }
+    if (!bounds || clientX < bounds.left || clientX > bounds.right ||
+        clientY < bounds.top || clientY > bounds.bottom) return null;
+    let nearest = 8;
+    let pick;
+    const tolerance = 8 / Math.abs(sx);
+    for (let i = ordered ? lowerBound(points, x - tolerance) : 0; i < points.length; i++) {
+      const p = points[i];
+      if (ordered && p.x > x + tolerance) break;
+      const distance = Math.hypot((p.x - x) * sx, (p.y - y) * sy);
+      if (distance <= nearest) {
+        nearest = distance;
+        pick = i;
+      }
+    }
+    if (pick !== undefined) return {pick, scale};
     const radiusX = hitRadius / Math.abs(sx);
     const first = ordered ? Math.max(1, lowerBound(points, x - radiusX)) : 1;
     for (let index = first; index < points.length; index++) {
@@ -175,7 +190,7 @@ export default function ({data, parentElement, setTriggerValue}) {
         a.e + (right.x - low.x) * sx, a.f + (right.y - low.y) * sy,
       ) <= hitRadius) return {x, y};
     }
-    return null;
+    return {pick: null};
   }
 
   function cursor(hit) {
@@ -191,6 +206,14 @@ export default function ({data, parentElement, setTriggerValue}) {
   }
 
   function showMarker(event, point) {
+    if (!data.free) {
+      hovered = event.target;
+      hovered.style.cursor = point.pick === null ? "default" : point.pick === undefined ? "crosshair" : "move";
+      if ("pick" in point) {
+        marker.hidden = true;
+        return;
+      }
+    }
     if (point.hit) {
       const {left, right, top, bounds} = point.hit;
       hovered = event.target;
@@ -312,6 +335,10 @@ export default function ({data, parentElement, setTriggerValue}) {
     if (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4) return;
     const point = position(event);
     if (!point) return;
+    if ("pick" in point) {
+      setTriggerValue("point", {pick: point.pick, toggle: event.ctrlKey || event.metaKey});
+      return;
+    }
     if (point.hit) {
       setTriggerValue("point", {pick: point.hit.index});
       return;

@@ -37,11 +37,6 @@ _SITUATION_MODE_ICONS = {
     "Бровка": "flag",
     "Произвольная линия": "horizontal_rule",
 }
-_POINT_MODE_ICONS = {
-    "Добавить точку": "add",
-    "Переместить точку": "open_with",
-    "Удалить точки": "delete",
-}
 _SECTOR_TOOLBAR_STYLE = """
 <style>
 .st-key-chart_sector_history { gap: 0; flex-wrap: nowrap; }
@@ -56,12 +51,12 @@ _SECTOR_TOOLBAR_STYLE = """
     border-start-start-radius: 0;
     border-end-start-radius: 0;
 }
-:is(.st-key-chart_sector_toolbar, .st-key-chart_situation_toolbar, .st-key-chart_point_toolbar, .st-key-chart_sector_history, .st-key-sector_slope_field)
+:is(.st-key-chart_sector_toolbar, .st-key-chart_situation_toolbar, .st-key-chart_sector_history, .st-key-sector_slope_field)
     button[data-variant="segmented_control"] {
     position: relative;
     overflow: visible;
 }
-:is(.st-key-chart_sector_toolbar, .st-key-chart_situation_toolbar, .st-key-chart_point_toolbar, .st-key-chart_sector_history, .st-key-sector_slope_field)
+:is(.st-key-chart_sector_toolbar, .st-key-chart_situation_toolbar, .st-key-chart_sector_history, .st-key-sector_slope_field)
     button[data-variant="segmented_control"]
     [data-testid="stMarkdownContainer"],
 .st-key-sector_roughness_field button[data-testid="stPopoverButton"]
@@ -83,7 +78,7 @@ _SECTOR_TOOLBAR_STYLE = """
     pointer-events: none;
     z-index: 2;
 }
-:is(.st-key-chart_sector_toolbar, .st-key-chart_situation_toolbar, .st-key-chart_point_toolbar, .st-key-chart_sector_history, .st-key-sector_slope_field)
+:is(.st-key-chart_sector_toolbar, .st-key-chart_situation_toolbar, .st-key-chart_sector_history, .st-key-sector_slope_field)
     button[data-variant="segmented_control"]:is(:hover, :focus-visible)
     [data-testid="stMarkdownContainer"],
 .st-key-sector_roughness_field button[data-testid="stPopoverButton"]:is(:hover, :focus-visible)
@@ -151,7 +146,7 @@ _SECTOR_TOOLBAR_STYLE = """
 .st-key-situation_type_actions [data-testid="stSelectbox"] div:has(> input):has(> button[aria-label="Open"]) {
     height: 2rem;
 }
-:is(.st-key-chart_insert_point, .st-key-chart_insert_top_limit) [data-testid="stVegaLiteChart"] svg.marks {
+.st-key-chart_insert_top_limit [data-testid="stVegaLiteChart"] svg.marks {
     cursor: crosshair;
 }
 .st-key-profile_chart_surface
@@ -550,73 +545,56 @@ def _edit_situation_on_chart(
 
 
 def _edit_points_on_chart(preview, points, sectors, situation, borders, key, view_key, toolbar) -> dict | None:
-    with toolbar.container(key="chart_point_toolbar", horizontal=True, vertical_alignment="bottom", width="content"):
-        mode = st.segmented_control(
-            "Точки на графике", list(_POINT_MODE_ICONS),
-            key=f"{view_key}_point_mode", label_visibility="collapsed", wrap=True,
-            format_func=lambda label: f":material/{_POINT_MODE_ICONS[label]}: {label}",
-        )
-        if mode == "Удалить точки":
-            actions = st.container(width="content")
-    if mode not in _POINT_MODE_ICONS:
+    state = st.session_state
+    if len(points) < 2 or not all(is_number(p[axis]) for p in points for axis in ("x", "y")):
         preview(key=f"{key}_chart_view")
+        st.info("Заполните пикетажи и отметки как минимум двух точек профиля.")
         return None
-    if mode == "Переместить точку":
-        st.caption("Перетащите точку мышью. Удерживайте Shift, чтобы двигать её только по одной оси.")
-        origin_revision = st.session_state.get(f"{view_key}_point_origin_revision", 0)
-        move = preview(drag_points=True, key=f"{view_key}_chart_point_move_{origin_revision}")
-        lock_profile_point_axis()
-        if move is None:
-            return None
-        try:
-            updated = move_profile_point(points, *move)
-        except ValueError as exc:
-            st.warning(str(exc))
-            return None
-        return {"points": updated} if updated != points else None
 
-    valid = [
-        index for index, point in enumerate(points)
-        if all(value is not None and isfinite(value) for value in (point["x"], point["y"]))
-    ]
-    if mode == "Добавить точку":
-        st.caption("Щёлкните по линии профиля или рядом с ней, чтобы вставить точку.")
-        if len(valid) < 2 or len(valid) != len(points):
-            preview(key=f"{key}_chart_add")
-            st.info("Заполните пикетажи и отметки всех точек профиля.")
-            return None
-        with st.container(key="chart_insert_point"):
-            preview(insert_points=True, key=f"{view_key}_chart_point_insert")
-            click = read_profile_click(points, key=f"{key}_point_click")
-        if not click:
-            return None
-        x, y = round(click["x"], 3), round(click["y"], 3)
-        index = bisect_right([point["x"] for point in points], x)
-        try:
-            return insert_profile_point(points, sectors, situation, borders, index, x, y)
-        except ValueError as exc:
-            st.warning(str(exc))
-            return None
-
-    st.caption("Отметьте точки для удаления. Повторный щелчок снимает отметку.")
-    selected = sorted(set(preview(targets=valid, select_multiple=True, key=f"{key}_chart_{mode}") or []))
-    enough_points = len(points) - len(selected) >= 2
-    if not enough_points or len(points) <= 2:
-        st.caption("В профиле должно остаться не меньше двух точек.")
-    label = f"Удалить выбранные точки ({len(selected)})" if selected else "Удалить выбранные точки"
-    action = actions.segmented_control(
-        "Применение изменений точек", [label], disabled=not selected or not enough_points,
-        label_visibility="collapsed", wrap=True,
-        key=f"{key}_point_apply_{mode}_{selected}",
-        format_func=lambda value: f":material/delete_forever: {value}",
+    selection = state.setdefault("profile_point_selection", {})
+    if selection.get("key") != key:
+        selection.update(key=key, indices=[], anchor=None)
+    selected = selection["indices"]
+    enough = len(points) - len(selected) >= 2
+    delete = toolbar.container(key="calculation_sector_delete_action", width="content").button(
+        "Удалить выбранные точки", icon=":material/delete:", help="Удалить выбранные точки",
+        disabled=not selected or not enough, key=f"{key}_delete_points",
     )
-    if action is None or not selected or not enough_points:
-        return None
+    if not enough:
+        st.caption("В профиле должно остаться не меньше двух точек.")
+    st.caption("Щёлкните рядом с профилем, чтобы добавить точку. Выберите точку щелчком или перетащите её.")
+    origin_revision = state.get(f"{view_key}_point_origin_revision", 0)
+    with st.container(key="chart_insert_point"):
+        move = preview(insert_points=True, drag_points=True, selected_points=selected,
+                       key=f"{view_key}_chart_points_{origin_revision}")
+        lock_profile_point_axis()
+        event = read_profile_click(points, key=f"{key}_point_click")
     try:
-        return delete_profile_points(points, sectors, situation, borders, selected)
+        if delete and selected and enough:
+            return delete_profile_points(points, sectors, situation, borders, selected)
+        if move is not None:
+            updated = move_profile_point(points, *move)
+            return {"points": updated} if updated != points else None
+        if not event:
+            return None
+        if "pick" in event:
+            index = event["pick"]
+            if not is_index(index, len(points)):
+                selection.update(indices=[], anchor=None)
+            elif event.get("toggle"):
+                selection.update(indices=sorted(set(selected) ^ {index}), anchor=index)
+            else:
+                selection.update(indices=[index], anchor=index)
+            st.rerun()
+        if all(is_number(event.get(axis)) for axis in ("x", "y")):
+            x, y = round(event["x"], 3), round(event["y"], 3)
+            index = bisect_right([point["x"] for point in points], x)
+            updated = insert_profile_point(points, sectors, situation, borders, index, x, y)
+            selection.update(indices=[index], anchor=index, pending=True)
+            return updated
     except ValueError as exc:
         st.warning(str(exc))
-        return None
+    return None
 
 
 _STANDARD_SECTOR_NAMES = {"русло", "левая пойма", "правая пойма"}
@@ -1086,6 +1064,9 @@ def _edit_profile(data: dict, key: str, initial_manual_waterline: bool) -> dict:
                 "key": key, "editor_key": f"{key}_{revision}_{table}", "rows": rows,
                 "revision": revision, "pending": True,
             }
+        selection = st.session_state.get("profile_point_selection", {})
+        if "points" in updates and selection.pop("pending", False):
+            selection["key"] = st.session_state["profile_points_table_draft"]["editor_key"]
         st.rerun()
 
     return {

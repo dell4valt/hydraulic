@@ -38,7 +38,7 @@ def render_profile_preview(
     points: list[dict], sectors: list[dict], situation: list[dict], borders: list[dict], *,
     key: str, view_key: str, targets=(), select_sector=False, drag_targets: dict[int, list[int]] | None = None,
     select_situation=False, select_multiple=False, drag_below=False,
-    drag_points=False, insert_points=False, border_targets=(), selected_bank=None, highlight_sectors=False, highlight_situation=False,
+    drag_points=False, selected_points=(), insert_points=False, border_targets=(), selected_bank=None, highlight_sectors=False, highlight_situation=False,
     top_limits=(), top_limit_anchor=None, selected_limit=None, manual_water_elevation=None, manual_waterline=None,
     scour_line=(), bank_crests=None, on_point_select=None,
     calculation_vertical=None, design_water_level=None,
@@ -555,6 +555,13 @@ def render_profile_preview(
                 break
     if drag_points:
         interaction_data["profile_point_handles"] = point_handles
+    if selected_points:
+        layers.append({
+            "name": "selected_profile_points",
+            "transform": [{"filter": {"field": "index", "oneOf": list(selected_points)}}],
+            "mark": {"type": "point", "filled": True, "size": 135, "clip": True, "color": "#da6200",
+                     "stroke": "white", "strokeWidth": 1.5, "cursor": "move"},
+        })
     if insert_points:
         interaction_data["profile_insert_anchors"] = click_anchors(plot_points)
         layers.append({

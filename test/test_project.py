@@ -548,7 +548,6 @@ def test_profile_edits_points_on_chart_and_preserves_references():
     def table(suffix):
         return next(frame.value for frame in app.dataframe if frame.proto.id.endswith(f"_{suffix}"))
 
-    app.segmented_control[3].set_value("Переместить точку").run()
     before_move = app.get("vega_lite_chart")[0].proto.id
     drag = {"profile_point_grab": [{"index": 1, "x": 5, "y": 0}],
             "profile_point_x": {"x": [5, 6]}, "profile_point_y": {"y": [0, 0.5]}}
@@ -561,16 +560,21 @@ def test_profile_edits_points_on_chart_and_preserves_references():
     select(drag)
     assert table("points").iloc[1].tolist() == [6.5, 0.8]
 
-    app.segmented_control[3].set_value("Добавить точку").run()
     chart = app.get("vega_lite_chart")[0]
     assert json.loads(chart.proto.spec)["usermeta"]["embedOptions"]["renderer"] == "svg"
     frame = next(item for item in app.get("bidi_component") if item.proto.component_name.endswith("hydraulic_profile_chart_view"))
-    component = next(item for item in app.get("bidi_component") if item.proto.component_name.endswith("hydraulic_profile_point_click"))
-    widgets = app._tree.get_widget_states()
-    trigger = widgets.widgets.add(id=_make_trigger_id(component.proto.id, "events"))
-    trigger.json_trigger_value = json.dumps([{"event": "point", "value": {"x": 3, "y": 1.1}}])
-    app._run(widgets)
-    assert not app.exception
+    def point_event(**value):
+        component = next(item for item in app.get("bidi_component")
+                         if item.proto.component_name.endswith("hydraulic_profile_point_click"))
+        widgets = app._tree.get_widget_states()
+        trigger = widgets.widgets.add(id=_make_trigger_id(component.proto.id, "events"))
+        trigger.json_trigger_value = json.dumps([{"event": "point", "value": value}])
+        app._run(widgets)
+        assert not app.exception
+
+    assert not any(widget.label == "Точки на графике" for widget in app.segmented_control)
+    point_event(x=3, y=1.1)
+    assert app.session_state["profile_point_selection"]["indices"] == [1]
     assert table("points")["x"].tolist() == [0, 3, 6.5, 10]
     assert app.get("vega_lite_chart")[0].proto.id == chart.proto.id
     assert any(item.proto.id == frame.proto.id for item in app.get("bidi_component"))
@@ -579,19 +583,15 @@ def test_profile_edits_points_on_chart_and_preserves_references():
     assert table("situation")["start_point"].tolist() == [2]
     assert table("borders")["point"].tolist() == [2]
 
-    component = next(item for item in app.get("bidi_component") if item.proto.component_name.endswith("hydraulic_profile_point_click"))
-    widgets = app._tree.get_widget_states()
-    trigger = widgets.widgets.add(id=_make_trigger_id(component.proto.id, "events"))
-    trigger.json_trigger_value = json.dumps([{"event": "point", "value": {"x": 8, "y": 1.3}}])
-    app._run(widgets)
+    point_event(x=8, y=1.3)
     assert table("points")["x"].tolist() == [0, 3, 6.5, 8, 10]
-
-    app.segmented_control[3].set_value("Удалить точки").run()
-    select({"sector_point": [{"index": 0}, {"index": 1}, {"index": 2}, {"index": 3}]})
-    assert app.segmented_control[4].proto.disabled
-    select({"sector_point": [{"index": 1}, {"index": 3}]})
-    app.segmented_control[4].set_value("Удалить выбранные точки (2)").run()
-    assert not app.exception
+    point_event(pick=1)
+    for index in (0, 2, 3):
+        point_event(pick=index, toggle=True)
+    assert next(button for button in app.button if button.label == "Удалить выбранные точки").proto.disabled
+    point_event(pick=1)
+    point_event(pick=3, toggle=True)
+    click(app, "Удалить выбранные точки")
     for label, count in (("Отменить", 5), ("Повторить", 3)):
         next(widget for widget in app.segmented_control if widget.options == [label]).set_value(label).run()
         assert not app.exception
@@ -607,7 +607,6 @@ def test_profile_edits_points_on_chart_and_preserves_references():
         {"elevation": 3, "start_x": 2, "end_x": 4, "description": "Настил"},
     ])
     app.segmented_control[0].set_value("Точки профиля").run()
-    app.segmented_control[3].set_value("Переместить точку").run()
     for destination, expected in ((-2, [0, 8.5, 12]), (-1, [0, 9.5, 13])):
         select({"profile_point_grab": [{"index": 0, "x": 0, "y": 2}],
                 "profile_point_x": {"x": [destination, 0]}})
