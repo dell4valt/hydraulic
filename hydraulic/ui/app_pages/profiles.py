@@ -20,6 +20,7 @@ from hydraulic.ui.profile_location import select_profile_location
 from hydraulic.ui.profile_point_axis import lock_profile_point_axis
 from hydraulic.ui.profile_point_click import read_profile_click
 from hydraulic.ui.profile_points import delete_profile_points, insert_profile_point, move_profile_point
+from hydraulic.ui.profile_situation import situation_name, situation_types
 from hydraulic.ui.profile_preview import render_profile_preview
 from hydraulic.ui.roughness_table import select_roughness_row
 from hydraulic.ui.project_ui import add_project_profiles, delete_project_profile, mark_profiles_changed
@@ -422,11 +423,8 @@ def _edit_situation_on_chart(
         updated[index] = {"point": point, "type": reverse}
         return {"borders": updated}
 
-    type_options = sorted(
-        {label for labels in SituationSector.CATEGORIES.values() for label in labels}
-        | {row["type"] for row in situation if row["type"]},
-        key=str.casefold,
-    )
+    names = situation_types(situation)
+    type_options = sorted(names.values(), key=str.casefold)
     if mode == "Редактировать":
         actions = st.container(horizontal=True, vertical_alignment="bottom")
         references = {}
@@ -458,12 +456,12 @@ def _edit_situation_on_chart(
         if type(selected) is not int or selected not in occupied:
             return None
 
-        old_kind = situation[selected]["type"]
-        kind = (actions.selectbox(
+        old_kind = situation_name(names, situation[selected]["type"])
+        kind = situation_name(names, actions.selectbox(
             "Тип выбранного участка ситуации", type_options, index=type_options.index(old_kind),
             accept_new_options=True, placeholder="Выберите тип или введите новый",
             key=f"{key}_situation_type_{selected}", width=260,
-        ) or "").strip()
+        ))
         delete_action = actions.container(key="sector_delete_action", width="content")
         if delete_action.button(
             "Удалить участок ситуации", icon=":material/delete:", key=f"{key}_situation_delete_{selected}",
@@ -479,11 +477,11 @@ def _edit_situation_on_chart(
     st.caption("Отметьте на профиле две точки для нового участка ситуации.")
     selected = preview(targets=sorted(valid), select_multiple=True, key=f"{key}_chart_add")
     bounds = sorted(set(selected or []))
-    kind = (actions.selectbox(
+    kind = situation_name(names, actions.selectbox(
         "Тип нового участка ситуации", type_options, index=None, accept_new_options=True,
         placeholder="Выберите тип или введите новый", key=f"{view_key}_situation_new_type",
         width=260,
-    ) or "").strip()
+    ))
     ready = len(bounds) == 2 and bool(kind)
     if len(bounds) > 2:
         st.caption("Оставьте две точки. Повторный щелчок снимает отметку.")

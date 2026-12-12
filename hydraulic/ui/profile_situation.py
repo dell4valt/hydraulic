@@ -11,6 +11,21 @@ _BORDER_MARKER_SHAPES = ["M0,-1L-1.5,0L0,1Z", "M0,-1L1.5,0L0,1Z"]
 _BORDER_MARKER_LIMIT = 9
 
 
+def situation_types(sections: list[dict]) -> dict[str, str]:
+    """Справочное написание приоритетнее первого варианта из проекта."""
+    names = {name.casefold(): name for group in SituationSector.CATEGORIES.values() for name in group}
+    for row in sections:
+        name = " ".join((row["type"] or "").split())
+        if name:
+            names.setdefault(name.casefold(), name)
+    return names
+
+
+def situation_name(names: dict[str, str], value: str | None) -> str:
+    name = " ".join((value or "").split())
+    return names.get(name.casefold(), name)
+
+
 def situation_layers(
     points: dict[int, dict], sections: list[dict], borders: list[dict], *, select_section: bool = False,
     highlight_section: bool = False, manual_water_elevation: float | None = None,
