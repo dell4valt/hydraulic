@@ -48,16 +48,11 @@ _SECTOR_TOOLBAR_STYLE = """
     background-color: color-mix(in srgb, #b91c1c 7%, transparent);
 }
 .st-key-chart_delete_action button[data-testid] {
-    width: 3.125rem;
-    height: 2rem;
-    min-height: 2rem;
+    width: 2.5rem;
+    height: 2.5rem;
     padding: 0;
     gap: 0;
 }
-.st-key-chart_delete_action button [data-testid="stIconMaterial"] {
-    font-size: 1rem;
-}
-.st-key-chart_delete_field { padding-block: .25rem; }
 .st-key-chart_delete_action button kbd { display: none; }
 .st-key-chart_delete_action button [data-testid="stMarkdownContainer"] {
     position: absolute;
@@ -194,10 +189,8 @@ def _chart_fields(parent=st):
     return parent.container(key="chart_fields", horizontal=True, vertical_alignment="bottom", gap="xsmall")
 
 
-def _chart_delete_button(parent, label, key, *, disabled=False, help_text=None, in_toolbar=False):
-    """Корзина высотой с сегмент панели, по центру соседних полей."""
-    if not in_toolbar:
-        parent = parent.container(key="chart_delete_field", width="content")
+def _chart_delete_button(parent, label, key, *, disabled=False, help_text=None):
+    """Кнопка удаления в строке параметров выбранного объекта."""
     return parent.container(key="chart_delete_action", width="content").button(
         label, icon=":material/delete:", key=key, shortcut="Delete", disabled=disabled,
         help=help_text or f"{label} (Delete)",
@@ -593,7 +586,7 @@ def _point_coordinates(panel, points, selected, key):
     labels = ("Пикетаж, м", "Отметка, м") if single else ("Смещение X, м", "Смещение Y, м")
     point = points[selected[0]] if single and selected else {"x": 0, "y": 0}
     with panel.form(f"{key}_coordinates", border=False):
-        fields = _chart_fields()
+        fields = st.container(horizontal=True, vertical_alignment="bottom", gap="xsmall")
         values = [
             _number_or_text(fields.text_input(
                 label, str(point[axis]).replace(".", ",") if selected else "",
@@ -617,7 +610,7 @@ def _point_coordinates(panel, points, selected, key):
     return updated
 
 
-def _edit_points_on_chart(preview, points, sectors, situation, borders, key, view_key, toolbar, panel) -> dict | None:
+def _edit_points_on_chart(preview, points, sectors, situation, borders, key, view_key, panel) -> dict | None:
     state = st.session_state
     if len(points) < 2 or not all(is_number(p[axis]) for p in points for axis in ("x", "y")):
         preview(key=f"{key}_chart_view")
@@ -629,13 +622,15 @@ def _edit_points_on_chart(preview, points, sectors, situation, borders, key, vie
         selection.update(key=key, indices=[], anchor=None, size=len(points))
     selected = selection["indices"]
     enough = len(points) - len(selected) >= 2
-    actions = toolbar.container(horizontal=True, vertical_alignment="center", width="content", gap="small")
+    fields = _chart_fields(panel)
+    coordinates = fields.container(width="content")
+    actions = fields.container(horizontal=True, vertical_alignment="center", width="content", gap="small")
     actions.caption(f"Точка № {selected[0]}" if len(selected) == 1 else f"Выбрано точек: {len(selected)}", width="content")
     delete = _chart_delete_button(
-        actions, "Удалить выбранные точки", f"{key}_delete_points", disabled=not selected or not enough, in_toolbar=True,
+        actions, "Удалить выбранные точки", f"{key}_delete_points", disabled=not selected or not enough,
     )
     try:
-        updated = _point_coordinates(panel, points, selected, f"{key}_{selection.get('revision', 0)}")
+        updated = _point_coordinates(coordinates, points, selected, f"{key}_{selection.get('revision', 0)}")
         if updated is not None and updated != points:
             check_profile_points(updated)
             selection["pending"] = True
@@ -922,7 +917,7 @@ def _edit_profile_on_chart(
             preview, points, situation, borders, situation_key, borders_key, view_key, toolbar, panel, top_limits, limits_key,
         )
     if scope == "Точки профиля":
-        return _edit_points_on_chart(preview, points, sectors, situation, borders, points_key, view_key, toolbar, panel)
+        return _edit_points_on_chart(preview, points, sectors, situation, borders, points_key, view_key, panel)
 
     try:
         validate_profile_sectors(sectors, len(points))
