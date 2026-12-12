@@ -259,59 +259,66 @@ def _edit_probabilities(data: dict, key: str) -> tuple[list, int | None]:
     return probabilities, selected[0] if selected else None
 
 
+def _line_fields(fields, line, key):
+    updated = {"description": fields.text_input(
+        "Описание линии", value=line.get("description", ""), key=f"{key}_description", width=260,
+    ).strip()}
+    for field, label in (("elevation", "Отметка, м"), ("start_x", "Начальный пикетаж, м"),
+                         ("end_x", "Конечный пикетаж, м")):
+        updated[field] = fields.number_input(
+            label, value=line.get(field), key=f"{key}_{field}", format="%.10g", width=180,
+        )
+    return updated
+
+
+def _valid_line(line):
+    if all(is_number(line[field]) for field in ("elevation", "start_x", "end_x")) and line["start_x"] < line["end_x"]:
+        return True
+    st.error("Укажите отметку и два пикетажа. Конечный пикетаж должен быть больше начального.")
+    return False
+
+
 def _edit_top_limits(preview, points, top_limits, limits_key, view_key, toolbar) -> dict | None:
     state = st.session_state
     placement_key = f"{view_key}_top_limit_placement"
 
-    method = toolbar.selectbox(
-        "Действие с линией", ["По отметке и пикетажу", "На графике", "Изменить линию"],
-        key=f"{view_key}_limit_method", label_visibility="collapsed", width=220,
+    mode = toolbar.segmented_control(
+        "Действие с линией", ["Добавить", "Редактировать"], default="Добавить", required=True,
+        format_func=lambda label: f":material/{'add' if label == 'Добавить' else 'edit'}: {label}",
+        key=f"{view_key}_limit_method", label_visibility="collapsed", wrap=True,
     )
-    if method != "На графике":
+    if mode == "Редактировать":
         state.pop(placement_key, None)
-        editing = method == "Изменить линию"
-        selected = None
-        if editing:
-            if not top_limits:
-                st.caption("Добавьте линию, чтобы её можно было изменить.")
-                preview(key=f"{view_key}_chart_top_limits")
-                return None
-            selected = st.selectbox(
-                "Произвольная линия", range(len(top_limits)),
-                format_func=lambda index: (
-                    f"{index + 1}. {top_limits[index]['description'] or 'Без описания'}"
-                    f" · {top_limits[index]['elevation']} м"
-                ),
-                key=f"{view_key}_limit_selected", width=320,
-            )
-        line = {} if selected is None else top_limits[selected]
-        with st.form(f"{limits_key}_limit_form_{selected}", border=False):
-            elevation, start, end, description = st.columns([1, 1, 1, 2])
-            updated_line = {
-                "elevation": elevation.number_input("Отметка, м", value=line.get("elevation")),
-                "start_x": start.number_input("Начальный пикетаж, м", value=line.get("start_x")),
-                "end_x": end.number_input("Конечный пикетаж, м", value=line.get("end_x")),
-                "description": description.text_input("Описание линии", value=line.get("description", "")).strip(),
-            }
-            buttons = st.container(horizontal=True)
-            submitted = buttons.form_submit_button(
-                "Изменить линию" if editing else "Добавить линию",
-            )
-            delete = editing and buttons.form_submit_button("Удалить линию", icon=":material/delete:")
-        if delete:
-            return {"top_limits": [line for index, line in enumerate(top_limits) if index != selected]}
-        if submitted:
-            start_x, end_x = updated_line["start_x"], updated_line["end_x"]
-            if all(map(is_number, (updated_line["elevation"], start_x, end_x))) and start_x < end_x:
-                updated = top_limits.copy()
-                if selected is None:
-                    updated.append(updated_line)
-                else:
-                    updated[selected] = updated_line
-                if updated != top_limits:
-                    return {"top_limits": updated}
-            else:
-                st.error("Укажите отметку и два пикетажа. Конечный пикетаж должен быть больше начального.")
+        selection = f"{view_key}_limit_selected_{state.get(f'{view_key}_situation_selection', 0)}"
+        selected = st.selectbox(
+            "Произвольная линия", range(len(top_limits)), index=None,
+            placeholder="Выберите линию" if top_limits else "Сначала добавьте линию",
+            format_func=lambda i: f"{i + 1}. {top_limits[i]['description'] or 'Без описания'}"
+                                  f" · {top_limits[i]['elevation']} м",
+            key=selection, width=320, disabled=not top_limits,
+        )
+        if selected is not None and selected in range(len(top_limits)):
+            line = top_limits[selected]
+            fields = st.container(horizontal=True, vertical_alignment="bottom")
+            updated = _line_fields(fields, line, f"{limits_key}_edit_{selected}")
+            if fields.container(key="calculation_sector_delete_action", width="content").button(
+                "Удалить линию", icon=":material/delete:", shortcut="Delete", help="Удалить линию (Delete)",
+                key=f"{limits_key}_delete_{selected}",
+            ):
+                state[f"{view_key}_situation_selection"] = state.get(f"{view_key}_situation_selection", 0) + 1
+                return {"top_limits": top_limits[:selected] + top_limits[selected + 1:]}
+            if updated != line and _valid_line(updated):
+                return {"top_limits": [*top_limits[:selected], updated, *top_limits[selected + 1:]]}
+        preview(key=f"{view_key}_chart_top_limits")
+        return None
+
+    method = st.radio("Способ создания", ["По отметке и пикетажу", "На графике"], horizontal=True)
+    if method == "По отметке и пикетажу":
+        state.pop(placement_key, None)
+        with st.form(f"{limits_key}_limit_form", border=False):
+            line = _line_fields(st.container(horizontal=True), {}, f"{limits_key}_add")
+            if st.form_submit_button("Добавить линию", type="primary") and _valid_line(line):
+                return {"top_limits": [*top_limits, line]}
         preview(key=f"{view_key}_chart_top_limits")
         return None
 

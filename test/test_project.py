@@ -418,7 +418,7 @@ def test_profile_adds_multiple_upper_boundaries_from_situation_editor():
     next(field for field in app.text_input if field.label == "Описание линии").set_value("Мост")
     click(app, "Добавить линию")
 
-    next(field for field in app.selectbox if field.label == "Действие с линией").set_value("На графике").run()
+    next(field for field in app.radio if field.label == "Способ создания").set_value("На графике").run()
     for x, y, description in ((7, 4, "Новый настил"), (2, 5, "  Настил  ")):
         component = next(item for item in app.get("bidi_component")
                          if item.proto.component_name.endswith("hydraulic_profile_point_click"))
@@ -432,10 +432,12 @@ def test_profile_adds_multiple_upper_boundaries_from_situation_editor():
         assert not app.exception
         assert next(field for field in app.text_input if field.label == "Описание линии").value == description
 
-    next(field for field in app.selectbox if field.label == "Действие с линией").set_value("Изменить линию").run()
+    next(field for field in app.segmented_control if field.label == "Действие с линией").set_value("Редактировать").run()
+    next(field for field in app.selectbox if field.label == "Произвольная линия").set_value(0).run()
     next(field for field in app.number_input if field.label == "Отметка, м").set_value(3.5)
     next(field for field in app.text_input if field.label == "Описание линии").set_value("Пролёт моста")
-    click(app, "Изменить линию")
+    app.run()
+    assert not app.exception
 
     chart = app.get("vega_lite_chart")[0].proto
     dataset = next(dataset for dataset in chart.datasets if dataset.name == "profile_top_limits")
@@ -451,7 +453,7 @@ def test_profile_adds_multiple_upper_boundaries_from_situation_editor():
     ]
     app.segmented_control[0].set_value("Ситуация").run()
     app.segmented_control[3].set_value("Произвольная линия").run()
-    next(field for field in app.selectbox if field.label == "Действие с линией").set_value("Изменить линию").run()
+    next(field for field in app.segmented_control if field.label == "Действие с линией").set_value("Редактировать").run()
     next(field for field in app.selectbox if field.label == "Произвольная линия").set_value(1).run()
     click(app, "Удалить линию")
     table = next(frame.value for frame in app.dataframe if frame.proto.id.endswith("_top_limits"))
