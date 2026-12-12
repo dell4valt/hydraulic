@@ -1273,7 +1273,7 @@ class GraphProfile(Graph):
                     self.ax_bottom.text(
                         (x + x1_) / 2,
                         y_mid,
-                        f"{display(x1_ - x, 'station')}",
+                        f"{x1_ - x:.0f}",
                         color=config.COLOR["bottom_text"],
                         fontsize=config.FONT_SIZE["bottom_main"],
                         verticalalignment="center",
