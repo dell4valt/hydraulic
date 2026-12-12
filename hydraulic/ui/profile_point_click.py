@@ -296,7 +296,7 @@ export default function ({data, parentElement, setTriggerValue}) {
       movePoints(event);
       const {pick, moved, value} = drag;
       cancelDrag();
-      setTriggerValue("point", moved ? value : {pick, toggle: event.ctrlKey || event.metaKey});
+      setTriggerValue("point", moved ? value : {pick, toggle: event.ctrlKey || event.metaKey, range: event.shiftKey});
       return;
     }
     moveLine(event);
@@ -349,7 +349,7 @@ export default function ({data, parentElement, setTriggerValue}) {
     const point = position(event);
     if (!point) return;
     if ("pick" in point) {
-      setTriggerValue("point", {pick: point.pick, toggle: event.ctrlKey || event.metaKey});
+      setTriggerValue("point", {pick: point.pick, toggle: event.ctrlKey || event.metaKey, range: event.shiftKey});
       return;
     }
     if (point.hit) {

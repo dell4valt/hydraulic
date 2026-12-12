@@ -551,13 +551,16 @@ def _edit_points_on_chart(preview, points, sectors, situation, borders, key, vie
         selection.update(key=key, indices=[], anchor=None)
     selected = selection["indices"]
     enough = len(points) - len(selected) >= 2
+    if len(selected) > 1:
+        toolbar.caption(f"Выбрано точек: {len(selected)}")
     delete = toolbar.container(key="calculation_sector_delete_action", width="content").button(
-        "Удалить выбранные точки", icon=":material/delete:", help="Удалить выбранные точки",
+        "Удалить выбранные точки", icon=":material/delete:", help="Удалить выбранные точки (Delete)", shortcut="Delete",
         disabled=not selected or not enough, key=f"{key}_delete_points",
     )
     if not enough:
         st.caption("В профиле должно остаться не меньше двух точек.")
-    st.caption("Щёлкните рядом с профилем, чтобы добавить точку. Выберите точку щелчком или перетащите её.")
+    st.caption("Щелчок рядом с профилем добавляет точку. Ctrl/⌘ + щелчок меняет выбор, "
+               "Shift + щелчок выделяет диапазон. При перетаскивании Shift фиксирует ось.")
     origin_revision = state.get(f"{view_key}_point_origin_revision", 0)
     with st.container(key="chart_insert_point"):
         preview(insert_points=True, selected_points=selected, key=f"{view_key}_chart_points_{origin_revision}")
@@ -580,8 +583,13 @@ def _edit_points_on_chart(preview, points, sectors, situation, borders, key, vie
             index = event["pick"]
             if not is_index(index, len(points)):
                 selection.update(indices=[], anchor=None)
+            elif event.get("range") and selection["anchor"] is not None:
+                low, high = sorted((selection["anchor"], index))
+                span = set(range(low, high + 1))
+                selection["indices"] = sorted(span.union(selected) if event.get("toggle") else span)
             elif event.get("toggle"):
-                selection.update(indices=sorted(set(selected) ^ {index}), anchor=index)
+                indices = sorted(set(selected) ^ {index})
+                selection.update(indices=indices, anchor=index if index in indices else next(iter(indices), None))
             else:
                 selection.update(indices=[index], anchor=index)
             st.rerun()

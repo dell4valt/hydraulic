@@ -577,11 +577,15 @@ def test_profile_edits_points_on_chart_and_preserves_references():
     point_event(x=8, y=1.3)
     assert table("points")["x"].tolist() == [0, 3, 6.5, 8, 10]
     point_event(pick=1)
-    for index in (0, 2, 3):
-        point_event(pick=index, toggle=True)
+    point_event(pick=3, range=True)
+    assert app.session_state["profile_point_selection"]["indices"] == [1, 2, 3]
+    point_event(pick=0, toggle=True)
     assert next(button for button in app.button if button.label == "Удалить выбранные точки").proto.disabled
+    point_event(pick=None)
+    assert app.session_state["profile_point_selection"]["indices"] == []
     point_event(pick=1)
     point_event(pick=3, toggle=True)
+    assert next(button for button in app.button if button.label == "Удалить выбранные точки").proto.shortcut.lower() == "delete"
     click(app, "Удалить выбранные точки")
     for label, count in (("Отменить", 5), ("Повторить", 3)):
         next(widget for widget in app.segmented_control if widget.options == [label]).set_value(label).run()
