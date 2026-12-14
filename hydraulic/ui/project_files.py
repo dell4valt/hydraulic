@@ -85,6 +85,7 @@ def process_project_menu(*, guard_edits=False) -> dict | None:
             state["project_name"], effective_settings(), profiles, state["active_profile_id"],
             longitudinal_profiles=None if selected is None else [key for key in selected if key in profiles],
             longitudinal_levels=longitudinal.get("levels"),
+            export_options=state.get("project_export_options", {}),
             deformations={
                 key: values for key, values in state.get("project_deformations", {}).items()
                 if key in profiles and values

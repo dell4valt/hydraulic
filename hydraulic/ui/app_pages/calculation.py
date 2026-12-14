@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-import tempfile
 import time
-from pathlib import Path
 
 import pandas as pd
 import streamlit as st
-from pathvalidate import sanitize_filename
 
 from hydraulic import config
 from hydraulic.precision import COLUMNS, display, fmt
@@ -17,13 +14,10 @@ from hydraulic.profile_data import make_morfostvor
 from hydraulic.project import SETTING_RANGES
 from hydraulic.ui.project_ui import (
     CALC_LABELS,
-    calculation_signature,
     SIDEBAR_SETTINGS,
     profile_calculation_signature,
     sync_sidebar_settings,
 )
-from hydraulic.report import generate_morfostvor_report
-from hydraulic.report_lib import insert_summary_QV_tables
 from hydraulic.ui.page_layout import page_heading
 from hydraulic.ui.profile_preview import render_profile_preview
 
@@ -221,102 +215,9 @@ def monitor_calculation_parameters() -> None:
 
 monitor_calculation_parameters()
 
-with st.sidebar:
-    st.divider()
-    st.markdown("**Отчёты**")
-    report_clicked = st.button(
-        "Создать отчёт по створу",
-        width="stretch",
-        disabled=not has_current_calculation,
-        help=None if has_current_calculation else "Сначала выполните расчёт для текущих исходных данных.",
-    )
-    all_profiles_clicked = st.button("Рассчитать все створы и создать отчёт", width="stretch")
-
 deformations = st.session_state.get("project_deformations", {})
 longitudinal = st.session_state.get("longitudinal_state", {})
 longitudinal_inputs = {key: longitudinal[key] for key in ("profiles", "stations", "slopes") if key in longitudinal}
-report_context = calculation_signature([list(profiles.items()), deformations, longitudinal_inputs])
-report_key = (calculation_key, report_context)
-
-if report_clicked:
-    report_name = f"{sanitize_filename(profile_name) or 'profile'}_профиль.docx"
-    calculated = current_result["calculated"]
-    try:
-        with tempfile.TemporaryDirectory(prefix="hydraulic_report_") as temp_dir:
-            output_path = Path(temp_dir) / "report.docx"
-            config.TEMP_DIR_NAME = str(Path(temp_dir) / "images")
-            scour = profile_scour(source_key, calculated, deformations.get(source_key), profiles, longitudinal_inputs)
-            generate_morfostvor_report(calculated, str(output_path), scour_line=scour.line)
-            report_bytes = output_path.read_bytes()
-        current_result["report"] = report_bytes
-        current_result["report_name"] = Path(report_name).name
-        current_result["report_calculation_key"] = report_key
-    except Exception as exc:
-        st.error(f"Не удалось создать отчёт: {exc}")
-
-if current_result.get("report"):
-    with st.sidebar:
-        stale_report = not has_current_calculation or current_result.get("report_calculation_key") != report_key
-        if stale_report:
-            st.caption("Отчёт по створу устарел. Сформируйте его заново.")
-        st.download_button(
-            "Скачать отчёт по створу",
-            data=current_result["report"],
-            file_name=current_result["report_name"],
-            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            width="stretch",
-            disabled=stale_report,
-            key=f"download_single_profile_report_{source_key[:12]}",
-        )
-
-if all_profiles_clicked or st.session_state.get("all_profiles_report"):
-    all_calculation_key = (profile_calculation_signature(list(profiles.items()), settings), report_context)
-
-if all_profiles_clicked:
-    project_name = sanitize_filename(st.session_state["project_name"]) or "project"
-    all_report_name = f"{project_name}_все_профили.docx"
-    start_notice = st.toast("Расчёт всех профилей запущен, пожалуйста подождите…", icon="⏳", duration="infinite")
-    with st.spinner("Выполняется расчёт всех профилей и формируется общий отчёт, пожалуйста подождите…"):
-        try:
-            with tempfile.TemporaryDirectory(prefix="hydraulic_all_profiles_") as temp_dir:
-                output_path = Path(temp_dir) / "report.docx"
-                config.TEMP_DIR_NAME = str(Path(temp_dir) / "images")
-                calculated_profiles = []
-                for profile_id, data in profiles.items():
-                    morfostvor = make_morfostvor(data)
-                    morfostvor.calculate()
-                    scour = profile_scour(
-                        profile_id, morfostvor, deformations.get(profile_id), profiles, longitudinal_inputs,
-                    )
-                    generate_morfostvor_report(morfostvor, str(output_path), scour_line=scour.line)
-                    calculated_profiles.append(morfostvor)
-                insert_summary_QV_tables(calculated_profiles, str(output_path))
-                all_report_bytes = output_path.read_bytes()
-
-            st.session_state["all_profiles_report"] = all_report_bytes
-            st.session_state["all_profiles_report_name"] = all_report_name
-            st.session_state["all_profiles_calculation_key"] = all_calculation_key
-            start_notice.toast("Расчёт всех профилей завершён. Отчёт готов.", icon="✅", duration="short")
-        except Exception as exc:
-            start_notice.toast(f"Не удалось рассчитать все профили: {exc}", icon="❌", duration="long")
-            st.error(f"Не удалось рассчитать все профили: {exc}")
-
-if st.session_state.get("all_profiles_report"):
-    with st.sidebar:
-        stale_report = st.session_state.get("all_profiles_calculation_key") != all_calculation_key
-        if stale_report:
-            st.caption("Отчёт по всем створам устарел. Сформируйте его заново.")
-        st.download_button(
-            "Скачать отчёт по всем створам",
-            data=st.session_state["all_profiles_report"],
-            file_name=st.session_state["all_profiles_report_name"],
-            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            width="stretch",
-            disabled=stale_report,
-            key="download_all_profiles_report",
-        )
-
-
 calculated = current_result.get("calculated")
 has_calculation = calculated is not None
 has_same_source = has_calculation and current_result.get("source_key") == source_key
@@ -329,12 +230,13 @@ if has_selected_calculation and not has_current_calculation:
     )
 
 
+scour = profile_scour(
+    source_key, calculated, deformations.get(source_key), profiles, longitudinal_inputs,
+) if has_current_calculation and has_selected_calculation else None
+
+
 def render_calculated_profile():
-    profile = calculated.fig_profile
-    scour = profile_scour(
-        source_key, calculated, deformations.get(source_key), profiles, longitudinal_inputs,
-    ) if has_current_calculation else None
-    with profile.with_scour_line(scour.line if scour else ()) as figure:
+    with calculated.fig_profile.with_scour_line(scour.line if scour else ()) as figure:
         st.pyplot(figure, use_container_width=True)
 
 

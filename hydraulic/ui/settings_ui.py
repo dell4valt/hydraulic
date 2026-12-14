@@ -312,12 +312,6 @@ def render_settings_form(key_prefix: str = "cfg_", *, category=None, actions=Non
                 ("Листы чертежа", ("LONGITUDINAL_SPLIT_SHEETS", "LONGITUDINAL_SHOW_SHEET_NUMBER")),
             ), longitudinal_flags, key_prefix)
 
-            sheet_formats = list(config.LONGITUDINAL_SHEET_FORMATS)
-            sheet_format = st.selectbox(
-                "Формат листа", sheet_formats, index=sheet_formats.index(config.LONGITUDINAL_SHEET_FORMAT),
-                help="Применяется при включённой разбивке на листы.",
-                key=f"{key_prefix}LONGITUDINAL_SHEET_FORMAT",
-            )
             st.subheader("Цвета линий профиля")
             profile_lines = ["Низшее дно", "Урез воды", "РУВВ", "Предельный размыв", "Верхняя граница сооружения"]
             profile_lines.extend(dict.fromkeys(
@@ -446,6 +440,17 @@ def render_settings_form(key_prefix: str = "cfg_", *, category=None, actions=Non
             )
 
         with style_tab:
+            st.subheader("Основная надпись ГОСТ для PDF и DXF")
+            first, following = st.columns(2)
+            forms = [3, 5, 6]
+            first_form = first.selectbox(
+                "Первый лист", forms, index=forms.index(config.EXPORT_FIRST_FORM),
+                format_func=lambda value: f"Форма {value}", key=f"{key_prefix}EXPORT_FIRST_FORM",
+            )
+            next_form = following.selectbox(
+                "Последующие листы", forms, index=forms.index(config.EXPORT_NEXT_FORM),
+                format_func=lambda value: f"Форма {value}", key=f"{key_prefix}EXPORT_NEXT_FORM",
+            )
             st.subheader("Обозначения отметок")
             altitude_system = st.text_input(
                 "Обозначение системы высот",
@@ -547,9 +552,10 @@ def render_settings_form(key_prefix: str = "cfg_", *, category=None, actions=Non
 
     values = {
         "DECIMALS": decimals,
+        "EXPORT_FIRST_FORM": first_form,
+        "EXPORT_NEXT_FORM": next_form,
         "LONGITUDINAL_LINE_COLORS": line_colors,
         "LONGITUDINAL_PROBABILITY_COLORS": probability_colors,
-        "LONGITUDINAL_SHEET_FORMAT": sheet_format,
         "CALC_TYPE": CALC_LABELS.index(chosen_calc) + 1,
         "SHEZI_TYPE": chosen_shezi,
         "OVERFLOW": overflow_value,

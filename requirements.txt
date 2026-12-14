@@ -1,10 +1,14 @@
-matplotlib==3.10.0
-matplotlib-label-lines==0.7.0
-numpy==2.2.2
-pandas==2.2.3
-python-docx==1.1.2
-scipy==1.15.1
-openpyxl==3.1.5
-pathvalidate==3.2.3
-git+https://github.com/dell4valt/report.git@main
+altair>=5
+ezdxf>=1.4.3
+gost-frame-dxf @ git+https://github.com/dell4valt/gostdxf.git@da6d1ba314d8171cf49426ebabe51ade854b22a4
+matplotlib>=3.10.1
+matplotlib-label-lines>=0.8.0
+numpy>=2.2.4
+openpyxl>=3.1.5
+pandas>=2.2.3
+pathvalidate>=3.2.3
+pillow>=10
+python-docx>=1.1.2
+report @ git+https://github.com/dell4valt/report.git@main
+scipy>=1.15.2
 streamlit>=1.66.0

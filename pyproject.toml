@@ -9,14 +9,18 @@ classifiers = [
     "Programming Language :: Python :: 3",
     "Operating System :: OS Independent",
 ]
-requires-python = ">=3.13"
+requires-python = ">=3.14"
 dependencies = [
+    "altair>=5",
+    "ezdxf>=1.4.3",
+    "gost-frame-dxf",
     "matplotlib>=3.10.1",
     "matplotlib-label-lines>=0.8.0",
     "numpy>=2.2.4",
     "openpyxl>=3.1.5",
     "pandas>=2.2.3",
     "pathvalidate>=3.2.3",
+    "pillow>=10",
     "python-docx>=1.1.2",
     "report",
     "scipy>=1.15.2",
@@ -25,6 +29,7 @@ dependencies = [
 
 [tool.uv.sources]
 report = { git = "https://github.com/dell4valt/report.git", rev = "main" }
+gost-frame-dxf = { git = "https://github.com/dell4valt/gostdxf.git", rev = "da6d1ba314d8171cf49426ebabe51ade854b22a4" }
 
 [tool.setuptools.packages.find]
 include = ["hydraulic", "hydraulic.ui", "hydraulic.ui.*"]
