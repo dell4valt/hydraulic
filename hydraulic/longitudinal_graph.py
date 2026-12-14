@@ -107,7 +107,7 @@ def _label_lanes(positions, values, units_per_point, font_size, vertical):
     return offsets, max((len(edges) for _, _, edges in groups), default=1)
 
 
-def _draw_sheet(stations, levels, styles, metric_axis, y_limits, y_ticks, page, total):
+def _draw_sheet(stations, levels, styles, metric_axis, y_limits, y_ticks, page, total, horizontal_scale=None):
     x = np.array([station.distance if metric_axis else station.number for station in stations], dtype=float)
     padding = (x[-1] - x[0]) * 0.055 or 0.5
     limits = (x[0] - padding, x[-1] + padding)
@@ -135,6 +135,8 @@ def _draw_sheet(stations, levels, styles, metric_axis, y_limits, y_ticks, page, 
     # Extend the station area when the whole profile is placed on one sheet.
     label_width = width * 0.20
     plot_width = (width - label_width) * max(1, len(stations) / 12)
+    if horizontal_scale is not None:
+        plot_width = (limits[1] - limits[0]) * 1000 / horizontal_scale / 25.4 / 0.935
     units_per_point = (limits[1] - limits[0]) / (0.935 * plot_width * 72)
     interval_centers = (x[:-1] + x[1:]) / 2
     layouts = []
@@ -209,7 +211,9 @@ def _draw_sheet(stations, levels, styles, metric_axis, y_limits, y_ticks, page, 
     labels.hlines(boundaries, 0, 1, **frame)
     labels.vlines(0, 0, boundaries[-1], **frame)
 
+    level_names = iter(levels)
     for index, ((name, values, style), (positions, font_size, lanes, line_height, _)) in enumerate(zip(rows, layouts)):
+        level_name = next(level_names) if style is not None else None
         top, bottom_edge = boundaries[index:index + 2]
         y = (top + bottom_edge) / 2
         labels.text(
@@ -227,9 +231,15 @@ def _draw_sheet(stations, levels, styles, metric_axis, y_limits, y_ticks, page, 
             tick_width = divider * 1.3
             footer.vlines(x, top, top + tick_length, color=border, linewidth=tick_width, alpha=alpha)
             footer.vlines(x, bottom_edge - tick_length, bottom_edge, color=border, linewidth=tick_width, alpha=alpha)
-        for position, value, lane in zip(positions, values, lanes):
+        for col, (position, value, lane) in enumerate(zip(positions, values, lanes)):
+            gid = "profile_station" if name == "Пикетаж" else None
+            if level_name is not None:
+                elevation = stations[col].elevations.get(level_name, np.nan)
+                if isfinite(elevation):
+                    gid = f"dxf_elevation:{elevation:.2f}"
             footer.text(
                 position, y + lane * line_height, value,
+                gid=gid,
                 ha="center", va="center", color=config.COLOR["bottom_text"], fontsize=font_size,
                 rotation="vertical" if style else "horizontal",
             )
@@ -237,7 +247,7 @@ def _draw_sheet(stations, levels, styles, metric_axis, y_limits, y_ticks, page, 
 
 
 def longitudinal_profile_figures(
-    stations: Sequence[LongitudinalStation], levels: Sequence[str],
+    stations: Sequence[LongitudinalStation], levels: Sequence[str], *, horizontal_scale: int | None = None,
 ) -> list[Figure]:
     """Строит листы чертежа с общей вертикальной шкалой и повтором граничных створов."""
     values = [
@@ -258,6 +268,13 @@ def longitudinal_profile_figures(
     y_limits = (lower, upper)
     y_ticks = ticks[(ticks >= lower) & (ticks <= upper)]
     styles = {level: _level_style(level, index) for index, level in enumerate(levels)}
+
+    if horizontal_scale is not None:
+        if not metric_axis or len(stations) < 2 or not all(map(isfinite, distances)):
+            raise ValueError("Укажите разные расстояния минимум для двух створов.")
+        if horizontal_scale <= 0:
+            raise ValueError("Знаменатель масштаба должен быть положительным.")
+        return [_draw_sheet(ordered, levels, styles, True, y_limits, y_ticks, 1, 1, horizontal_scale)]
 
     if not config.LONGITUDINAL_SPLIT_SHEETS:
         return [_draw_sheet(ordered, levels, styles, metric_axis, y_limits, y_ticks, 1, 1)]

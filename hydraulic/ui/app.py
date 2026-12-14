@@ -88,11 +88,20 @@ def run() -> None:
         title="Деформации",
         icon=":material/landslide:",
     )
-    menu_pages = [profiles_page, calculation_page, deformations_page, longitudinal_page, settings_page]
+    export_page = st.Page(
+        pages_directory / "export.py", title="Экспорт", icon=":material/file_download:",
+    )
+    menu_pages = [profiles_page, calculation_page, deformations_page, longitudinal_page, export_page, settings_page]
     pages = [*menu_pages, project_page]
     page = st.navigation(pages, position="hidden")
 
     initialize_project_state()
+    from hydraulic.project import shared_export_options
+
+    state = st.session_state
+    state["project_export_options"] = shared_export_options(
+        state.get("project_export_options", {}), state.get("active_profile_id")
+    )
     editing_profiles = page.url_path == profiles_page.url_path
     if not editing_profiles:
         st.session_state.pop("profile_leave_action", None)
@@ -122,10 +131,7 @@ def run() -> None:
         with st.container(key="project_name_row", horizontal=True, vertical_alignment="center", gap="xsmall"):
             st.text(st.session_state["project_name"])
             if st.session_state.get("project_name_changed") or st.session_state.get("profile_project_changed"):
-                message = (
-                    "Проект изменён · Сохраните проект в файл" if st.session_state.get("project_name_changed")
-                    else "Створы изменены · Сохраните проект в файл"
-                )
+                message = "Проект изменён · Сохраните проект в файл"
                 st.html(
                     '<span class="hydraulic-project-warning" role="img" tabindex="0" '
                     'aria-describedby="hydraulic-project-warning-text" aria-label="Изменения проекта">'

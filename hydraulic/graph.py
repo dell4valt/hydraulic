@@ -1103,6 +1103,7 @@ class GraphProfile(Graph):
                         x_mid,
                         y_mid,
                         display(value, COLUMNS[parameter]),
+                        gid=f"dxf_elevation:{value:.2f}" if parameter == "depth" else None,
                         color=config.COLOR["bottom_text"],
                         fontsize=config.FONT_SIZE["bottom_main"],
                         verticalalignment="center",
@@ -1196,15 +1197,15 @@ class GraphProfile(Graph):
                 x = self.morfostvor.x[i]
                 y = self.morfostvor.y[i]
 
-                if i > 0 and narrow_check(x, self.morfostvor.x[i - 1], 0.5):
-                    # TODO: необходимо реализовать обработку накладывающихся точек
-                    continue
+                # В DXF близкие отметки раздвигаются после выбора масштаба.
+                compact = i > 0 and narrow_check(x, self.morfostvor.x[i - 1], 0.5)
 
                 # Подписи отметок
                 self.ax_bottom.text(
                     x,
                     y_mid,
                     f"{y:{spec('elevation')}}",
+                    gid=f"dxf_ground:{y:.2f}", visible=not compact,
                     color=config.COLOR["bottom_text"],
                     fontsize=config.FONT_SIZE["bottom_small"],
                     verticalalignment="center",
@@ -1216,6 +1217,7 @@ class GraphProfile(Graph):
                 self.ax_bottom.plot(
                     (x, x),
                     (y_top, y_top - divider_length),
+                    gid="dxf_ground_tick", visible=not compact,
                     color=config.COLOR["border"],
                     linewidth=config.LINE_WIDTH["profile_footer_divider"],
                     linestyle="solid",
@@ -1226,6 +1228,7 @@ class GraphProfile(Graph):
                 self.ax_bottom.plot(
                     (x, x),
                     (y_bot, y_bot + divider_length),
+                    gid="dxf_ground_tick", visible=not compact,
                     color=config.COLOR["border"],
                     linewidth=config.LINE_WIDTH["profile_footer_divider"],
                     linestyle="solid",
@@ -1813,7 +1816,7 @@ class GraphProfile(Graph):
             prefix = str(name)
         return f"${prefix} = {level:{spec('elevation')}}$"
 
-    def draw_levels_on_profile(self, levels):
+    def draw_levels_on_profile(self, levels, *, scales=None):
         """
         Функция отрисовки полученных расчётных уровней воды на поперечном профиле.
 
@@ -1838,6 +1841,7 @@ class GraphProfile(Graph):
                     path_effects.Normal(),
                 ]
             )
+            return waterline_text
 
         def label_surveyed_waterline(span, level, name, edge_levels=None):
             start, end = span
@@ -1949,7 +1953,7 @@ class GraphProfile(Graph):
             label.append(f"\n\n{elevation_label} м {config.ALTITUDE_SYSTEM}")
 
         if references:
-            self._draw_level_references(references, insert_water_levels_label)
+            self._draw_level_references(references, insert_water_levels_label, scales)
 
         # Вывод таблицы уровней с разными обеспеченностями (справа)
         self.ax.annotate(
@@ -1963,7 +1967,7 @@ class GraphProfile(Graph):
             bbox={"boxstyle": "round", "fc": "white", "ec": "none"},
         )
 
-    def _draw_level_references(self, references, insert_label):
+    def _draw_level_references(self, references, insert_label, scales):
         """Размещает сноски вертикальными подъёмами с горизонтальными полками."""
         left, right = self.ax.get_xlim()
         bottom, top = self.ax.get_ylim()
@@ -1989,6 +1993,11 @@ class GraphProfile(Graph):
         axis = self.ax.get_position()
         axis_width = axis.width * self.fig.get_figwidth() * 72
         axis_height = axis.height * self.fig.get_figheight() * 72
+        if scales:
+            # Расстояние между выносками и длина полок зависят от размера текста на бумаге.
+            horizontal, vertical = scales
+            axis_width = width * 1000 / horizontal * 72 / 25.4
+            axis_height = height * 1000 / vertical * 72 / 25.4
         font = config.FONT_SIZE["water_level"]
         font_properties = FontProperties(size=font)
         text_measure = TextToPath()
@@ -2024,7 +2033,7 @@ class GraphProfile(Graph):
             direction = min((preferred, 1 - preferred), key=lambda side: shelf[side][1])
             shelf_end = shelf[direction][0]
             face_left = direction == 1
-            self.ax.plot(
+            leader, = self.ax.plot(
                 [x, x, shelf_end], [y, shelf_y, shelf_y],
                 color=config.COLOR["water_reference_line"],
                 linewidth=config.LINE_WIDTH["water_line"] / 1.75,
@@ -2037,9 +2046,11 @@ class GraphProfile(Graph):
                 scalex=False,
                 scaley=False,
             )
-            insert_label(
+            label = insert_label(
                 x, shelf_y + pitch * 0.2, name, level, align="right" if face_left else "left",
             )
+            leader.set_gid(f"water_reference_{index}")
+            label.set_gid(leader.get_gid())
 
     def draw_wet_perimeter(self):
         """Функция отрисовки смоченного периметра на графике поперечного профиля"""

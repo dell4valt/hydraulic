@@ -875,7 +875,7 @@ class Morfostvor:
         self.fig_profile = self.build_profile_figure()
         return df
 
-    def build_profile_figure(self, scour_line=()):
+    def build_profile_figure(self, scour_line=(), *, scales=None):
         """Строит поперечник из текущих результатов гидравлического расчёта."""
         bottom = min(y for _, y in scour_line) if scour_line else None
         figure = GraphProfile(self, scour_elevation=bottom)
@@ -910,7 +910,7 @@ class Morfostvor:
             figure.draw_erosion_limit(self.erosion_limit)
 
         # Отрисовка расчетных уровней воды на графике профиля
-        figure.draw_levels_on_profile(self.levels_result)
+        figure.draw_levels_on_profile(self.levels_result, scales=scales)
         figure._update_limit()
         return figure
 

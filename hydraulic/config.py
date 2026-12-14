@@ -19,6 +19,18 @@ LONGITUDINAL_SHEET_FORMATS = {
 }
 
 LONGITUDINAL_SHEET_FORMAT = "A4, альбомный"
+EXPORT_SHEET_FORMATS = {
+    **LONGITUDINAL_SHEET_FORMATS,
+    "A2, альбомный": (594, 420),
+    "A2, книжный": (420, 594),
+    "A1, альбомный": (841, 594),
+    "A1, книжный": (594, 841),
+    "A0, альбомный": (1189, 841),
+    "A0, книжный": (841, 1189),
+}
+EXPORT_SHEET_FORMAT = "A2, альбомный"
+EXPORT_FIRST_FORM = 5
+EXPORT_NEXT_FORM = 6
 LONGITUDINAL_LINE_COLORS = {}
 LONGITUDINAL_PROBABILITY_COLORS = {"0.5": "#007e69", "1": "#844a94", "5": "#b76300", "10": "#38597d", "95": "#8d5968"}
 PROFILE_WET_PERIMETER = False  # Отрисовка смоченного периметра (для отладки)

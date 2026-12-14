@@ -42,7 +42,7 @@ def calculation_signature(data) -> str:
 
 
 def profile_calculation_signature(data, settings: dict) -> str:
-    profile_settings = {name: value for name, value in settings.items() if name not in LONGITUDINAL_DRAWING_SETTINGS}
+    profile_settings = {name: value for name, value in settings.items() if name not in (*LONGITUDINAL_DRAWING_SETTINGS, "EXPORT_SHEET_FORMAT", "EXPORT_FIRST_FORM", "EXPORT_NEXT_FORM")}
     return calculation_signature([data, profile_settings])
 
 
@@ -195,6 +195,8 @@ def replace_project(project: Project) -> None:
     sync_sidebar_settings(project.settings, replace=True)
     state["project_name"] = project.name
     state["project_profiles"] = project.profiles
+    state.pop("export_profile_choices", None)
+    state["project_export_options"] = deepcopy(project.export_options)
     state["project_deformations"] = deepcopy(project.deformations) if project.deformations is not None else {}
     state["active_profile_id"] = project.selected_profile
     longitudinal = {

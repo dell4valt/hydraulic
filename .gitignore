@@ -68,8 +68,7 @@ docs/_build/
 # PyBuilder
 target/
 
-# pyenv
-.python-version
+# Virtual environment
 .venv
 
 # pipenv

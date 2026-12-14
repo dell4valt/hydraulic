@@ -1,6 +1,7 @@
 """Формат файлов проекта Hydraulic."""
 
 import json
+from datetime import date
 from math import isfinite
 from base64 import b64decode
 from copy import deepcopy
@@ -22,7 +23,7 @@ VERSION = 2
 # Эти параметры относятся к запуску программы, а не к данным проекта.
 _RUNTIME_SETTINGS = {
     "SHEZI_TYPE_DEFAULTS", "TEMP_DIR_NAME", "GRAPHICS_DIR_NAME", "FIG_DPI",
-    "PROFILE_SIZE", "LONGITUDINAL_SHEET_FORMATS", "DEBUG", "SAVE_REPORT", "PROFILE_SAVE_PICTURES", "CURVE_SAVE_PICTURES",
+    "PROFILE_SIZE", "LONGITUDINAL_SHEET_FORMATS", "EXPORT_SHEET_FORMATS", "DEBUG", "SAVE_REPORT", "PROFILE_SAVE_PICTURES", "CURVE_SAVE_PICTURES",
 }
 DEFAULT_SETTINGS = {
     name: deepcopy(value)
@@ -61,6 +62,48 @@ class Project:
     deformations: dict[str, dict] | None = None
     longitudinal_stations: dict[str, float] = field(default_factory=dict)
     longitudinal_slopes: dict[str, float] = field(default_factory=dict)
+    export_options: dict[str, str | int] = field(default_factory=dict)
+
+
+def shared_export_options(options, selected):
+    """Объединяет прежние наборы настроек с приоритетом активного створа."""
+    if options and all(isinstance(value, dict) for value in options.values()):
+        merged = {}
+        for fields in options.values():
+            merged.update(fields)
+        merged.update(options.get(selected, {}))
+        options = merged
+    if "x" in options or "y" in options:
+        options = options.copy()
+        for axis in ("x", "y"):
+            if axis in options:
+                value = options.pop(axis)
+                for kind in ("cross", "longitudinal"):
+                    options.setdefault(f"{kind}_{axis}", value)
+    return options
+
+
+def _load_export_options(document, selected):
+    options = document.get("export_options", {})
+    error = "Неверные параметры экспорта профилей."
+    if not isinstance(options, dict):
+        raise ValueError(error)
+    options = shared_export_options(options, selected)
+    numbers = {"cross_x", "cross_y", "longitudinal_x", "longitudinal_y", "page", "pages_total", "page_continuous"}
+    texts = {"project_name", "document_type", "document_name", "organization", "shifr",
+             "stage", "city", "year", "author", "reviewer"}
+    for name, value in options.items():
+        if name in numbers:
+            if type(value) is not int or not 1 <= value <= 2**53 - 1:
+                raise ValueError(error)
+        elif name == "issue_date":
+            try:
+                date.fromisoformat(value)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("Неверная дата основной надписи.") from exc
+        elif name not in texts or not isinstance(value, str):
+            raise ValueError(error)
+    return options
 
 
 def _validate_deformations(value: object, profiles: dict) -> dict | None:
@@ -121,6 +164,10 @@ def _validate_setting(value, default, name: str, group: str) -> None:
         valid = valid_type and minimum <= value <= maximum
     elif group == "LONGITUDINAL_SHEET_FORMAT":
         valid = valid and value in config.LONGITUDINAL_SHEET_FORMATS
+    elif group in ("EXPORT_FIRST_FORM", "EXPORT_NEXT_FORM"):
+        valid = valid and value in (3, 5, 6)
+    elif group == "EXPORT_SHEET_FORMAT":
+        valid = valid and value in config.EXPORT_SHEET_FORMATS
     elif group == "COLOR":
         valid = valid and is_color_like(value)
     elif group == "SHEZI_TYPE":
@@ -173,6 +220,7 @@ def dump_project(project: Project) -> bytes:
             "version": VERSION,
             "name": project.name,
             "settings": project.settings,
+            "export_options": project.export_options,
             "profiles": [{"id": key, "parameters": data} for key, data in project.profiles.items()],
             "selected_profile": project.selected_profile,
             "longitudinal_profiles": project.longitudinal_profiles,
@@ -200,7 +248,7 @@ def load_project(data: bytes) -> Project:
         raise ValueError("Эта версия формата проекта не поддерживается.")
     settings = document.get("settings")
     if isinstance(settings, dict):
-        for name in (*LONGITUDINAL_DRAWING_SETTINGS, "DECIMALS"):
+        for name in (*LONGITUDINAL_DRAWING_SETTINGS, "EXPORT_SHEET_FORMAT", "EXPORT_FIRST_FORM", "EXPORT_NEXT_FORM", "DECIMALS"):
             settings.setdefault(name, deepcopy(DEFAULT_SETTINGS[name]))
     _validate_settings(settings)
     if document["version"] == 1:
@@ -256,6 +304,7 @@ def load_project(data: bytes) -> Project:
         longitudinal_slopes={key: slope for key, slope in slopes.items() if key in profiles},
         longitudinal_stations={key: distance for key, distance in stations.items() if key in profiles},
         deformations=deformations,
+        export_options=_load_export_options(document, selected),
         **longitudinal,
     )
 
