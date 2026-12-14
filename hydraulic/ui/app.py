@@ -102,7 +102,9 @@ def run() -> None:
     state["project_export_options"] = shared_export_options(
         state.get("project_export_options", {}), state.get("active_profile_id")
     )
-    editing_profiles = page.url_path == profiles_page.url_path
+    editing_profiles = page.url_path == profiles_page.url_path or (
+        page.url_path == calculation_page.url_path and bool(state["project_profiles"])
+    )
     if not editing_profiles:
         st.session_state.pop("profile_leave_action", None)
     st.html(_PAGE_MENU_STYLE)

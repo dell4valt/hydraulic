@@ -26,7 +26,10 @@ from hydraulic.ui.profile_situation import bank_type, situation_name, situation_
 from hydraulic.ui.profile_preview import render_profile_preview
 from hydraulic.ui.situation_shortcuts import situation_cancelled
 from hydraulic.ui.roughness_table import select_roughness_row
-from hydraulic.ui.project_ui import add_project_profiles, delete_project_profile, mark_profiles_changed
+from hydraulic.ui.project_ui import delete_project_profile
+from hydraulic.ui.profile_editing import (
+    _cancel_profile_navigation, _confirm_profile_leave, _number_or_text, _save_profile,
+)
 
 
 _SECTOR_MODE_ICONS = {
@@ -231,16 +234,6 @@ def _table_draft(key: str, table: str, rows: list) -> dict:
     return draft
 
 
-def _number_or_text(value: str | None) -> float | str | None:
-    if value is None:
-        return None
-    try:
-        number = float(value.replace(",", "."))
-    except ValueError:
-        return value
-    return number if isfinite(number) else value
-
-
 def _edit_survey_date(value: str, key: str) -> str:
     saved_date = None
     if value:
@@ -257,47 +250,6 @@ def _edit_survey_date(value: str, key: str) -> str:
     if selected == saved_date:
         return value
     return selected.strftime("%d.%m.%Y") if selected else ""
-
-
-def _edit_probabilities(data: dict, key: str) -> tuple[list, int | None]:
-    st.subheader("Обеспеченности и расходы")
-    st.caption("Отметьте одну строку для расчётного уровня высоких вод (РУВВ).")
-    state = st.session_state
-    draft_key = "profile_probability_draft"
-    draft = state.get(draft_key)
-    if draft is None or draft["profile_key"] != key or (
-        draft["editor_key"] not in state and not draft.pop("pending", False)
-    ):
-        rows = [
-            {"label": str(label), "flow": flow, "ruvv": index == data["design_water_level_index"]}
-            for index, (label, flow) in enumerate(data["probability"])
-        ]
-        draft = {"profile_key": key, "editor_key": f"{key}_probability", "rows": rows, "revision": 0}
-    state[draft_key] = draft
-
-    editor_key = draft["editor_key"]
-    rows = _edit_rows(editor_key, draft["rows"], {
-        "label": ("Обеспеченность (%) или метка", "string"),
-        "flow": ("Расход, м³/с", "Float64"),
-        "ruvv": ("РУВВ", "boolean"),
-    }, show_index=True)
-    selected = [index for index, row in enumerate(rows) if row["ruvv"]]
-    if len(selected) > 1:
-        deleted = set(state[editor_key]["deleted_rows"])
-        remaining = [row for index, row in enumerate(draft["rows"]) if index not in deleted]
-        previous = next((index for index, row in enumerate(remaining) if row["ruvv"]), None)
-        chosen = next(index for index in reversed(selected) if index != previous)
-        for index, row in enumerate(rows):
-            row["ruvv"] = index == chosen
-        revision = draft["revision"] + 1
-        state[draft_key] = {
-            "profile_key": key, "editor_key": f"{key}_{revision}_probability", "rows": rows, "revision": revision,
-            "pending": True,
-        }
-        st.rerun()
-
-    probabilities = [[_number_or_text(row["label"]), row["flow"]] for row in rows]
-    return probabilities, selected[0] if selected else None
 
 
 def _line_fields(fields, line, key, *, disabled=False):
@@ -1087,7 +1039,6 @@ def _edit_profile(data: dict, key: str, initial_manual_waterline: bool) -> dict:
             except ValueError as exc:
                 st.warning(str(exc))
 
-    probability_section = st.container()
 
     with st.expander("Границы и ситуация"):
         left, right = st.columns(2)
@@ -1155,9 +1106,6 @@ def _edit_profile(data: dict, key: str, initial_manual_waterline: bool) -> dict:
             manual_water_elevation if is_number(manual_water_elevation) else None, manual_waterline, history,
         )
 
-    with probability_section:
-        probabilities, design_index = _edit_probabilities(data, key)
-
     updates = {"sectors": extended_sectors} if extended_sectors is not None else {}
     replay = chart_edit is not None and chart_edit.pop("_history_replay", False)
     if chart_edit is not None:
@@ -1206,8 +1154,8 @@ def _edit_profile(data: dict, key: str, initial_manual_waterline: bool) -> dict:
         "dh": dh,
         "points": [[row["x"], row["y"]] for row in points],
         "sectors": sectors,
-        "probability": probabilities,
-        "design_water_level_index": design_index,
+        "probability": data["probability"],
+        "design_water_level_index": data["design_water_level_index"],
         "erosion_limit": erosion_limit,
         "erosion_limit_coord": [row["x"] for row in limits],
         "top_limit": top_limit,
@@ -1216,50 +1164,6 @@ def _edit_profile(data: dict, key: str, initial_manual_waterline: bool) -> dict:
         "situation": situation,
         "situation_borders": borders,
     }
-
-
-def _save_profile(payload: dict, profile_id: str | None) -> None:
-    if payload["design_water_level_index"] is None:
-        raise ValueError("Отметьте строку РУВВ в таблице обеспеченностей и расходов.")
-    updated = validate_profile_data(payload)
-    state = st.session_state
-    if profile_id is None:
-        add_project_profiles([updated])
-        state.pop("profile_copy", None)
-        state.pop("new_profile_draft", None)
-    else:
-        state["project_profiles"][profile_id] = updated
-        mark_profiles_changed()
-    state["profile_editor_revision"] = state.get("profile_editor_revision", 0) + 1
-
-
-
-def _cancel_profile_navigation() -> None:
-    st.session_state.pop("profile_leave_action", None)
-
-
-@st.dialog("Несохранённые изменения створа", on_dismiss=_cancel_profile_navigation)
-def _confirm_profile_leave(action, payload: dict, profile_id: str | None) -> None:
-    st.write("В створе есть несохранённые изменения. Сохраните их или продолжите без сохранения.")
-    controls = st.container(horizontal=True)
-    if controls.button("Отмена", key="profile_leave_cancel"):
-        _cancel_profile_navigation()
-        st.rerun()
-    if controls.button("Сохранить", type="primary", key="profile_leave_save"):
-        try:
-            _save_profile(payload, profile_id)
-        except ValueError as exc:
-            st.error(f"Не удалось сохранить створ: {exc}")
-        else:
-            _cancel_profile_navigation()
-            action()
-    if controls.button("Продолжить без сохранения", key="profile_leave_discard"):
-        state = st.session_state
-        state.pop("new_profile_draft", None)
-        state.pop("profile_copy", None)
-        state["profile_editor_revision"] = state.get("profile_editor_revision", 0) + 1
-        _cancel_profile_navigation()
-        action()
 
 
 def _start_new_profile(source_id=None):
@@ -1355,7 +1259,6 @@ def render_profiles() -> None:
         **data,
         "manual_waterline": initial_manual_waterline,
         "dh": round(data["dh"]),
-        "probability": [[_number_or_text(str(label)), flow] for label, flow in data["probability"]],
     }
     has_changes = draft or payload != baseline
     status = actions.empty()

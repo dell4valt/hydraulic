@@ -20,6 +20,58 @@ from hydraulic.ui.project_ui import (
 )
 from hydraulic.ui.page_layout import page_heading
 from hydraulic.ui.profile_preview import render_profile_preview
+from hydraulic.ui.profile_editing import (
+    _cancel_profile_navigation, _confirm_profile_leave, _number_or_text, _save_profile,
+)
+
+
+def _edit_probabilities(data: dict, key: str) -> tuple[list, int | None]:
+    st.markdown("#### Обеспеченности и расходы")
+    st.caption("Отметьте одну строку для расчётного уровня высоких вод (РУВВ).")
+    state = st.session_state
+    draft_key = "profile_probability_draft"
+    draft = state.get(draft_key)
+    if draft is None or draft["profile_key"] != key or (
+        draft["editor_key"] not in state and not draft.pop("pending", False)
+    ):
+        rows = [
+            {"label": str(label), "flow": flow, "ruvv": index == data["design_water_level_index"]}
+            for index, (label, flow) in enumerate(data["probability"])
+        ]
+        draft = {"profile_key": key, "editor_key": f"{key}_probability", "rows": rows, "revision": 0}
+    state[draft_key] = draft
+
+    editor_key = draft["editor_key"]
+    frame = pd.DataFrame(draft["rows"], columns=["label", "flow", "ruvv"]).astype(
+        {"label": "string", "flow": "Float64", "ruvv": "boolean"}
+    )
+    edited = st.data_editor(
+        frame, key=editor_key, num_rows="dynamic", hide_index=True, width="stretch",
+        height=min(325, 38 + 35 * (len(frame) + 1)),
+        column_config={
+            "label": st.column_config.TextColumn("P, %", help="Обеспеченность в процентах или текстовая метка"),
+            "flow": st.column_config.NumberColumn("Q, м³/с", format=fmt("flow"), min_value=0.0, help="Расход воды"),
+            "ruvv": st.column_config.CheckboxColumn("РУВВ", width=63, help="Расчётный уровень высоких вод"),
+        },
+    )
+    rows = edited.astype(object).where(edited.notna(), None).to_dict("records")
+    selected = [index for index, row in enumerate(rows) if row["ruvv"]]
+    if len(selected) > 1:
+        deleted = set(state[editor_key]["deleted_rows"])
+        remaining = [row for index, row in enumerate(draft["rows"]) if index not in deleted]
+        previous = next((index for index, row in enumerate(remaining) if row["ruvv"]), None)
+        chosen = next(index for index in reversed(selected) if index != previous)
+        for index, row in enumerate(rows):
+            row["ruvv"] = index == chosen
+        revision = draft["revision"] + 1
+        state[draft_key] = {
+            "profile_key": key, "editor_key": f"{key}_{revision}_probability", "rows": rows, "revision": revision,
+            "pending": True,
+        }
+        st.rerun()
+
+    probabilities = [[_number_or_text(row["label"]), row["flow"]] for row in rows]
+    return probabilities, selected[0] if selected else None
 
 
 def parameter_signature() -> tuple[object, ...]:
@@ -125,6 +177,65 @@ with st.sidebar:
             on_change="ignore",
         )
 
+result_sections = ["Обзор", "Графики", "Таблицы"]
+section_state_key = "active_calculation_section"
+section_widget_key = "calculation_result_tabs"
+
+
+def save_active_section() -> None:
+    """Сохраняет выбранную вкладку при переходах между страницами приложения."""
+    st.session_state[section_state_key] = st.session_state[section_widget_key]
+
+
+if st.session_state.get(section_widget_key) not in result_sections:
+    saved_section = st.session_state.get(section_state_key)
+    st.session_state[section_widget_key] = saved_section if saved_section in result_sections else result_sections[0]
+
+overview_tab, charts_tab, tables_tab = st.tabs(
+    result_sections,
+    key=section_widget_key,
+    on_change=save_active_section,
+)
+
+with overview_tab:
+    main_charts = st.columns([1.6, 1])
+    summary_slot = main_charts[1].empty()
+    probability_section = main_charts[1].container(border=True, gap="small")
+
+state = st.session_state
+editor_key = f"calculation_{state.get('project_generation', 0)}_{source_key}_{state.get('profile_editor_revision', 0)}"
+with probability_section:
+    probabilities, design_index = _edit_probabilities(source, editor_key)
+baseline = [[_number_or_text(str(label)), flow] for label, flow in source["probability"]]
+changed = probabilities != baseline or design_index != source["design_water_level_index"]
+payload = {**source, "probability": probabilities, "design_water_level_index": design_index}
+if changed:
+    try:
+        _save_profile(payload, source_key)
+    except ValueError as exc:
+        probability_section.error(str(exc))
+        if state.get("calculation_results_by_source", {}).get(source_key):
+            probability_section.warning("Результаты приведены для сохранённых расходов.")
+    else:
+        source = profiles[source_key]
+        changed = False
+        if state.get("automatic_recalculation_enabled"):
+            state["calculation_recalc_pending_since"] = time.monotonic()
+            state.pop("calculation_recalc_toast_shown", None)
+        if not state.get("profile_leave_action") and not state.get("calculate_profile"):
+            st.rerun()
+
+if action := state.get("profile_leave_action"):
+    if changed:
+        _confirm_profile_leave(action, payload, source_key)
+        st.stop()
+    _cancel_profile_navigation()
+    action()
+
+calculate_clicked = actions.button(
+    "Рассчитать", icon=":material/calculate:", type="primary", key="calculate_profile", disabled=changed,
+)
+
 settings = st.session_state["project_settings"]
 calculation_key = profile_calculation_signature(source, settings)
 results_by_source = st.session_state.setdefault("calculation_results_by_source", {})
@@ -143,11 +254,7 @@ if (
     st.session_state["calculation_recalc_pending_since"] = time.monotonic()
 
 automatic_recalculation_requested = st.session_state.pop("automatic_recalculation_requested", False)
-calculate_clicked = actions.button(
-    "Рассчитать", icon=":material/calculate:", type="primary", key="calculate_profile",
-)
-
-if calculate_clicked or automatic_recalculation_requested:
+if not changed and (calculate_clicked or automatic_recalculation_requested):
     status.caption("Выполняется расчёт…")
     st.session_state.pop("calculation_recalc_pending_since", None)
     st.session_state.pop("calculation_recalc_toast_shown", None)
@@ -177,7 +284,9 @@ if calculate_clicked or automatic_recalculation_requested:
 
 calculation_failed = st.session_state.get("automatic_recalculation_failed_key") == calculation_key
 has_current_calculation = not calculation_failed and current_result.get("calculation_key") == calculation_key
-if calculation_failed or not current_result:
+if changed:
+    status.caption("Требуется перерасчёт")
+elif calculation_failed or not current_result:
     status.caption("Расчёт не выполнен")
 elif has_current_calculation:
     status.caption("Расчёт актуален")
@@ -213,7 +322,8 @@ def monitor_calculation_parameters() -> None:
         st.rerun()
 
 
-monitor_calculation_parameters()
+if not changed:
+    monitor_calculation_parameters()
 
 deformations = st.session_state.get("project_deformations", {})
 longitudinal = st.session_state.get("longitudinal_state", {})
@@ -240,36 +350,15 @@ def render_calculated_profile():
         st.pyplot(figure, use_container_width=True)
 
 
-result_sections = ["Обзор", "Графики", "Таблицы"]
-section_state_key = "active_calculation_section"
-section_widget_key = "calculation_result_tabs"
-
-
-def save_active_section() -> None:
-    """Сохраняет выбранную вкладку при переходах между страницами приложения."""
-    st.session_state[section_state_key] = st.session_state[section_widget_key]
-
-
-if st.session_state.get(section_widget_key) not in result_sections:
-    saved_section = st.session_state.get(section_state_key)
-    st.session_state[section_widget_key] = saved_section if saved_section in result_sections else result_sections[0]
-
-overview_tab, charts_tab, tables_tab = st.tabs(
-    result_sections,
-    key=section_widget_key,
-    on_change=save_active_section,
-)
-
 if overview_tab.open:
     with overview_tab:
         if has_selected_calculation:
             levels = calculated.levels_result
 
-            main_charts = st.columns([1.6, 1])
             with main_charts[0]:
                 with st.container(border=True, key=f"overview_profile_{source_key[:16]}"):
                     render_calculated_profile()
-            with main_charts[1]:
+            with summary_slot.container():
                 with st.container(border=True):
                     summary = "\n".join(
                         f"- **P{p}**: *{display(q, 'flow')}* м³/с, **H{p}:** *{display(h, 'elevation')}* м, "
@@ -300,8 +389,8 @@ if overview_tab.open:
 
             st.caption(f"Расчётных участков: {len(calculated.sectors_result)}")
         else:
-            st.info("Задайте параметры в боковой панели и нажмите «Рассчитать».")
-            with st.container(border=True, key=f"overview_profile_{source_key[:16]}"):
+            summary_slot.info("Задайте расходы и параметры расчёта, затем нажмите «Рассчитать».")
+            with main_charts[0].container(border=True, key=f"overview_profile_{source_key[:16]}"):
                 st.markdown("#### Поперечный профиль")
                 render_source_preview("overview")
 

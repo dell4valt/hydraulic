@@ -272,34 +272,29 @@ def test_profile_selects_one_design_water_level_in_probability_table():
     app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
     app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
     click(app, "Новый створ")
-    assert any(button.label == "Сохранить створ" for button in app.main.button)
+    assert not any(frame.proto.id.endswith("_probability") for frame in app.dataframe)
+    next(field for field in app.text_input if field.label == "Название створа").set_value("Другой створ")
+    click(app, "Сохранить створ")
+    app.switch_page("hydraulic/ui/app_pages/calculation.py").run()
     edit_profile_table(app, "probability", added_rows=[
         {"label": "0,5", "flow": 1.5}, {"label": "Паводок", "flow": 3},
-    ], save=True)
+    ])
     assert not app.error
     profile_id = app.session_state["active_profile_id"]
-    assert next(button for button in app.main.button if button.label == "Сохранить створ").proto.disabled
-    next(field for field in app.text_input if field.label == "Название створа").set_value("Другой створ")
+    assert not any(button.label == "Сохранить расходы" for button in app.button)
     edit_profile_table(app, "probability", edited_rows={1: {"ruvv": True}})
-    assert not next(button for button in app.main.button if button.label == "Сохранить створ").proto.disabled
     table = next(frame for frame in app.dataframe if frame.proto.id.endswith("_probability"))
     assert list(table.value.columns) == ["label", "flow", "ruvv"]
     assert table.value["ruvv"].tolist() == [False, True, False]
-    click(app, "Сохранить створ")
-    links = next(component.proto for component in app.sidebar.get("bidi_component")
-                 if component.proto.component_name.endswith("hydraulic_profile_json_links"))
-    assert ">Скачать JSON</a>" in links.html_content
-    assert ">Импортировать JSON</a>" in links.html_content
-    assert json.loads(links.json)["export"]["filename"] == "Другой створ.json"
     saved = app.session_state["project_profiles"][profile_id]
     assert saved["design_water_level_index"] == 1
     assert saved["title"] == "Другой створ"
     assert saved["probability"] == [[1, 2], [0.5, 1.5], ["Паводок", 3]]
 
-    edit_profile_table(app, "probability", deleted_rows=[0], save=True)
+    edit_profile_table(app, "probability", deleted_rows=[0])
     assert not app.error
     assert app.session_state["project_profiles"][profile_id]["design_water_level_index"] == 0
-    edit_profile_table(app, "probability", edited_rows={0: {"ruvv": False}}, save=True)
+    edit_profile_table(app, "probability", edited_rows={0: {"ruvv": False}})
     assert "Отметьте строку РУВВ" in app.error[0].value
 
 
@@ -371,6 +366,8 @@ def test_leaving_profile_with_invalid_edits_keeps_the_dialog_open():
     app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
     app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
     click(app, "Новый створ")
+    click(app, "Сохранить створ")
+    app.switch_page("hydraulic/ui/app_pages/calculation.py").run()
     edit_profile_table(app, "probability", edited_rows={0: {"ruvv": False}})
     click(app, "Настройки")
     click(app, "Сохранить")
@@ -379,7 +376,7 @@ def test_leaving_profile_with_invalid_edits_keeps_the_dialog_open():
     click(app, "Продолжить без сохранения")
     assert not app.get("dialog")
     assert not app.session_state.get("new_profile_draft")
-    assert not app.session_state["project_profiles"]
+    assert next(iter(app.session_state["project_profiles"].values()))["design_water_level_index"] == 0
 
 
 @pytest.mark.parametrize("confirm, expected_title", [
@@ -1066,7 +1063,10 @@ def test_project_restores_native_profiles_and_settings_without_excel():
     step = next(field for field in app.number_input if field.label == "Расчётный шаг, см")
     assert type(step.value) is int
     step.set_value(4)
-    edit_profile_table(app, "probability", edited_rows={0: {"label": "0.123"}}, save=True)
+    click(app, "Сохранить створ")
+    app.switch_page("hydraulic/ui/app_pages/calculation.py").run()
+    edit_profile_table(app, "probability", edited_rows={0: {"label": "0.123"}})
+    app.switch_page("hydraulic/ui/app_pages/profiles.py").run()
     assert not app.error
     assert app.date_input[0].value == date(2024, 5, 12)
     manual_id = app.session_state["active_profile_id"]
