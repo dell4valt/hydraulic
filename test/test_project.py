@@ -632,7 +632,10 @@ def test_profile_edits_points_on_chart_and_preserves_references():
     assert saved["points"] == [[0, 2], [6.5, 0.8], [10, 2]]
     assert saved["situation"][0]["start_point"] == saved["situation_borders"][0]["point"] == 1
 
-    edit_profile_table(app, "erosion", added_rows=[{"x": 1}, {"x": 3}])
+    assert not any(frame.proto.id.endswith("_erosion") for frame in app.dataframe)
+    assert not any(field.label in ("Отметка границы размыва, м", "Отметка верхней границы, м")
+                   for field in app.number_input)
+    saved.update(erosion_limit_coord=[1, 3], erosion_limit=-1, top_limit=4)
     edit_profile_table(app, "top_limits", added_rows=[
         {"elevation": 3, "start_x": 2, "end_x": 4, "description": "Настил"},
     ])
@@ -640,8 +643,11 @@ def test_profile_edits_points_on_chart_and_preserves_references():
     for destination, expected in ((-2, [0, 8.5, 12]), (-1, [0, 9.5, 13])):
         point_event(move=0, origin={"x": 0, "y": 2}, dx=destination, dy=0)
         assert table("points")["x"].tolist() == expected
-    assert table("erosion")["x"].tolist() == [4, 6]
     assert table("top_limits")[["start_x", "end_x"]].iloc[0].tolist() == [5, 7]
+    click(app, "Сохранить створ")
+    saved = app.session_state["project_profiles"][app.session_state["active_profile_id"]]
+    assert saved["erosion_limit_coord"] == [4, 6]
+    assert saved["erosion_limit"] == -1 and saved["top_limit"] == 4
 
 
 def test_profile_edits_situation_on_chart():

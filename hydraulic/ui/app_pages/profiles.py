@@ -1017,7 +1017,8 @@ def _edit_profile(data: dict, key: str, initial_manual_waterline: bool) -> dict:
     situation_draft = _table_draft(key, "situation", data["situation"])
     border_draft = _table_draft(key, "borders", data["situation_borders"])
     top_limit_draft = _table_draft(key, "top_limits", data["top_limits"])
-    erosion_draft = _table_draft(key, "erosion", [[x] for x in data["erosion_limit_coord"]])
+    # Скрытые пикеты старых проектов участвуют в переносе нуля и отмене правок.
+    limits = st.session_state.get(f"{key}_erosion_points", [{"x": x} for x in data["erosion_limit_coord"]])
     extended_sectors = None
     with right:
         st.markdown("**Расчётные участки**")
@@ -1041,27 +1042,6 @@ def _edit_profile(data: dict, key: str, initial_manual_waterline: bool) -> dict:
 
 
     with st.expander("Границы и ситуация"):
-        left, right = st.columns(2)
-        with left:
-            erosion_limit = st.number_input(
-                "Отметка границы размыва, м",
-                value=None if data["erosion_limit"] is None else float(data["erosion_limit"]),
-                key=f"{key}_erosion_limit", format=fmt("elevation"),
-            )
-            limits = _edit_rows(erosion_draft["editor_key"], erosion_draft["rows"], {
-                "x": ("Пикетаж границы размыва, м", "Float64"),
-            })
-            st.caption("Укажите два пикетажа для одного интервала размыва или четыре для двух интервалов.")
-        with right:
-            top_limit = st.number_input(
-                "Отметка верхней границы, м",
-                value=None if data["top_limit"] is None else float(data["top_limit"]),
-                key=f"{key}_top_limit", format=fmt("elevation"),
-            )
-            top_description = st.text_input(
-                "Подпись верхней границы", data["top_limit_description"], key=f"{key}_top_limit_description",
-            )
-
         st.markdown("**Участки ситуации**")
         st.caption("Урез определяется по среднему отметок двух границ участков «УВ», «вода», «протока» или «ручей».")
         situation = _edit_rows(situation_draft["editor_key"], situation_draft["rows"], {
@@ -1131,9 +1111,12 @@ def _edit_profile(data: dict, key: str, initial_manual_waterline: bool) -> dict:
     if updates:
         drafts = {
             "points": point_draft, "sectors": sector_draft, "situation": situation_draft, "borders": border_draft,
-            "top_limits": top_limit_draft, "erosion": erosion_draft,
+            "top_limits": top_limit_draft,
         }
         for table, rows in updates.items():
+            if table == "erosion":
+                st.session_state[f"{key}_erosion_points"] = rows
+                continue
             revision = drafts[table]["revision"] + 1
             st.session_state[f"profile_{table}_table_draft"] = {
                 "key": key, "editor_key": f"{key}_{revision}_{table}", "rows": rows,
@@ -1156,10 +1139,10 @@ def _edit_profile(data: dict, key: str, initial_manual_waterline: bool) -> dict:
         "sectors": sectors,
         "probability": data["probability"],
         "design_water_level_index": data["design_water_level_index"],
-        "erosion_limit": erosion_limit,
+        "erosion_limit": data["erosion_limit"],
         "erosion_limit_coord": [row["x"] for row in limits],
-        "top_limit": top_limit,
-        "top_limit_description": top_description,
+        "top_limit": data["top_limit"],
+        "top_limit_description": data["top_limit_description"],
         "top_limits": top_limits,
         "situation": situation,
         "situation_borders": borders,
