@@ -18,10 +18,14 @@ def suggested_scale(span, size):
     return next(round(power * n) for n in (1, 2, 2.5, 5, 10) if round(power * n) >= target)
 
 
-def render_sheet_format(*, word=False):
+def _sheet_setting(kind):
+    return "EXPORT_LONGITUDINAL_SHEET_FORMAT" if kind == "longitudinal" else "EXPORT_SHEET_FORMAT"
+
+
+def render_sheet_format(kind):
     state = st.session_state
-    setting = "LONGITUDINAL_SHEET_FORMAT" if word else "EXPORT_SHEET_FORMAT"
-    formats = config.LONGITUDINAL_SHEET_FORMATS if word else config.EXPORT_SHEET_FORMATS
+    setting = _sheet_setting(kind)
+    formats = config.EXPORT_SHEET_FORMATS
     widget = f"sheet_{state.get('project_generation', 0)}_{setting}"
 
     def save_format():
@@ -33,14 +37,11 @@ def render_sheet_format(*, word=False):
         format_func=lambda name: f"{name} · %d × %d мм" % formats[name],
         key=widget, on_change=save_format,
     )
-    if word:
-        st.caption("Формат применяется при разбивке продольного профиля на листы.")
-    else:
-        st.caption("Формат общий для обоих профилей. Ширина листа при необходимости увеличивается кратно.")
+    st.caption("Ширина листа при необходимости увеличивается кратно.")
 
 
 def render_export(actions, key, signature=None, title=None, spans=None, build=None, *, parameters, drawings=None):
-    base = st.session_state["project_settings"]["EXPORT_SHEET_FORMAT"]
+    base = st.session_state["project_settings"][_sheet_setting(key)]
     width, height = config.EXPORT_SHEET_FORMATS[base]
     if not spans:
         if not st.session_state["project_profiles"]:
@@ -75,7 +76,7 @@ def render_export(actions, key, signature=None, title=None, spans=None, build=No
     with parameters:
         st.markdown(
             "**Масштаб**",
-            help="Масштабы поперечных и продольных профилей сохраняются отдельно. Основная надпись общая для проекта.",
+            help="Формат листа и масштабы сохраняются отдельно для поперечных и продольных профилей. Основная надпись общая для проекта.",
             width="content",
         )
         left, right = st.columns(2)

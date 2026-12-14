@@ -135,10 +135,11 @@ with tabs[active]:
     if kind in (cross, longitudinal):
         toolbar = actions
         actions = toolbar.container(horizontal=True, width="content", vertical_alignment="center")
-        slots = {ext: toolbar.empty() for ext in ("PDF", "DXF")}
+        formats = ("PDF", "DXF", "PNG") if kind == longitudinal else ("PDF", "DXF")
+        slots = {ext: toolbar.empty() for ext in formats}
         for ext, slot in slots.items():
             slot.button(f"Скачать {ext}", key=f"pending_{ext}", disabled=True,
-                        help="Сначала подготовьте DXF и PDF.")
+                        help="Выберите створы и уровни с отметками." if ext == "PNG" else "Сначала подготовьте DXF и PDF.")
 
     if not profiles:
         st.info("Добавьте створы на странице «Створ» или импортируйте их через меню «Проект».")
@@ -152,8 +153,7 @@ with tabs[active]:
         parameters = st.container(border=True)
         with parameters:
             st.subheader("Параметры экспорта")
-            word = kind == longitudinal and st.radio("Формат", ["PDF и DXF", "Word"], horizontal=True) == "Word"
-            render_sheet_format(word=word)
+            render_sheet_format("longitudinal" if kind == longitudinal else "cross")
 
     def show_files(result):
         if not result:
@@ -169,10 +169,7 @@ with tabs[active]:
                 st.caption(row)
 
     if kind == longitudinal:
-        if word:
-            for slot in slots.values():
-                slot.empty()
-        show_files(render_longitudinal(export=True, word=word, actions=actions, parameters=parameters))
+        show_files(render_longitudinal(export=True, actions=actions, parameters=parameters, png_slot=slots["PNG"]))
         st.stop()
 
     settings = state["project_settings"]

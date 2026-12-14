@@ -111,7 +111,7 @@ def render_chart(table, levels, axis):
     st.altair_chart(chart, width="stretch")
 
 
-def render_longitudinal_export(actions, table, levels, settings, axis, state, prefix, word, parameters):
+def render_longitudinal_export(actions, table, levels, settings, axis, state, prefix, png_slot, parameters):
     project_name = st.session_state["project_name"]
     signature = calculation_signature([project_name, levels, table.to_json(orient="split", double_precision=15), settings])
     has_elevations = bool(levels) and table[levels].notna().any().any()
@@ -133,13 +133,15 @@ def render_longitudinal_export(actions, table, levels, settings, axis, state, pr
     if has_elevations and axis == DISTANCE and len(stations) > 1:
         values = table[levels]
         spans = (table[DISTANCE].max() - table[DISTANCE].min(), values.max().max() - values.min().min() or 1)
-    if not word:
-        return render_export(actions, "longitudinal", signature, "Продольный профиль", spans, build_longitudinal, parameters=parameters)
-    if actions.button(
-        "Создать отчёт Word", type="primary", disabled=not has_elevations, width="stretch",
-        help=None if has_elevations else "Выберите уровень с отметками для построения чертежа.",
-    ):
-        with st.spinner("Формируется чертёж продольного профиля…"):
+    result = render_export(actions, "longitudinal", signature, "Продольный профиль", spans,
+                           build_longitudinal, parameters=parameters)
+    if not has_elevations:
+        return result
+
+    # PNG сохраняет исходную разбивку на листы и оформление графика Matplotlib.
+    drawing = state.get("drawing")
+    if not drawing or drawing[0] != signature:
+        try:
             images = []
             for figure in longitudinal_profile_figures(stations, levels):
                 image = BytesIO()
@@ -148,36 +150,36 @@ def render_longitudinal_export(actions, table, levels, settings, axis, state, pr
                 figure.savefig(image, format="png", dpi=max(dpi, 1))
                 images.append(image.getvalue())
                 figure.clear()
-            document = generate_longitudinal_report(project_name, images)
-            state["drawing"] = (signature, images, document)
-
-    drawing = state.get("drawing")
-    if not drawing:
-        return
-    if drawing[0] != signature:
-        st.caption("Чертёж устарел. Подготовьте его заново.")
-        return
-    _, images, document = drawing
+            state["drawing"] = (signature, images, None)
+        except Exception as exc:
+            st.warning(f"Не удалось подготовить PNG. {exc}")
+            return result
+    _, images, document = state["drawing"]
     name = sanitize_filename(project_name) or "project"
-    st.download_button(
-        "Скачать отчёт Word", document, file_name=f"{name}_продольный_профиль.docx",
-        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        on_click="ignore",
-    )
     page = 1
     if len(images) > 1:
-        page = st.selectbox("Лист чертежа", range(1, len(images) + 1), key=f"{prefix}_drawing_page")
+        page = parameters.selectbox("Лист PNG", range(1, len(images) + 1), key=f"{prefix}_drawing_page")
     image = images[page - 1]
     suffix = f"_{page}" if len(images) > 1 else ""
-    st.download_button(
+    png_slot.download_button(
         "Скачать PNG", image, file_name=f"{name}_продольный_профиль{suffix}.png",
         mime="image/png", on_click="ignore",
     )
-    with st.expander("Просмотр чертежа"):
+    with st.expander("Просмотр PNG и отчёт Word"):
+        if document is None and st.button("Создать отчёт Word"):
+            document = generate_longitudinal_report(project_name, images)
+            state["drawing"] = (signature, images, document)
+        if document is not None:
+            st.download_button(
+                "Скачать отчёт Word", document, file_name=f"{name}_продольный_профиль.docx",
+                mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                on_click="ignore",
+            )
         st.image(image, width="stretch")
+    return result
 
 
-def render_longitudinal(*, export=False, word=False, actions=None, parameters=None):
+def render_longitudinal(*, export=False, png_slot=None, actions=None, parameters=None):
     def save_selection(widget_key, state_key):
         state[state_key] = st.session_state[widget_key]
 
@@ -327,7 +329,7 @@ def render_longitudinal(*, export=False, word=False, actions=None, parameters=No
         if missing and any(level in calculated_options for level in levels):
             st.info(f"Нажмите «Рассчитать уровни» для расчёта для створов № {', '.join(missing)}.")
             return
-        return render_longitudinal_export(actions, table, levels, settings, axis, state, prefix, word, parameters)
+        return render_longitudinal_export(actions, table, levels, settings, axis, state, prefix, png_slot, parameters)
 
     st.subheader("Предварительный просмотр")
     if missing and any(level in calculated_options for level in levels):

@@ -42,7 +42,7 @@ def calculation_signature(data) -> str:
 
 
 def profile_calculation_signature(data, settings: dict) -> str:
-    profile_settings = {name: value for name, value in settings.items() if name not in (*LONGITUDINAL_DRAWING_SETTINGS, "EXPORT_SHEET_FORMAT", "EXPORT_FIRST_FORM", "EXPORT_NEXT_FORM")}
+    profile_settings = {name: value for name, value in settings.items() if name not in (*LONGITUDINAL_DRAWING_SETTINGS, "EXPORT_SHEET_FORMAT", "EXPORT_LONGITUDINAL_SHEET_FORMAT", "EXPORT_FIRST_FORM", "EXPORT_NEXT_FORM")}
     return calculation_signature([data, profile_settings])
 
 
@@ -55,6 +55,7 @@ def sync_sidebar_settings(settings: dict, *, replace: bool = False) -> None:
 
 def effective_settings() -> dict:
     settings = st.session_state.get("project_settings", DEFAULT_SETTINGS).copy()
+    settings.setdefault("EXPORT_LONGITUDINAL_SHEET_FORMAT", settings["EXPORT_SHEET_FORMAT"])
     for key, name in SIDEBAR_SETTINGS.items():
         if key in st.session_state:
             value = st.session_state[key]

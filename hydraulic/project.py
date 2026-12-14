@@ -166,7 +166,7 @@ def _validate_setting(value, default, name: str, group: str) -> None:
         valid = valid and value in config.LONGITUDINAL_SHEET_FORMATS
     elif group in ("EXPORT_FIRST_FORM", "EXPORT_NEXT_FORM"):
         valid = valid and value in (3, 5, 6)
-    elif group == "EXPORT_SHEET_FORMAT":
+    elif group in ("EXPORT_SHEET_FORMAT", "EXPORT_LONGITUDINAL_SHEET_FORMAT"):
         valid = valid and value in config.EXPORT_SHEET_FORMATS
     elif group == "COLOR":
         valid = valid and is_color_like(value)
@@ -250,6 +250,7 @@ def load_project(data: bytes) -> Project:
     if isinstance(settings, dict):
         for name in (*LONGITUDINAL_DRAWING_SETTINGS, "EXPORT_SHEET_FORMAT", "EXPORT_FIRST_FORM", "EXPORT_NEXT_FORM", "DECIMALS"):
             settings.setdefault(name, deepcopy(DEFAULT_SETTINGS[name]))
+        settings.setdefault("EXPORT_LONGITUDINAL_SHEET_FORMAT", settings["EXPORT_SHEET_FORMAT"])
     _validate_settings(settings)
     if document["version"] == 1:
         return _migrate_workbook_project(document, settings)
