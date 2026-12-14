@@ -17,7 +17,7 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Rectangle
 from matplotlib.textpath import TextToPath
 
-from hydraulic.precision import COLUMNS, display, fmt, spec, station_label
+from hydraulic.precision import COLUMNS, display, fmt, spec, plot_station_label
 # from hydraulic.profile import Morfostvor
 import hydraulic.config as config
 from hydraulic.lib import closest_upper_multiple, get_water_sections, text_sanitize
@@ -1675,7 +1675,8 @@ class GraphProfile(Graph):
     def set_style(self):
         self.ax.set_ylim(self._y_lim)
         style_profile_axes(self.ax, self.morfostvor.title)
-        self.ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda x, pos: station_label(x)))
+        self.ax.xaxis.set_major_locator(matplotlib.ticker.MaxNLocator(nbins="auto", integer=True, min_n_ticks=1))
+        self.ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(plot_station_label))
 
         self.ax_bottom.spines["top"].set_visible(False)
         for side in ("left", "right", "bottom"):

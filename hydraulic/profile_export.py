@@ -33,6 +33,7 @@ from matplotlib.ticker import AutoMinorLocator, FixedLocator, FuncFormatter, Max
 from matplotlib.transforms import Bbox
 
 from hydraulic import config as style
+from hydraulic.precision import station_label
 
 MM = 25.4 / 72
 MAIN_MM = 0.50
@@ -443,6 +444,7 @@ def _layout(figure, axis, horizontal, vertical, label_width, base, form=3, *, wi
         _dxf_elevation_ticks(axis, vertical, True)
         height = axis.viewLim.height * 1000 / vertical
         axis.xaxis.set_major_locator(MaxNLocator(nbins=max(1, min(12, int(width / 26)))))
+        axis.xaxis.set_major_formatter(FuncFormatter(lambda x, _: station_label(x)))
         if axis.get_title():
             axis.title.set_y(1 + max(0.1, 13 / height))
     if width_only:

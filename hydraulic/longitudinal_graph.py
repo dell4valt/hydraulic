@@ -10,7 +10,7 @@ from matplotlib.colors import to_hex
 from matplotlib.figure import Figure
 from matplotlib.ticker import AutoLocator, FixedLocator
 
-from hydraulic.precision import display, station_label
+from hydraulic.precision import display, plot_station_label, station_label
 from hydraulic import config
 from hydraulic.graph import style_profile_axes
 
@@ -41,7 +41,7 @@ def _number(value: float) -> str:
 
 
 def _picket(distance: float) -> str:
-    return station_label(distance)
+    return plot_station_label(distance)
 
 
 def _water_level(name: str) -> bool:
@@ -112,12 +112,13 @@ def _draw_sheet(stations, levels, styles, metric_axis, y_limits, y_ticks, page, 
     padding = (x[-1] - x[0]) * 0.055 or 0.5
     limits = (x[0] - padding, x[-1] + padding)
 
+    format_station = station_label if horizontal_scale is not None else _picket
     level_rows = [(fill(f"{normalize_probability_label(level)}, м", width=24), [
         display(value, "elevation") if isfinite(value := station.elevations.get(level, np.nan)) else "—"
         for station in stations
     ], styles[level]) for level in levels]
     rows = [
-        ("Пикетаж", [_picket(station.distance) if station.distance is not None else "—"
+        ("Пикетаж", [format_station(station.distance) if station.distance is not None else "—"
                      for station in stations], None),
         ("№ створа", [str(station.number) for station in stations], None),
         ("Расстояние, м", [

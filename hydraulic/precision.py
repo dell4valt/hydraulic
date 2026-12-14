@@ -35,3 +35,10 @@ def station_label(distance, divider=100):
     first, second = divmod(int(whole), divider)
     sign = "-" if distance < 0 else ""
     return f"{sign}{first}+{second:0{len(str(divider - 1))}d}" + (f".{fraction}" if fraction else "")
+
+
+def plot_station_label(distance, position=None):
+    """Пикетаж на графиках с округлением до целого метра."""
+    meters = round(distance)
+    station, offset = divmod(abs(meters), 100)
+    return f"{'-' if meters < 0 else ''}{station}+{offset:02d}"
