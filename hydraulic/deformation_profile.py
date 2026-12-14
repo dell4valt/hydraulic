@@ -68,7 +68,7 @@ def automatic_alignment_axis(process, points, crests):
     return None
 
 
-def _saved_alignment_forecast(profile_id, parameters, profiles):
+def _saved_alignment_forecast(profile_id, parameters, profiles, details=None):
     seasonal = parameters.get("alignment_seasonal")
     selected = [item for item in parameters.get("alignment_profiles", []) if item in profiles and item != profile_id]
     if seasonal is None or not selected:
@@ -85,7 +85,10 @@ def _saved_alignment_forecast(profile_id, parameters, profiles):
         origin = 0.0 if axis is None else axis
         aligned.append([(x - origin, y) for x, y in points])
     project_axis = profiles[profile_id]["points"][0][0] - aligned[0][0][0]
-    return [(x + project_axis, y - seasonal) for x, y in lower_envelope(aligned)]
+    envelope = lower_envelope(aligned)
+    if details is not None:
+        details.update(aligned=list(zip([profile_id, *selected], aligned)), envelope=envelope, origin=project_axis)
+    return [(x + project_axis, y - seasonal) for x, y in envelope]
 
 
 def _five_percent_mask(probabilities):
@@ -123,7 +126,7 @@ def dune_deformation(bed, surveyed, water):
     return 0.1 * 1.3 * (water - surveyed)
 
 
-def reach_survey_parameters(profile_id, parameters, profiles):
+def reach_survey_parameters(profile_id, parameters, profiles, *, details=None):
     """Подбирает значения по промерным створам и возвращает их с источниками."""
     selected = parameters.get("reach_profiles", profiles)
     observations = []
@@ -153,6 +156,9 @@ def reach_survey_parameters(profile_id, parameters, profiles):
                 water_at_bottom = water
                 depths.append((water - bottom, key))
         observations.append((bottom, water_at_bottom, key))
+        if details is not None:
+            maximum = max((value for value, item in depths if item == key), default=None)
+            details.setdefault("observations", []).append((key, bottom, water_at_bottom, maximum))
 
     automatic = {}
     if observations:
@@ -249,7 +255,7 @@ def mountain_forecast(discharge, elevation, slope, turbidity, armor, coefficient
     return selected, depth, maximum, elevation - maximum
 
 
-def _mountain_base(profile_id, calculated, parameters, profiles, longitudinal, lowest_bed):
+def _mountain_base(profile_id, calculated, parameters, profiles, longitudinal, lowest_bed, details=None):
     slope = parameters.get("mountain_slope")
     if slope is None:
         slope = mountain_profile_slope(
@@ -267,20 +273,28 @@ def _mountain_base(profile_id, calculated, parameters, profiles, longitudinal, l
     forecasts = {}
     for key, _, discharge, elevation in mountain_scenarios(calculated.levels_result):
         try:
-            _, _, _, forecast = mountain_forecast(
+            k, mean, maximum, forecast = mountain_forecast(
                 discharge, elevation, slope, turbidity / 1000 if turbidity is not None else None,
                 armor / 1000 if armor is not None else None, coefficient,
             )
-        except ValueError:
+        except ValueError as exc:
+            if details is not None:
+                details.setdefault("excluded", []).append((key, str(exc)))
             continue
         forecasts[key] = forecast
+        if details is not None:
+            details.setdefault("scenarios", []).append((key, discharge, elevation, k, mean, maximum, forecast))
     if not forecasts:
         return None
-    selected = forecasts.get(parameters.get("mountain_scenario"), min(forecasts.values()))
-    return min(lowest_bed, selected)
+    selected = parameters.get("mountain_scenario")
+    if selected not in forecasts:
+        selected = min(forecasts, key=forecasts.get)
+    if details is not None:
+        details.update(slope=slope, armor=armor, selected=selected)
+    return min(lowest_bed, forecasts[selected])
 
 
-def profile_scour(profile_id, calculated, parameters, profiles, longitudinal) -> ScourProfile:
+def profile_scour(profile_id, calculated, parameters, profiles, longitudinal, *, details=None) -> ScourProfile:
     """Восстанавливает линию размыва и отступления бровок по параметрам деформаций."""
     if not parameters:
         return ScourProfile([])
@@ -290,9 +304,12 @@ def profile_scour(profile_id, calculated, parameters, profiles, longitudinal) ->
     reduced_survey = process in REDUCED_SURVEY_PROCESSES and parameters.get("reduced_survey")
     use_scheme = process in (None, "free_meandering") or reduced_survey
     mountain = parameters.get("vertical_method") == "mountain_1972"
+    if details is not None:
+        details.update(scheme=bool(use_scheme), reduced=bool(reduced_survey))
     try:
         if parameters.get("vertical_method") == "reach_minimum":
-            effective = effective_reach_parameters(parameters, reach_survey_parameters(profile_id, parameters, profiles))
+            automatic = reach_survey_parameters(profile_id, parameters, profiles, details=details)
+            effective = effective_reach_parameters(parameters, automatic)
             surveyed = parameters.get("survey")
             water = parameters.get("five_percent")
             if surveyed is None:
@@ -303,13 +320,18 @@ def profile_scour(profile_id, calculated, parameters, profiles, longitudinal) ->
             if water is None and "reach_bottom" in effective:
                 water = calculate_five_percent_elevation(source)
             result = reach_minimum_ppr(effective, surveyed, water)
+            if details is not None:
+                details.update(reach=result, effective=effective, automatic=automatic, survey=surveyed, water=water)
             return reach_minimum_line(source, parameters, result[0]) if result is not None else ScourProfile([])
         if not use_scheme:
             text = parameters.get("scour_profile", {}).get(process)
             if text:
-                return ScourProfile(join_scour_line_to_bed(parse_scour_profile(text), points))
+                manual = parse_scour_profile(text)
+                if details is not None:
+                    details["manual"] = manual
+                return ScourProfile(join_scour_line_to_bed(manual, points))
             if process in VERTICAL_PROCESSES and not mountain:
-                aligned = _saved_alignment_forecast(profile_id, parameters, profiles)
+                aligned = _saved_alignment_forecast(profile_id, parameters, profiles, details)
                 if aligned:
                     return ScourProfile(aligned)
 
@@ -317,11 +339,11 @@ def profile_scour(profile_id, calculated, parameters, profiles, longitudinal) ->
         if mountain:
             if calculated is None:
                 return ScourProfile([])
-            base = _mountain_base(profile_id, calculated, parameters, profiles, longitudinal, lowest_bed)
+            base = _mountain_base(profile_id, calculated, parameters, profiles, longitudinal, lowest_bed, details)
         else:
             base = parameters.get("base")
             if base is None and use_scheme:
-                aligned = _saved_alignment_forecast(profile_id, parameters, profiles)
+                aligned = _saved_alignment_forecast(profile_id, parameters, profiles, details)
                 base = min((y for _, y in aligned), default=None)
             if base is None or base > lowest_bed:
                 return ScourProfile([])
@@ -340,10 +362,15 @@ def profile_scour(profile_id, calculated, parameters, profiles, longitudinal) ->
                 deformation = dune_deformation(bed, surveyed, water)
                 if deformation is None:
                     return ScourProfile([])
+                if details is not None:
+                    details.update(survey=surveyed, water=water, bed=bed, vertical=vertical, dune=deformation,
+                                   unadjusted=base)
                 base -= deformation
         if base is None or base > lowest_bed:
             return ScourProfile([])
 
+        if details is not None:
+            details["base"] = base
         horizontal = ScourProfile(horizontal_scour_line(points, base))
         if not use_scheme:
             return horizontal
@@ -366,5 +393,7 @@ def profile_scour(profile_id, calculated, parameters, profiles, longitudinal) ->
         )
         return ScourProfile(line, retreats)
     except ValueError:
+        if details is not None:
+            raise
         # Незаполненная или некорректная схема не мешает выпуску гидравлического отчёта.
         return ScourProfile([])

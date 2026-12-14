@@ -5,12 +5,11 @@ from functools import partial
 from pathlib import Path
 
 import streamlit as st
-from docx import Document
-from hydraulic.precision import display
 from pathvalidate import sanitize_filename
 
 from hydraulic import config
 from hydraulic.deformation_profile import profile_scour
+from hydraulic.deformation_report import generate_deformation_report
 from hydraulic.profile_data import make_morfostvor
 from hydraulic.report import generate_morfostvor_report
 from hydraulic.report_lib import insert_summary_QV_tables
@@ -38,52 +37,6 @@ def word_report(keys, combined):
             return output.read_bytes()
     finally:
         config.TEMP_DIR_NAME = previous
-
-
-def deformation_report(keys):
-    document = Document()
-    document.add_heading("Отчёт по деформациям", 0)
-    document.add_paragraph(state["project_name"])
-    methods = {
-        "vsn": "ВСН 163-83",
-        "mountain_1972": "Устойчивые аллювиальные русла горных рек, 1972",
-        "reach_minimum": "По минимуму дна на участке",
-    }
-    for index, key in enumerate(keys):
-        if index:
-            document.add_page_break()
-        source = profiles[key]
-        params = deformations.get(key, {})
-        profile = make_morfostvor(source)
-        if params.get("vertical_method") == "mountain_1972":
-            profile.calculate(levels_only=True)
-        else:
-            profile = None
-        scour = profile_scour(key, profile, params, profiles, inputs)
-        if not scour.line:
-            raise ValueError(f"Створ «{source['title']}». Задайте линию размыва на странице «Деформации».")
-        document.add_heading(source["title"], 1)
-        document.add_paragraph(methods[params.get("vertical_method", "vsn")])
-        bed = min(y for _, y in source["points"])
-        minimum = min(y for _, y in scour.line)
-        document.add_paragraph(f"Минимальная отметка дна — {display(bed, 'elevation')} м.")
-        document.add_paragraph(f"Минимальная отметка линии размыва — {display(minimum, 'elevation')} м.")
-        if scour.retreats is not None:
-            for bank, retreat in zip(("левого", "правого"), scour.retreats):
-                document.add_paragraph(f"Отступление {bank} берега — {display(retreat, 'station')} м.")
-        document.add_heading("Профиль возможного размыва", 2)
-        table = document.add_table(rows=1, cols=2)
-        table.style = "Table Grid"
-        table.cell(0, 0).text = "Пикетаж, м"
-        table.cell(0, 1).text = "Отметка, м"
-        for x, y in scour.line:
-            cells = table.add_row().cells
-            cells[0].text = display(x, "station")
-            cells[1].text = display(y, "elevation")
-    from io import BytesIO
-    data = BytesIO()
-    document.save(data)
-    return data.getvalue()
 
 
 def select_profiles():
@@ -185,12 +138,15 @@ with tabs[active]:
             st.caption("Перед созданием отчёта выбранные створы будут рассчитаны по параметрам проекта."
                        + (" В конце отчёта будут сводные таблицы." if combined else ""))
         else:
-            st.caption("В отчёт войдут отметки дна, координаты линии размыва и рассчитанные отступления берегов.")
+            st.caption("В отчёт войдут графики, исходные данные, расчёты по выбранной методике и таблицы деформаций.")
         request = (generation, signature, kind)
         if actions.button("Создать отчёт Word", type="primary"):
             try:
                 with st.spinner("Подготовка отчёта…"):
-                    data = word_report(keys, combined) if kind == hydraulic else deformation_report(keys)
+                    if kind == hydraulic:
+                        data = word_report(keys, combined)
+                    else:
+                        data = generate_deformation_report(state["project_name"], keys, profiles, deformations, inputs)
                     state["export_word"] = (request, data)
             except Exception as error:
                 st.error(f"Не удалось создать отчёт. {error}")
