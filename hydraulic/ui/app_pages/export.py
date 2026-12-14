@@ -100,8 +100,11 @@ with tabs[active]:
 
     if kind != longitudinal:
         keys = select_profiles()
+    if kind == cross:
+        calculation_status = st.container(gap="xsmall")
 
     if kind in (cross, longitudinal):
+        progress = st.container(gap=None)
         summary = st.empty()
         parameters = st.container(border=True)
         with parameters:
@@ -122,7 +125,7 @@ with tabs[active]:
                 st.caption(row)
 
     if kind == longitudinal:
-        show_files(render_longitudinal(export=True, actions=actions, parameters=parameters, png_slot=slots["PNG"]))
+        show_files(render_longitudinal(export=True, actions=actions, parameters=parameters, progress=progress, png_slot=slots["PNG"]))
         st.stop()
 
     settings = state["project_settings"]
@@ -165,7 +168,7 @@ with tabs[active]:
     pending = [key for key in keys if results.get(key, {}).get("calculation_key") != signatures[key]
                or signatures[key] == failed]
     if actions.button("Рассчитать уровни", icon=":material/calculate:"):
-        with st.spinner("Расчёт выбранных створов…"):
+        with calculation_status, st.spinner("Расчёт выбранных створов…"):
             for key in pending.copy():
                 source = profiles[key]
                 try:
@@ -182,13 +185,13 @@ with tabs[active]:
                 except Exception as error:
                     st.error(f"Створ «{source['title']}» — {error}")
     if pending:
-        st.info("Нажмите «Рассчитать уровни». Требуется расчёт для створов — "
+        calculation_status.info("Нажмите «Рассчитать уровни». Требуется расчёт для створов — "
                 + ", ".join(profiles[key]["title"] for key in pending))
         st.stop()
 
-    st.caption(f"Расчёт актуален для всех выбранных створов ({len(keys)}). Порядок листов соответствует проекту.")
+    calculation_status.caption(f"Расчёт актуален для всех выбранных створов ({len(keys)}). Порядок листов соответствует проекту.")
     limits = [results[key]["calculated"].fig_profile.ax.viewLim for key in keys]
     spans = max(box.width for box in limits), max(box.height for box in limits)
     jobs = [(f"Поперечный профиль · {profiles[key]['title']}", partial(cross_figure, key)) for key in keys]
     title = jobs[0][0] if len(jobs) == 1 else "Поперечные профили"
-    show_files(render_export(actions, "cross", signature, title, spans, drawings=jobs, parameters=parameters))
+    show_files(render_export(actions, "cross", signature, title, spans, drawings=jobs, parameters=parameters, progress=progress))

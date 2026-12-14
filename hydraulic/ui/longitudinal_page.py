@@ -111,7 +111,7 @@ def render_chart(table, levels, axis):
     st.altair_chart(chart, width="stretch")
 
 
-def render_longitudinal_export(actions, table, levels, settings, axis, state, prefix, png_slot, parameters):
+def render_longitudinal_export(actions, table, levels, settings, axis, state, prefix, png_slot, parameters, progress):
     project_name = st.session_state["project_name"]
     signature = calculation_signature([project_name, levels, table.to_json(orient="split", double_precision=15), settings])
     has_elevations = bool(levels) and table[levels].notna().any().any()
@@ -134,7 +134,7 @@ def render_longitudinal_export(actions, table, levels, settings, axis, state, pr
         values = table[levels]
         spans = (table[DISTANCE].max() - table[DISTANCE].min(), values.max().max() - values.min().min() or 1)
     result = render_export(actions, "longitudinal", signature, "Продольный профиль", spans,
-                           build_longitudinal, parameters=parameters)
+                           build_longitudinal, parameters=parameters, progress=progress)
     if not has_elevations:
         return result
 
@@ -179,7 +179,7 @@ def render_longitudinal_export(actions, table, levels, settings, axis, state, pr
     return result
 
 
-def render_longitudinal(*, export=False, png_slot=None, actions=None, parameters=None):
+def render_longitudinal(*, export=False, png_slot=None, actions=None, parameters=None, progress=None):
     def save_selection(widget_key, state_key):
         state[state_key] = st.session_state[widget_key]
 
@@ -329,7 +329,7 @@ def render_longitudinal(*, export=False, png_slot=None, actions=None, parameters
         if missing and any(level in calculated_options for level in levels):
             st.info(f"Нажмите «Рассчитать уровни» для расчёта для створов № {', '.join(missing)}.")
             return
-        return render_longitudinal_export(actions, table, levels, settings, axis, state, prefix, png_slot, parameters)
+        return render_longitudinal_export(actions, table, levels, settings, axis, state, prefix, png_slot, parameters, progress)
 
     st.subheader("Предварительный просмотр")
     if missing and any(level in calculated_options for level in levels):

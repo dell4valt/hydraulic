@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from copy import copy
 from dataclasses import dataclass, field
 
 import matplotlib
@@ -12,6 +13,7 @@ import scipy.interpolate as interpolate
 from labellines import labelLines
 from matplotlib import gridspec
 from matplotlib.font_manager import FontProperties
+from matplotlib.lines import Line2D
 from matplotlib.patches import Rectangle
 from matplotlib.textpath import TextToPath
 
@@ -20,6 +22,95 @@ from hydraulic.precision import COLUMNS, display, fmt, spec, station_label
 import hydraulic.config as config
 from hydraulic.lib import closest_upper_multiple, get_water_sections, text_sanitize
 from hydraulic.models import WaterSection
+
+
+class _CalculatedWaterline(Line2D):
+    """Штрихи привязаны к общей оси, а не к разным точкам начала урезов."""
+
+    def __init__(self, *args, order, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.order = order
+
+    def draw(self, renderer):
+        if not self.get_visible() or not self.is_dashed():
+            return super().draw(renderer)
+        start, end = self.get_xdata()
+        if end <= start:
+            return super().draw(renderer)
+        left, right = self.axes.get_xlim()
+        units = abs(right - left) * renderer.points_to_pixels(1) / self.axes.bbox.width
+        dash, gap = matplotlib.rcParams["lines.dashed_pattern"]
+        period = (dash + gap) * self.get_linewidth() * units
+        if period <= 0:
+            return
+        # Смещение на долю периода без коротких повторов между соседними уровнями.
+        origin = left + (self.order * 0.38196601125 % 1) * period
+        first = origin + np.floor((start - origin) / period) * period
+        starts = np.arange(first, end, period)
+        ends = np.minimum(starts + period * dash / (dash + gap), end)
+        starts = np.maximum(starts, start)
+        valid = ends > starts
+        if not valid.any():
+            return super().draw(renderer)
+        # Отдельные отрезки сохраняют фазу и в DXF, где тип линии не хранит смещение.
+        xs = np.column_stack((starts[valid], ends[valid], np.full(valid.sum(), np.nan))).ravel()
+        strokes = copy(self)
+        strokes.set_data(xs, np.full_like(xs, self.get_ydata()[0]))
+        strokes.set_linestyle("-")
+        strokes.set_solid_capstyle("butt")
+        Line2D.draw(strokes, renderer)
+
+
+def _water_shelves(references, lengths, left, right, spacing):
+    """В координатах направления полок верхняя точка должна быть первой."""
+    def layout(sign):
+        limit = right if sign == 1 else -left
+        bounds = []
+        for ((a, b), _, _, _, fraction), length in zip(references, lengths):
+            lo, hi = sorted((sign * a, sign * b))
+            # Если полка не помещается даже от края уреза, разворачиваем её.
+            direction = sign if lo + length <= limit else -sign
+            if direction == sign:
+                hi = min(hi, limit - length)
+            else:
+                lo = min(hi, max(lo, (left if sign == 1 else -right) + length))
+            bounds.append((lo, hi, lo + (hi - lo) * fraction, direction))
+
+        def positions(step):
+            # Ограничиваем каждую точку справа так, чтобы осталось место нижним.
+            caps = []
+            cap = float("inf")
+            for lo, hi, _, _ in reversed(bounds):
+                cap = min(hi, cap - step)
+                if cap < lo:
+                    return None
+                caps.append(cap)
+            result = []
+            previous = -float("inf")
+            for (lo, _, preferred, _), cap in zip(bounds, reversed(caps)):
+                previous = min(cap, max(lo, previous + step, preferred))
+                result.append(previous)
+            return result
+
+        for factor in (1, 0.75, 0.5, 0.25, 0.1, 0):
+            coords = positions(spacing * factor)
+            if coords is not None:
+                break
+        if coords is None:
+            # Раздельные рукава иногда исключают монотонный ряд.
+            coords = [item[2] for item in bounds]
+        result = []
+        overflow = flips = 0
+        for coord, length, (_, _, _, direction) in zip(coords, lengths, bounds):
+            x = sign * coord
+            end = x + direction * length
+            overflow += max(0, left - end, end - right)
+            flips += direction != sign
+            result.append((x, end))
+        inversions = sum(a > b for a, b in zip(coords, coords[1:]))
+        return (overflow, flips, inversions, -factor), result
+
+    return min((layout(1), layout(-1)), key=lambda item: item[0])[1]
 
 
 LEGACY_EROSION_LIMIT = "legacy_erosion_limit"
@@ -1762,6 +1853,7 @@ class GraphProfile(Graph):
         linewidth=config.LINE_WIDTH["water_line"],
         *,
         surveyed=False,
+        order=0,
     ):
         """
         Функция отрисовки уреза воды по границам водного объекта.
@@ -1777,14 +1869,13 @@ class GraphProfile(Graph):
                 if surveyed and segment[0][0] >= segment[0][-1]:
                     continue
                 spans.append((segment[0][0], segment[0][-1]))
-                self.ax.plot(
-                    [segment[0][0], segment[0][-1]],
-                    [segment[1][0], segment[1][-1]],
-                    color=color,
-                    linestyle=linestyle,
-                    linewidth=linewidth,
-                    zorder=5,
-                )
+                xs = [segment[0][0], segment[0][-1]]
+                ys = [segment[1][0], segment[1][-1]]
+                options = dict(color=color, linestyle=linestyle, linewidth=linewidth, zorder=5)
+                if not surveyed and linestyle == "--":
+                    self.ax.add_line(_CalculatedWaterline(xs, ys, order=order, **options))
+                else:
+                    self.ax.plot(xs, ys, **options)
 
                 # Заливка урезов в русле
                 if config.PROFILE_WATER_FILL:
@@ -1853,12 +1944,12 @@ class GraphProfile(Graph):
 
         bottom_x = self.morfostvor.x[self.morfostvor.y.index(min(self.morfostvor.y))]
         # Сортируем по уровням и проходим по каждому уровню
-        levels_sorted = levels.sort_values(by="H", ascending=False)
-        for _, row in levels_sorted.iterrows():
+        levels_sorted = levels.sort_values(by="H", ascending=False, kind="stable")
+        for order, (_, row) in enumerate(levels_sorted.iterrows()):
             # Отрисовка уреза
             water_level = row["H"]
 
-            spans = self.draw_waterline(water_level)
+            spans = self.draw_waterline(water_level, order=order)
             if spans:
                 start, end = min(spans, key=lambda span: max(span[0] - bottom_x, bottom_x - span[1], 0))
                 if config.PROFILE_LEVELS_TABLE_LINES:
@@ -1973,23 +2064,7 @@ class GraphProfile(Graph):
         bottom, top = self.ax.get_ylim()
         width, height = right - left, top - bottom
         count = len(references)
-        anchor_spacing = width * 0.008
-        anchors = []
-        for (start, end), (start_level, end_level), level, name, position in references:
-            preferred_x = start + (end - start) * position
-            candidates = np.linspace(start * 0.95 + end * 0.05, start * 0.15 + end * 0.85, 2 * count + 1)
-            x = min(
-                candidates,
-                key=lambda candidate: (
-                    sum(abs(candidate - anchor[0]) < anchor_spacing for anchor in anchors),
-                    sum(candidate == anchor[0] for anchor in anchors),
-                    abs(candidate - preferred_x),
-                ),
-            )
-            y = np.interp(x, (start, end), (start_level, end_level)) if start < end else level
-            anchors.append((x, y, level, name))
-        anchors.sort(key=lambda anchor: (-anchor[2], anchor[0]))
-
+        references = sorted(references, key=lambda item: -item[2])
         axis = self.ax.get_position()
         axis_width = axis.width * self.fig.get_figwidth() * 72
         axis_height = axis.height * self.fig.get_figheight() * 72
@@ -2001,38 +2076,33 @@ class GraphProfile(Graph):
         font = config.FONT_SIZE["water_level"]
         font_properties = FontProperties(size=font)
         text_measure = TextToPath()
+        if scales:
+            from hydraulic.profile_export import water_label_width
+            labels = [self._water_level_label(name, level) for _, _, level, name, _ in references]
+            lengths = [water_label_width(label) * horizontal / 1000 for label in labels]
+        else:
+            lengths = [
+                width * text_measure.get_text_width_height_descent(
+                    self._water_level_label(name, level), font_properties, ismath=True,
+                )[0] / axis_width
+                for _, _, level, name, _ in references
+            ]
+        spacing = max(width * 0.008, width * 5 / axis_width)
+        shelves = _water_shelves(references, lengths, left, right, spacing)
         pitch = height * max(0.04, font * 1.45 / axis_height)
-        highest = max(y for _, y, _, _ in anchors)
+        anchors = []
+        for ((start, end), edge_levels, level, name, _), (x, shelf_end) in zip(references, shelves):
+            y = np.interp(x, (start, end), edge_levels) if start < end else level
+            anchors.append((x, y, level, name, shelf_end))
+        highest = max(anchor[1] for anchor in anchors)
         first_shelf = highest + max(height * 0.30, pitch * count)
         if top < first_shelf + pitch:
             self._y_limits.append(first_shelf + pitch)
             self._update_limit()
 
-        shelves = []
-        for index, (x, _, level, name) in enumerate(anchors):
-            text_width, _, _ = text_measure.get_text_width_height_descent(
-                self._water_level_label(name, level), font_properties, ismath=True,
-            )
-            shelf_width = width * text_width / axis_width
-            # Только более высокие вертикальные выноски могут пересечь полку.
-            higher_x = [anchor[0] for anchor in anchors[:index]]
-            right_end = x + shelf_width
-            left_end = x - shelf_width
-            right_cost = (sum(x < other_x <= right_end for other_x in higher_x), right_end > right)
-            left_cost = (sum(left_end <= other_x < x for other_x in higher_x), left_end < left)
-            shelves.append(((right_end, right_cost), (left_end, left_cost)))
-
-        def direction_cost(direction):
-            costs = [shelf[direction][1] for shelf in shelves]
-            return sum(crossings > 0 for crossings, _ in costs), sum(outside for _, outside in costs)
-
-        preferred = min((0, 1), key=direction_cost)
-        for index, ((x, y, level, name), shelf) in enumerate(zip(anchors, shelves)):
+        for index, (x, y, level, name, shelf_end) in enumerate(anchors):
             shelf_y = first_shelf - index * pitch
-            # При равных условиях все полки сохраняют общее направление.
-            direction = min((preferred, 1 - preferred), key=lambda side: shelf[side][1])
-            shelf_end = shelf[direction][0]
-            face_left = direction == 1
+            face_left = shelf_end < x
             leader, = self.ax.plot(
                 [x, x, shelf_end], [y, shelf_y, shelf_y],
                 color=config.COLOR["water_reference_line"],

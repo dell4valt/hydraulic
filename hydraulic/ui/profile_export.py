@@ -40,7 +40,7 @@ def render_sheet_format(kind):
     st.caption("Ширина листа при необходимости увеличивается кратно.")
 
 
-def render_export(actions, key, signature=None, title=None, spans=None, build=None, *, parameters, drawings=None):
+def render_export(actions, key, signature=None, title=None, spans=None, build=None, *, parameters, progress, drawings=None):
     base = st.session_state["project_settings"][_sheet_setting(key)]
     width, height = config.EXPORT_SHEET_FORMATS[base]
     if not spans:
@@ -79,13 +79,58 @@ def render_export(actions, key, signature=None, title=None, spans=None, build=No
             help="Формат листа и масштабы сохраняются отдельно для поперечных и продольных профилей. Основная надпись общая для проекта.",
             width="content",
         )
+        x_default = suggested_scale(spans[0], min(300, width - 150))
+        y_default = suggested_scale(spans[1], min(130, max(15, height - 200)))
         left, right = st.columns(2)
-        horizontal = left.number_input(
-            "По горизонтали, 1 : N", 1, **parameter(f"{key}_x", suggested_scale(spans[0], min(300, width - 150))),
-        )
-        vertical = right.number_input(
-            "По вертикали, 1 : N", 1, **parameter(f"{key}_y", suggested_scale(spans[1], min(130, max(15, height - 200)))),
-        )
+        if key == "cross":
+            st.html("""
+            <style>
+            :is(.st-key-fit_cross_x, .st-key-fit_cross_y) {position:relative}
+            :is(.st-key-fit_cross_x, .st-key-fit_cross_y)
+              :is([data-testid="stNumberInputStepDown"], [data-testid="stNumberInputStepUp"]) {display:none}
+            :is(.st-key-fit_cross_x, .st-key-fit_cross_y) input {padding-inline-end:2.6rem}
+            :is(.st-key-fit_cross_x, .st-key-fit_cross_y) .stElementContainer:has([data-testid="stButton"]) {
+              position:absolute; inset-inline-end:.125rem; bottom:.125rem; width:auto; z-index:1
+            }
+            :is(.st-key-fit_cross_x, .st-key-fit_cross_y) button {
+              width:2.25rem; height:2.25rem; min-height:2.25rem; padding:0; background:transparent
+            }
+            </style>
+            """)
+            revision = state.get(f"{prefix}_scale_revision", 0)
+
+            def scale_field(column, direction, label, icon, hint, default):
+                field = column.container(key=f"fit_cross_{direction}", gap=None)
+                name = f"cross_{direction}"
+                widget = f"{prefix}_{name}_{default}_{revision}"
+                value = field.number_input(label, 1, value=saved.get(name, default), key=widget,
+                                           on_change=remember, args=(name, widget))
+                clicked = field.button("", icon=f":material/{icon}:", type="tertiary",
+                                       help=hint, key=f"{prefix}_fit_{direction}")
+                return value, clicked
+
+            horizontal, fit_x = scale_field(left, "x", "По горизонтали, 1 : N", "swap_horiz",
+                                            "Подобрать масштаб по ширине одного листа", x_default)
+            vertical, fit_y = scale_field(right, "y", "По вертикали, 1 : N", "swap_vert",
+                                          "Подобрать масштаб по высоте листа", y_default)
+            if fit_x or fit_y:
+                from hydraulic.profile_export import fit_cross_scale
+
+                try:
+                    with st.spinner("Подбор масштаба для выбранных створов…"):
+                        value = fit_cross_scale(drawings, horizontal, vertical, base, fit_x)
+                except ValueError as exc:
+                    st.warning(str(exc))
+                else:
+                    saved["cross_x" if fit_x else "cross_y"] = value
+                    state["profile_project_changed"] = True
+                    state[f"{prefix}_scale_revision"] = revision + 1
+                    state.pop(f"{prefix}_vertical_fit", None)
+                    state.pop("prepared_profile_export", None)
+                    st.rerun()
+        else:
+            horizontal = left.number_input("По горизонтали, 1 : N", 1, **parameter(f"{key}_x", x_default))
+            vertical = right.number_input("По вертикали, 1 : N", 1, **parameter(f"{key}_y", y_default))
         st.caption(f"1 см на листе соответствует {horizontal} см по горизонтали "
                    f"и {vertical} см по вертикали на местности.")
         scale_notes = st.container(gap="xsmall")
@@ -187,7 +232,7 @@ def render_export(actions, key, signature=None, title=None, spans=None, build=No
                     plt.close(figure)
 
         try:
-            with st.spinner("Подготовка чертежей…"), closing(sheets()) as as_pages:
+            with progress, st.spinner("Подготовка чертежей…"), closing(sheets()) as as_pages:
                 state[result_key] = (request, export_sheets(as_pages, horizontal, vertical, base,
                                                             vertical_overrides=overrides))
         except SheetHeightError as error:
@@ -196,7 +241,7 @@ def render_export(actions, key, signature=None, title=None, spans=None, build=No
                 st.error(str(error))
                 return
             try:
-                with st.spinner("Подбор вертикального масштаба…"):
+                with progress, st.spinner("Подбор вертикального масштаба…"):
                     candidate = fitting_vertical_scale(jobs[index][1], horizontal, overrides.get(index, vertical),
                                                        base, forms[0 if index == 0 else 1])
             except Exception as problem:
