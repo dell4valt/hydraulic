@@ -33,8 +33,8 @@ if (!document.documentElement.dataset.hydraulicSectorHistoryShortcuts) {
 }
 """
 _WIDGET_TRANSLATIONS = r"""
-if (document.documentElement.dataset.hydraulicRussianWidgets !== "5") {
-    document.documentElement.dataset.hydraulicRussianWidgets = "5";
+if (document.documentElement.dataset.hydraulicRussianWidgets !== "6") {
+    document.documentElement.dataset.hydraulicRussianWidgets = "6";
     const labels = new Map([
         ["Choose options", "Выберите варианты"],
         ["Choose an option", "Выберите вариант"],
@@ -112,12 +112,41 @@ if (document.documentElement.dataset.hydraulicRussianWidgets !== "5") {
             }
         }
     }
-    function translate() { document.querySelectorAll(widgets).forEach(translateWidget); }
-    new MutationObserver(translate).observe(document.body, {
+    // Streamlit обновляет страницу частями. Обходим только изменённые виджеты
+    // и новые ветви DOM, сохраняя контекст вложенных списков и загрузчиков.
+    const pending = new Set();
+    let frame;
+    function flush() {
+        frame = null;
+        const roots = new Set();
+        for (const element of pending) {
+            if (!element.isConnected) continue;
+            for (let root = element.closest(widgets); root; root = root.parentElement?.closest(widgets)) {
+                roots.add(root);
+            }
+            element.querySelectorAll(widgets).forEach(widget => roots.add(widget));
+        }
+        pending.clear();
+        roots.forEach(translateWidget);
+    }
+    new MutationObserver(records => {
+        for (const record of records) {
+            if (record.type === "childList") {
+                for (const node of record.addedNodes) {
+                    if (node.nodeType === Node.ELEMENT_NODE) pending.add(node);
+                    else if (node.parentElement) pending.add(node.parentElement);
+                }
+            } else {
+                const element = record.type === "attributes" ? record.target : record.target.parentElement;
+                if (element) pending.add(element);
+            }
+        }
+        if (pending.size && !frame) frame = requestAnimationFrame(flush);
+    }).observe(document.body, {
         subtree: true, childList: true, characterData: true,
         attributes: true, attributeFilter: ["placeholder", "aria-label"],
     });
-    translate();
+    document.querySelectorAll(widgets).forEach(translateWidget);
 }
 """
 

@@ -5,7 +5,6 @@ import warnings
 from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
-from pandas import Index
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -631,21 +630,7 @@ class Morfostvor:
         wl = self.levels_result.iloc[self.design_water_level_index]["H"]
         q, h, v, b, f = np.nan, np.nan, np.nan, np.nan, np.nan
 
-        result = pd.DataFrame(
-            columns=Index(
-                [
-                    "name",
-                    "slope",
-                    "roughness",
-                    "consumption",
-                    "depth",
-                    "speed",
-                    "width",
-                    "area",
-                ]
-            ),
-        )
-
+        rows = []
         for sector in self.sectors:
             try:
                 if wl >= df.loc[sector.name].index.min() and wl <= df.loc[sector.name].index.max():
@@ -694,10 +679,7 @@ class Morfostvor:
             sector.width = b
             sector.area = f
             sector.depth = h
-            # Удаляем столбцы полностью состоящие из NaN для избежания предупреждения
-            # Pandas: FutureWarning concatenation with empty or all-NA entries is deprecated
-            result.dropna(axis=1, how="all", inplace=True)
-            result = pd.concat([result, pd.DataFrame.from_records([row])], ignore_index=True)
+            rows.append(row)
             q, h, v, b, f = np.nan, np.nan, np.nan, np.nan, np.nan
 
         # Подбираем параметры суммирующей кривой
@@ -726,8 +708,8 @@ class Morfostvor:
             "area": f,
         }
 
-        result = pd.concat([result, pd.DataFrame.from_records([sum_row])], ignore_index=True)
-        return result
+        rows.append(sum_row)
+        return pd.DataFrame.from_records(rows)
 
     def get_min_sector(self):
         """
@@ -766,90 +748,52 @@ class Morfostvor:
         """Рассчитывает гидравлику створа, при необходимости без построения графиков."""
         # Значение расхода до которого необходимо
         # считать (максимальной введенная обеспеченности + 20%)
-        consumption_check = self.get_q_max()[1] + (self.get_q_max()[1] * (config.PRC_CALCS_AFTER_MAX_Q / 100))
+        max_flow = self.get_q_max()[1]
+        consumption_check = max_flow + max_flow * (config.PRC_CALCS_AFTER_MAX_Q / 100)
 
         # Проверяем задан ли расчётный шаг в исходных данных
         if isinstance(self.dh, str) or self.dh == 0:
             self.dh = 1
-            dh = self.dh
-        else:
-            dh = self.dh
 
         # Переводим сантиметры приращения в метры
-        dh = dh / 100
+        dh = self.dh / 100
 
         # Уровень воды, с минимальным отступом
         water_level = min(self.y) + dh
 
-        # Обнулённые переменные
+        # Собираем строки до создания DataFrame, чтобы не копировать таблицу на каждом уровне.
+        def zero_row(name, level):
+            return {"Участок": name, "УВ": level, "F": 0., "B": 0., "W": 0., "Hср": 0.,
+                    "Hмакс": 0., "R": 0., "V": 0., "Q": 0., "Shezi": 0.}
+
+        rows = [zero_row("Сумма", self.ele_min)]
+        rows.extend(zero_row(sector.name, self.ele_min) for sector in self.sectors if min(sector.coord[1]) < water_level)
         consumption_summ = 0
-        area_summ = 0
-        n = 0
-
-        col = Index(["Участок", "УВ", "F", "B", "W", "Hср", "Hмакс", "R", "V", "Q", "Shezi"])
-        df = pd.DataFrame(columns=col, dtype=float)
-        # Первый расчётный элемент кривых со всеми нулями
-        df = pd.concat(
-            [
-                df,
-                pd.DataFrame.from_records([dict(zip(col, ["Сумма", self.ele_min, 0, 0, 0, 0, 0, 0, 0, 0, 0]))]),
-                pd.DataFrame.from_records(
-                    [
-                        dict(zip(col, [sector.name, self.ele_min, 0, 0, 0, 0, 0, 0, 0, 0, 0]))
-                        for sector in self.sectors
-                        if min(sector.coord[1]) < water_level
-                    ]
-                ),
-            ],
-            ignore_index=True,
-        )
-
-        # Цикл расчёта до максимальной обеспеченности + 20% из исходных данных
         while consumption_summ < consumption_check:
             print(f"Выполняем расчёты для уровня {water_level:.2f}", end="\r")
-
-            consumption_summ = 0
-            wc_list = []
-            area_list = []
-
-            if config.OVERFLOW:
-                # Расчёт по переполнению
-                df = self._calc_overflow(water_level, col, df, wc_list)
-
-            else:
-                # Расчёт с заполнением по участкам
-                df = self._calc_by_sectors(water_level, col, df, wc_list)
-
-            consumption_summ += sum(wc_list)
-            area_summ += sum(area_list)
-
-            # Пустые значения для суммирующей кривой
-            r_sum = dict(zip(col, ["Сумма", round(water_level, 2), 0, 0, 0, 0, 0, 0, 0, 0, 0]))
-            df = pd.concat([df, pd.DataFrame.from_records([r_sum])], ignore_index=True)
-
+            level_rows = list(self._level_rows(water_level))
+            consumption_summ = sum(row["Q"] for row in level_rows)
+            rows.extend(level_rows)
+            rows.append(zero_row("Сумма", round(water_level, 2)))
             water_level += dh
-            n += 1
 
-        # TODO: remake to use one dataframe
+        df = pd.DataFrame.from_records(rows)
+        del rows
+        df["Участок"] = df["Участок"].astype(object)
         df = df.set_index(["УВ", "Участок"])
-        water_levels = df.index.get_level_values(0).unique()
-
-        # Заполняем суммирующие данные
-        df.loc[(water_levels, "Сумма"), "F"] = df.groupby(level=0)["F"].transform("sum")
-        df.loc[(water_levels, "Сумма"), "B"] = df.groupby(level=0)["B"].transform("sum")
-        df.loc[(water_levels, "Сумма"), "Hср"] = df.groupby(level=0)["F"].transform("sum") / df.groupby(level=0)[
-            "B"
-        ].transform("sum")
-        df.loc[(water_levels, "Сумма"), "Hмакс"] = df.groupby(level=0)["Hмакс"].transform("max")
-        df.loc[(water_levels, "Сумма"), "Q"] = df.groupby(level=0)["Q"].transform("sum")
-        df.loc[(water_levels, "Сумма"), "V"] = df.groupby(level=0)["Q"].transform("sum") / df.groupby(level=0)[
-            "F"
-        ].transform("sum")
-        df.loc[(water_levels, "Сумма"), "Shezi"] = df.groupby(level=0)["Shezi"].transform("sum") / (
-            df.groupby(level=0)["Shezi"].transform("count") - 1
-        )
-        df.loc[(water_levels, "Сумма"), "R"] = df.groupby(level=0)["R"].transform("sum")
-        df.loc[(water_levels, "Сумма"), "W"] = df.groupby(level=0)["W"].transform("sum")
+        # Сначала заполняем суммирующие строки для каждого уровня воды.
+        groups = df.groupby(level="УВ", sort=False)
+        totals = groups[["F", "B", "Q", "R", "W", "Shezi"]].sum()
+        totals["Hмакс"] = groups["Hмакс"].max()
+        totals["Shezi"] /= groups["Shezi"].count() - 1
+        summary = df.index.get_level_values("Участок") == "Сумма"
+        levels = df.index.get_level_values("УВ")[summary]
+        df.loc[summary, totals.columns] = totals.loc[levels].to_numpy()
+        # Сохраняем прежний порядок суммирования с учётом строки «Сумма»,
+        # чтобы при делении совпадали и последние разряды Hср и V.
+        combined = groups[["F", "B", "Q"]].sum().loc[levels]
+        df.loc[summary, "Hср"] = (combined["F"] / combined["B"]).to_numpy()
+        df.loc[summary, "V"] = (combined["Q"] / combined["F"]).to_numpy()
         df = df.fillna(0)
 
         # Интерполируем значения гидравлической кривой
@@ -1148,53 +1092,27 @@ class Morfostvor:
                 result[(name.lower(), plot_x, plot_y)] = curve
         return result
 
-    def _calc_by_sectors(self, water_level, col, df, wc_list):
+    def _level_rows(self, water_level):
+        sections = self._overflow_sections if config.OVERFLOW else self._wet_sections
+        for sector, water in sections(water_level):
+            calc = ComputeCVQ(
+                h=water.average_depth, n=sector.roughness, i=sector.slope,
+                a=water.area, p=water.wet_perimeter, r=water.r_hydraulic,
+            )
+            yield {
+                "Участок": sector.name, "УВ": round(water_level, 2),
+                "F": water.area, "B": water.width, "W": water.wet_perimeter,
+                "Hср": water.average_depth, "Hмакс": water.max_depth, "R": water.r_hydraulic,
+                "V": calc.v, "Q": calc.q, "Shezi": calc.shezi,
+            }
+
+    def _wet_sections(self, water_level):
         for sector in self.sectors:
-            x = sector.coord[0]
-            y = sector.coord[1]
-
+            x, y = sector.coord
             if min(y) < water_level:
-                # Сектор воды и основные его параметры
-                water = WaterSection(x, y, water_level)
+                yield sector, WaterSection(x, y, water_level)
 
-                # Расчёт параметров для воды
-                calc = ComputeCVQ(
-                    h=water.average_depth,
-                    n=sector.roughness,
-                    i=sector.slope,
-                    a=water.area,
-                    p=water.wet_perimeter,
-                    r=water.r_hydraulic,
-                )
-
-                wc_list.append(calc.q)
-
-                # Добавляем в список с значения по секторам
-                r = dict(
-                    zip(
-                        col,
-                        [
-                            sector.name,
-                            round(water_level, 2),
-                            water.area,
-                            water.width,
-                            water.wet_perimeter,
-                            water.average_depth,
-                            water.max_depth,
-                            water.r_hydraulic,
-                            calc.v,
-                            calc.q,
-                            calc.shezi,
-                        ],
-                    )
-                )
-
-                # Добавляем в список с результирующими значениями значения по секторам
-                # для последующего суммирования/вычисления средних значений
-                df = pd.concat([df, pd.DataFrame.from_records([r])], ignore_index=True)
-        return df
-
-    def _calc_overflow(self, water_level, col, df, wc_list):
+    def _overflow_sections(self, water_level):
         # Сектор с минимальной отметкой
         min_sector = self.get_min_sector()
 
@@ -1241,70 +1159,20 @@ class Morfostvor:
             elif sector.id > min_sector[1].id:
                 water = WaterSection(x, y, water_level, start_point=self.x[sector.start_point])
 
-            # Проверка на инициализацию объекта water
-            if water is None:
-                continue
-
-            # Расчёт параметров для воды
-            calc = ComputeCVQ(
-                h=water.average_depth,
-                n=sector.roughness,
-                i=sector.slope,
-                a=water.area,
-                p=water.wet_perimeter,
-                r=water.r_hydraulic,
-            )
-
-            wc_list.append(calc.q)
-
-            r = dict(
-                zip(
-                    col,
-                    [
-                        sector.name,
-                        round(water_level, 2),
-                        water.area,
-                        water.width,
-                        water.wet_perimeter,
-                        water.average_depth,
-                        water.max_depth,
-                        water.r_hydraulic,
-                        calc.v,
-                        calc.q,
-                        calc.shezi,
-                    ],
-                )
-            )
-
-            # Добавляем в список с результирующими значениями значения по секторам
-            # для последующего суммирования/вычисления средних значений
-            df = pd.concat([df, pd.DataFrame.from_records([r])], ignore_index=True)
-
-        return df
+            if water is not None:
+                yield sector, water
 
     def get_prob_table(self, df: pd.DataFrame):
-        result = pd.DataFrame(columns=Index(["P", "Q", "H", "V", "F"]))
+        if not self.probability:
+            return pd.DataFrame(columns=["P", "Q", "H", "V", "F"])
 
-        for prob in self.probability:
-            fq = interpolate.interp1d(df["Q"], df.index)
-            fv = interpolate.interp1d(df["Q"], df["V"])
-            ff = interpolate.interp1d(df["Q"], df["F"])
-            h = float(fq(prob[1]))
-            v = float(fv(prob[1]))
-            f = float(ff(prob[1]))
-
-            # Удаляем столбцы полностью состоящие из NaN для избежания предупреждения
-            # Pandas: FutureWarning concatenation with empty or all-NA entries is deprecated
-            result.dropna(axis=1, how="all", inplace=True)
-            result = pd.concat(
-                [
-                    result,
-                    pd.DataFrame.from_records([{"P": prob[0], "H": h, "Q": prob[1], "V": v, "F": f}]),
-                ],
-                ignore_index=True,
-            )
-
-        return result
+        fq = interpolate.interp1d(df["Q"], df.index)
+        fv = interpolate.interp1d(df["Q"], df["V"])
+        ff = interpolate.interp1d(df["Q"], df["F"])
+        return pd.DataFrame.from_records([
+            {"P": label, "H": float(fq(flow)), "Q": flow, "V": float(fv(flow)), "F": float(ff(flow))}
+            for label, flow in self.probability
+        ])
 
     def get_topography_table(self):
         # Создаем базовый словарь с координатами

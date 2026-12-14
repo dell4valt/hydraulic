@@ -131,13 +131,13 @@ def test_get_topography_table_maps_points_to_sectors():
     assert result["slope"].tolist() == [3.0, 3.0, 3.0]
 
 
-def test_calc_by_sectors_records_section_parameters_and_flow():
+@pytest.mark.parametrize("overflow", [False, True])
+def test_calc_by_sectors_records_section_parameters_and_flow(overflow):
     with patch.object(config, "SHEZI_TYPE", "Маннинга"), patch.object(config, "CALC_TYPE", 1):
         sector = make_sector(1, "русло", 0, 2, [0.0, 1.0, 2.0], [1.0, 0.0, 1.0])
         morfostvor = Morfostvor(sectors=[sector])
-        columns = pd.Index(["Участок", "УВ", "F", "B", "W", "Hср", "Hмакс", "R", "V", "Q", "Shezi"])
-        calculated_flows = []
-        result = morfostvor._calc_by_sectors(0.5, columns, pd.DataFrame(columns=columns), calculated_flows)
+        with patch.object(config, "OVERFLOW", overflow):
+            result = pd.DataFrame.from_records(morfostvor._level_rows(0.5))
 
     assert len(result) == 1
     assert result.loc[0, "Участок"] == "русло"
@@ -145,4 +145,3 @@ def test_calc_by_sectors_records_section_parameters_and_flow():
     assert result.loc[0, "F"] > 0
     assert result.loc[0, "V"] > 0
     assert result.loc[0, "Q"] == pytest.approx(result.loc[0, "F"] * result.loc[0, "V"])
-    assert calculated_flows == pytest.approx([result.loc[0, "Q"]])

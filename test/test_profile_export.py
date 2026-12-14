@@ -97,32 +97,33 @@ def test_export_settings_compatibility():
     assert profile_calculation_signature({}, project.settings) == profile_calculation_signature({}, DEFAULT_SETTINGS)
 
 
-def test_export_from_page_header():
+def test_export_from_profile_tabs():
     from streamlit.testing.v1 import AppTest
 
     root = Path(__file__).parents[1]
     app = AppTest.from_file(str(root / "streamlit_app.py"), default_timeout=45).run()
-    app.switch_page("hydraulic/ui/app_pages/calculation.py").run()
-    assert any(p.proto.popover.label == "Экспорт в DXF и PDF" for p in app.get("popover"))
-    app.switch_page("hydraulic/ui/app_pages/settings.py").run()
-    app.selectbox(key="cfg_EXPORT_SHEET_FORMAT").select("A3, альбомный").run()
-    next(b for b in app.button if b.label == "Сохранить настройки").click().run()
-    assert app.session_state["project_settings"]["EXPORT_SHEET_FORMAT"] == "A3, альбомный"
-
+    app.switch_page("hydraulic/ui/app_pages/export.py").run()
+    assert [tab.label for tab in app.tabs][-2:] == ["Продольный профиль", "Поперечный профиль"]
+    assert app.info
     profiles = read_excel_profiles((root / "example/example_profile.xlsx").read_bytes())
     app.session_state["project_profiles"] = {str(i): dict(data, title=f"ПК {i}") for i, (_, data) in enumerate(profiles)}
     app.session_state["active_profile_id"] = "0"
-    for page in ("calculation", "longitudinal"):
-        app.switch_page(f"hydraulic/ui/app_pages/{page}.py").run()
-        assert any(p.proto.popover.label == "Экспорт в DXF и PDF" for p in app.get("popover"))
-        if page == "calculation":
-            next(b for b in app.button if b.label == "Рассчитать").click().run()
+    for tab, setting in [
+        ("Поперечный профиль", "EXPORT_SHEET_FORMAT"),
+        ("Продольный профиль", "EXPORT_LONGITUDINAL_SHEET_FORMAT"),
+    ]:
+        app.session_state["export_tabs"] = tab
+        app.run()
+        next(field for field in app.selectbox if field.label == "Формат листа").select("A3, альбомный").run()
+        assert app.session_state["project_settings"][setting] == "A3, альбомный"
+        next(b for b in app.button if b.label == "Рассчитать уровни").click().run()
         next(n for n in app.number_input if n.label.startswith("По горизонтали")).set_value(100)
         next(n for n in app.number_input if n.label.startswith("По вертикали")).set_value(200)
         next(b for b in app.button if b.label == "Подготовить DXF и PDF").click().run()
         assert not app.exception and not app.error
         assert {"Скачать DXF", "Скачать PDF"} <= {b.label for b in app.get("download_button")}
-        drawing = app.session_state["prepared_profile_export"][1]
-        assert drawing.height == 297 and drawing.width == drawing.multiplier * 420
+        sizes, dxf, pdf = app.session_state["prepared_profile_export"][1]
+        assert dxf and pdf.startswith(b"%PDF")
+        assert sizes and all(h == 297 and w == multiplier * 420 for w, h, multiplier in sizes)
         next(n for n in app.number_input if n.label.startswith("По вертикали")).set_value(250).run()
         assert "Скачать PDF" not in {b.label for b in app.get("download_button")}

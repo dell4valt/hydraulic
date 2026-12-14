@@ -18,6 +18,7 @@ from hydraulic.ui.project_ui import (
     profile_calculation_signature,
     sync_sidebar_settings,
 )
+from hydraulic.ui.calculation_charts import CalculationCharts
 from hydraulic.ui.page_layout import page_heading
 from hydraulic.ui.profile_preview import render_profile_preview
 from hydraulic.ui.profile_editing import (
@@ -264,6 +265,7 @@ if not changed and (calculate_clicked or automatic_recalculation_requested):
             calculated = make_morfostvor(source)
             calculated.calculate()
 
+            state.pop("calculation_charts", None)
             results_by_source[source_key] = {
                 "calculated": calculated,
                 "calculation_key": calculation_key,
@@ -325,9 +327,6 @@ def monitor_calculation_parameters() -> None:
 if not changed:
     monitor_calculation_parameters()
 
-deformations = st.session_state.get("project_deformations", {})
-longitudinal = st.session_state.get("longitudinal_state", {})
-longitudinal_inputs = {key: longitudinal[key] for key in ("profiles", "stations", "slopes") if key in longitudinal}
 calculated = current_result.get("calculated")
 has_calculation = calculated is not None
 has_same_source = has_calculation and current_result.get("source_key") == source_key
@@ -340,14 +339,18 @@ if has_selected_calculation and not has_current_calculation:
     )
 
 
-scour = profile_scour(
-    source_key, calculated, deformations.get(source_key), profiles, longitudinal_inputs,
-) if has_current_calculation and has_selected_calculation else None
+if has_selected_calculation and (overview_tab.open or charts_tab.open):
+    charts = state.get("calculation_charts")
+    if charts is None or charts.calculation_key != current_result["calculation_key"]:
+        charts = CalculationCharts(current_result["calculation_key"])
+        state["calculation_charts"] = charts
 
-
-def render_calculated_profile():
-    with calculated.fig_profile.with_scour_line(scour.line if scour else ()) as figure:
-        st.pyplot(figure, use_container_width=True)
+    scour_line = ()
+    parameters = state.get("project_deformations", {}).get(source_key)
+    if has_current_calculation and parameters:
+        longitudinal = state.get("longitudinal_state", {})
+        inputs = {key: longitudinal[key] for key in ("profiles", "stations", "slopes") if key in longitudinal}
+        scour_line = profile_scour(source_key, calculated, parameters, profiles, inputs).line
 
 
 if overview_tab.open:
@@ -357,7 +360,7 @@ if overview_tab.open:
 
             with main_charts[0]:
                 with st.container(border=True, key=f"overview_profile_{source_key[:16]}"):
-                    render_calculated_profile()
+                    charts.profile(calculated.fig_profile, scour_line)
             with summary_slot.container():
                 with st.container(border=True):
                     summary = "\n".join(
@@ -375,7 +378,7 @@ if overview_tab.open:
                     )
 
             with st.container(border=True):
-                st.pyplot(calculated.fig_qwvh.fig, use_container_width=True)
+                charts.curve(calculated.fig_qwvh)
 
             def max_value(column: str) -> float:
                 values = pd.to_numeric(levels[column], errors="coerce").dropna()
@@ -409,9 +412,9 @@ if charts_tab.open:
                         with st.container(border=True):
                             st.markdown(f"#### {title}")
                             if graph is calculated.fig_profile:
-                                render_calculated_profile()
+                                charts.profile(calculated.fig_profile, scour_line)
                             else:
-                                st.pyplot(graph.fig, use_container_width=True)
+                                charts.curve(graph)
             else:
                 st.info("Расчётные графики появятся после расчёта профиля.")
                 with st.container(border=True):
@@ -429,7 +432,7 @@ if tables_tab.open:
                     if field in COLUMNS
                 }
 
-            st.dataframe(calculated.levels_result, column_config=formats(calculated.levels_result), use_container_width=True, hide_index=True)
+            st.dataframe(calculated.levels_result, column_config=formats(calculated.levels_result), width="stretch", hide_index=True)
 
             st.markdown("#### Результаты расчётов по участкам (для РУВВ)")
             sector_results = calculated.sectors_result.rename(
@@ -444,10 +447,10 @@ if tables_tab.open:
                     "area": "Площадь, м²",
                 }
             )
-            st.dataframe(sector_results, column_config=formats(calculated.sectors_result, sector_results.columns), use_container_width=True, hide_index=True)
+            st.dataframe(sector_results, column_config=formats(calculated.sectors_result, sector_results.columns), width="stretch", hide_index=True)
 
             with st.expander("Полная таблица расчёта по уровням", expanded=False):
                 full_table = calculated.hydraulic_table.reset_index()
-                st.dataframe(full_table, column_config=formats(full_table), use_container_width=True, hide_index=True)
+                st.dataframe(full_table, column_config=formats(full_table), width="stretch", hide_index=True)
         else:
             st.info("Таблицы результатов появятся после расчёта профиля.")

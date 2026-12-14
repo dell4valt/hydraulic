@@ -15,10 +15,11 @@ from hydraulic import config
 class TestComputeCVQ:
     """Тесты для класса ComputeCVQ"""
 
-    def setup_method(self):
+    @pytest.fixture(autouse=True)
+    def setup_compute(self, monkeypatch):
         """Создание базового объекта для тестов"""
-        # Keep these tests independent of local config overrides.
-        config.USE_H_INSTEAD_R = True
+        # Эталонные значения рассчитаны по радиусу. Подстановку глубины проверяем отдельно.
+        monkeypatch.setattr(config, "USE_H_INSTEAD_R", False)
         # Создаем базовый объект для тестов с типичными параметрами
         self.default_compute = ComputeCVQ(
             n=0.035,  # Коэффициент шероховатости

@@ -242,7 +242,7 @@ def test_project_restores_manual_longitudinal_inputs_and_can_reset_them():
 
     assert distance_table(reopened).value[slope_column].tolist() == [2.56]
 
-    next(widget for widget in reopened.multiselect if widget.label == "Уровни на графике").select(erosion_column).run()
+    next(widget for widget in reopened.multiselect if widget.label == "Отображаемые уровни").select(erosion_column).run()
     assert distance_table(reopened).value[erosion_column].tolist() == [-2.0]
     reopened.session_state["project_deformations"] = {
         profile_id: {"base": -1.0, "survey": 0.0, "five_percent": 1.0},
@@ -329,7 +329,7 @@ def test_profile_json_link_imports_into_empty_project():
 
 def test_page_menu_keeps_the_same_buttons_on_all_pages():
     app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
-    labels = ["Створ", "Расчёт", "Деформации", "Продольный профиль", "Настройки"]
+    labels = ["Створ", "Расчёт", "Деформации", "Продольный профиль", "Экспорт", "Настройки"]
     click(app, "Створ")
     for active, destination in zip(labels, labels[1:] + labels[:1]):
         menu = [button for button in app.button if button.key and button.key.startswith("page_menu_")]
@@ -1099,6 +1099,8 @@ def test_project_restores_native_profiles_and_settings_without_excel():
     click(app, "Настройки")
     app.switch_page("hydraulic/ui/app_pages/settings.py").run()
     app.text_input(key="cfg_ALTITUDE_SYSTEM").set_value("БС77")
+    # Уникальный цвет позволяет найти линию размыва на рисунке внутри DOCX.
+    app.color_picker(key="cfg_COLOR_erosion_limit_line").set_value("#c52d32")
     app.color_picker(key="cfg_COLOR_water_line").set_value("#123456").run()
     click(app, "Сохранить настройки")
 
@@ -1164,7 +1166,6 @@ def test_project_restores_native_profiles_and_settings_without_excel():
     assert any(item.value == "Расчёт актуален" for item in reopened.main.caption)
     assert not reopened.error
     assert not reopened.get("vega_lite_chart")
-    assert not next(button for button in reopened.button if button.label == "Создать отчёт по створу").disabled
     reopened.session_state["calculation_result_tabs"] = "Графики"
     reopened.run()
     assert not reopened.get("vega_lite_chart")
@@ -1186,15 +1187,20 @@ def test_project_restores_native_profiles_and_settings_without_excel():
     profile_axes = current["calculated"].fig_profile.ax
     initial_limits = profile_axes.get_ylim()
     initial_lines = len(profile_axes.lines)
-    click(reopened, "Создать отчёт по створу")
+    click(reopened, "Экспорт")
+    reopened.switch_page("hydraulic/ui/app_pages/export.py").run()
+    assert reopened.multiselect[0].value == [manual_id]
+    click(reopened, "Создать отчёт Word")
     assert not reopened.error, [error.value for error in reopened.error]
-    assert has_scour_line(current["report"])
+    assert has_scour_line(reopened.session_state["export_word"][1])
     assert profile_axes.get_ylim() == initial_limits and len(profile_axes.lines) == initial_lines
 
-    click(reopened, "Рассчитать все створы и создать отчёт")
+    reopened.multiselect[0].set_value(list(project.profiles)).run()
+    assert not reopened.get("download_button")
+    click(reopened, "Создать отчёт Word")
     assert not reopened.error, [error.value for error in reopened.error]
-    assert has_scour_line(reopened.session_state["all_profiles_report"])
-    report = Document(io.BytesIO(reopened.session_state["all_profiles_report"]))
+    assert has_scour_line(reopened.session_state["export_word"][1])
+    report = Document(io.BytesIO(reopened.session_state["export_word"][1]))
     summary = report.tables[-3]
     assert summary.rows[1].cells[4].text == "0.123"
     assert summary.rows[2].cells[5].text == "—"

@@ -122,7 +122,7 @@ EROSION_LIMIT_TEXT = "▼" + EROSION_ELEVATION_TEXT
 @dataclass
 class Graph:
     _fig_size = (16.5, 9)
-    _y_limits = []
+    _y_limits: list[float] = field(default_factory=list, init=False, repr=False)
 
     _x_label_text = ""
     _y_label_text = ""
@@ -141,7 +141,7 @@ class Graph:
 
     def __post_init__(self):
         self._initialize_axes()
-        self.clean()
+        plt.close(self.fig)
         morfostvor = self.morfostvor
 
         # Вытягиваем цвета
@@ -259,7 +259,6 @@ class Graph:
             self.ax_secondary.cla()
 
         # Обнуляем границы y
-        self._y_limits = []
         self._y_limits = []
 
 
@@ -447,7 +446,8 @@ class GraphQWVH(GraphCurve):
         self.fig, (self.ax1, self.ax2, self.ax3) = plt.subplots(
             1, 3, figsize=(16, 8), sharey=True, gridspec_kw={"wspace": -0.08}
         )
-        plt.subplots_adjust(left=0.075, bottom=0.10, right=0.97, top=0.95)
+        plt.close(self.fig)
+        self.fig.subplots_adjust(left=0.075, bottom=0.10, right=0.97, top=0.95)
 
     def _draw_graphs(self):
         """Отрисовывает три графика Q(H), W(H) и V(H)."""
@@ -1106,7 +1106,7 @@ class GraphProfile(Graph):
 
     def __post_init__(self):
         self._initialize_axes()
-        self.clean()
+        plt.close(self.fig)
 
         # Добавляем в список границ максимальную и минимальную отметки
         self._y_limits.append(max(self.morfostvor.y))
