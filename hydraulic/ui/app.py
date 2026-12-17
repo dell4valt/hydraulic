@@ -9,11 +9,11 @@ import streamlit as st
 from hydraulic.ui.page_layout import page_toolbar, render_layout_style
 from hydraulic.ui.project_dialogs import render_project_dialog
 from hydraulic.ui.project_files import process_project_menu, render_project_menu
+from hydraulic.project_settings import use_project_settings
 from hydraulic.ui.project_ui import (
     effective_settings,
     initialize_project_state,
     render_profile_selector,
-    use_project_settings,
 )
 
 

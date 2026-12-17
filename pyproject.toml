@@ -37,3 +37,9 @@ include = ["hydraulic", "hydraulic.ui", "hydraulic.ui.*"]
 [project.urls]
 "Homepage" = "https://github.com/dell4valt/hydraulic"
 "Repository" = "https://github.com/dell4valt/hydraulic"
+
+[project.optional-dependencies]
+desktop = [
+    "pyinstaller>=6.16",
+    "pywebview>=6 ; sys_platform == 'darwin' or sys_platform == 'win32'",
+]

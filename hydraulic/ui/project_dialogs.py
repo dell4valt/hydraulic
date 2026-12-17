@@ -6,7 +6,8 @@ import streamlit as st
 
 from hydraulic.precision import display, spec
 from hydraulic.profile_data import make_morfostvor
-from hydraulic.ui.project_ui import delete_project_profile, mark_profiles_changed, render_profile_selector, render_project_imports, use_project_settings
+from hydraulic.project_settings import use_project_settings
+from hydraulic.ui.project_ui import delete_project_profile, mark_profiles_changed, render_profile_selector, render_project_imports
 
 
 def _render_project_name(name_key: str) -> bool:

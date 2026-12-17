@@ -9,7 +9,7 @@ from hydraulic.precision import display, station_label
 from hydraulic.profile_data import make_morfostvor, validate_profile_data
 from hydraulic.project import DEFAULT_SETTINGS, Project, dump_project, load_project
 from hydraulic.report import generate_morfostvor_report
-from hydraulic.ui.project_ui import use_project_settings
+from hydraulic.project_settings import use_project_settings
 
 
 def test_precision_project_roundtrip():

@@ -8,7 +8,8 @@ from pathvalidate import sanitize_filename
 
 from hydraulic.project import DEFAULT_SETTINGS, Project, dump_project, load_project
 from hydraulic.ui.project_menu import render_file_menu
-from hydraulic.ui.project_ui import effective_settings, replace_project, use_project_settings
+from hydraulic.project_settings import use_project_settings
+from hydraulic.ui.project_ui import effective_settings, replace_project
 
 
 def _create_project() -> None:

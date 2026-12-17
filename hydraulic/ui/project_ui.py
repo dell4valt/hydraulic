@@ -3,15 +3,14 @@
 import hashlib
 import json
 from functools import partial
-from contextlib import contextmanager
 from copy import deepcopy
-from threading import RLock
 from uuid import uuid4
 
 import streamlit as st
 
 from hydraulic import config
 from hydraulic.profile_data import read_excel_profiles, validate_profile_data
+from hydraulic.project_settings import use_project_settings
 from hydraulic.project import DEFAULT_SETTINGS, LONGITUDINAL_DRAWING_SETTINGS, Project
 
 
@@ -28,7 +27,6 @@ SIDEBAR_SETTINGS = {
     "sidebar_smoothing_window": "HYDRAULIC_CURVE_SMOOTHING_WINDOW",
     "sidebar_smoothing_strength": "HYDRAULIC_CURVE_SMOOTHING_STRENGTH",
 }
-_CONFIG_LOCK = RLock()
 _CALCULATION_STATE_KEYS = (
     "calculation_results_by_source", "calculation_charts", "settings_parameters_changed", "longitudinal_state",
     "automatic_recalculation_enabled", "automatic_recalculation_requested", "automatic_recalculation_failed_key",
@@ -67,21 +65,6 @@ def save_applied_settings() -> None:
     settings = {name: deepcopy(getattr(config, name)) for name in DEFAULT_SETTINGS}
     st.session_state["project_settings"] = settings
     sync_sidebar_settings(settings, replace=True)
-
-
-@contextmanager
-def use_project_settings(settings: dict):
-    """Изолирует настройки сессии при вызовах библиотеки с общей конфигурацией."""
-    with _CONFIG_LOCK:
-        names = (*settings, "TEMP_DIR_NAME")
-        original = {name: getattr(config, name) for name in names}
-        try:
-            for name, value in deepcopy(settings).items():
-                setattr(config, name, value)
-            yield
-        finally:
-            for name, value in original.items():
-                setattr(config, name, value)
 
 
 def initialize_project_state() -> None:

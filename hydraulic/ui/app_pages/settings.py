@@ -7,7 +7,7 @@ import streamlit as st
 from hydraulic.project import DEFAULT_SETTINGS
 from hydraulic.ui.map_settings import render_map_settings
 from hydraulic.ui.page_layout import page_heading
-from hydraulic.ui.project_ui import use_project_settings
+from hydraulic.project_settings import use_project_settings
 from hydraulic.ui.settings_ui import SETTINGS_CATEGORIES, render_settings_form
 
 

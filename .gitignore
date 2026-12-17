@@ -38,6 +38,14 @@ MANIFEST
 *.manifest
 *.spec
 
+# Desktop builds copied to the repository root
+/Hydraulic.app/
+/Hydraulic.exe
+/Hydraulic.exe.WebView2/
+
+# Local Streamlit credentials
+/.streamlit/secrets.toml
+
 # Installer logs
 pip-log.txt
 pip-delete-this-directory.txt
@@ -124,6 +132,7 @@ assets/~$*
 
 # Temp folder
 temp/
+/TEMP/
 
 # Code runner temp file
 *tempCodeRunnerFile.py
@@ -142,6 +151,10 @@ example/test_2.xlsx
 
 # Macos Thumbnails
 ._*
+
+# Windows Explorer
+Thumbs.db
+Desktop.ini
 
 # Agents
 .agents/
