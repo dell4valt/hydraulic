@@ -198,7 +198,7 @@ class WaterSection:
     profile_x_coords: List[float] = field(default_factory=list)
     profile_y_coords: List[float] = field(default_factory=list)
     water_level: float = 0.0
-    overflow: bool = config.OVERFLOW
+    overflow: bool = field(default_factory=lambda: config.OVERFLOW)
     start_point: float = np.nan
 
     water_section_x: list = field(default_factory=list, init=False)

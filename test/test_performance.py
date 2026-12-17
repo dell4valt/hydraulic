@@ -75,3 +75,17 @@ def test_export_recalculates_only_edited_profile_and_clears_on_replace():
         assert not app.exception
         assert "export_word" not in app.session_state
         assert "calculation_results_by_source" not in app.session_state
+
+
+def test_lazy_chart_uses_calculated_mode_and_current_altitude_system():
+    from hydraulic.project_settings import use_project_settings
+
+    model = make_morfostvor(examples()["1"])
+    with use_project_settings({"OVERFLOW": True, "HYDRAULIC_CURVE_SMOOTHED": False}):
+        model.calculate()
+    with use_project_settings({"OVERFLOW": False, "HYDRAULIC_CURVE_SMOOTHED": True, "ALTITUDE_SYSTEM": "БС77"}):
+        assert model.overflow and not model.curves_smoothed
+        assert model.fig_qh.ax.get_ylabel() == "H, м БС77"
+        model.calculate(levels_only=True)
+        assert not model.smoothed_curve_tables
+        assert model.sectors_result.empty

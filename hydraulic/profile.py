@@ -694,6 +694,9 @@ class Morfostvor:
     def calculate(self, *, levels_only=False):
         """Рассчитывает гидравлику створа, при необходимости без построения графиков."""
         self.release_figures()
+        # Отложенные графики используют режим именно этого расчёта.
+        self.overflow = config.OVERFLOW
+        self.curves_smoothed = config.HYDRAULIC_CURVE_SMOOTHED and not levels_only
         # Значение расхода до которого необходимо
         # считать (максимальной введенная обеспеченности + 20%)
         max_flow = self.get_q_max()[1]
@@ -753,6 +756,10 @@ class Morfostvor:
         self.levels_result = self.get_prob_table(p_table)
         self.hydraulic_table = df
         if levels_only:
+            self.smoothed_hydraulic_tables = {}
+            self.smoothed_hydraulic_table = pd.DataFrame()
+            self.smoothed_curve_tables = {}
+            self.sectors_result = pd.DataFrame()
             return df
         self.smoothed_hydraulic_tables = self._make_smoothed_hydraulic_tables(df)
         self.smoothed_hydraulic_table = self.smoothed_hydraulic_tables.get("Сумма", pd.DataFrame())

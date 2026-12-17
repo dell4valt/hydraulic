@@ -264,6 +264,10 @@ class Graph:
 
 @dataclass
 class GraphCurve(Graph):
+    @property
+    def _y_label_text(self):
+        return f"H, м {config.ALTITUDE_SYSTEM}"
+
     def draw_water_levels(self, morfostvor, ax: plt.subplot, x="Q", y="H", y_min=0):
         """Функция выводит на график ax отметку и линии пересечения
            x и y.
@@ -741,7 +745,7 @@ class GraphQWVH(GraphCurve):
         try:
             original_x = df.loc[(sector_name), x_col]
             original_y = df.loc[(sector_name), y_col]
-            if config.HYDRAULIC_CURVE_SMOOTHED:
+            if self.morfostvor.curves_smoothed:
                 # Исходные точки остаются на графике, но не дублируют подпись сглаженной линии.
                 ax.plot(
                     original_x,
@@ -820,7 +824,6 @@ class GraphQHV(GraphCurve):
     _fig_size = (16.5, 9)
     # Подписи осей
     _x_label_text = "Q, м³/с"
-    _y_label_text = f"H, м {config.ALTITUDE_SYSTEM}"
     _y2_label_text = "V, м/с"
     _ax_title_text = "Гидравлическая кривая Q=f(H) с наложением Q=f(V)"
 
@@ -853,7 +856,7 @@ class GraphQHV(GraphCurve):
         sum_x = df.loc[("Сумма"), x]
         sum_y = df.loc[("Сумма"), y]
         sum_v = df.loc[("Сумма"), yy]
-        if config.HYDRAULIC_CURVE_SMOOTHED:
+        if self.morfostvor.curves_smoothed:
             ax.plot(
                 sum_x,
                 sum_y,
@@ -892,7 +895,7 @@ class GraphQHV(GraphCurve):
         for sector in sectors:
             sector_x = df.loc[(sector), x]
             sector_y = df.loc[(sector), y]
-            if config.HYDRAULIC_CURVE_SMOOTHED:
+            if self.morfostvor.curves_smoothed:
                 ax.plot(
                     sector_x,
                     sector_y,
@@ -983,12 +986,11 @@ class GraphQH(GraphCurve):
     _fig_size = (16.5, 9)
     # Подписи осей
     _x_label_text = "Q, м³/с"
-    _y_label_text = f"H, м {config.ALTITUDE_SYSTEM}"
     _ax_title_text = "Гидравлическая кривая Q=f(H)"
 
     def draw(self):
         y_min = min(self.morfostvor.hydraulic_table.reset_index(0).loc["Сумма"].reset_index(drop=True)["УВ"])
-        self.draw_curve(self.morfostvor, self.ax, "Q", "УВ", smooth=config.HYDRAULIC_CURVE_SMOOTHED)
+        self.draw_curve(self.morfostvor, self.ax, "Q", "УВ", smooth=self.morfostvor.curves_smoothed)
         self.draw_water_levels(self.morfostvor, self.ax, "Q", "H", y_min)
         self.draw_legend(self.ax)
 
@@ -1004,7 +1006,7 @@ class GraphQV(GraphCurve):
     _ax_title_text = "Кривая скоростей V=f(Q)"
 
     def draw(self):
-        self.draw_curve(self.morfostvor, self.ax, "Q", "V", smooth=config.HYDRAULIC_CURVE_SMOOTHED)
+        self.draw_curve(self.morfostvor, self.ax, "Q", "V", smooth=self.morfostvor.curves_smoothed)
         self.draw_water_levels(self.morfostvor, self.ax, "Q", "V")
         self.draw_legend(self.ax)
 
@@ -1016,11 +1018,10 @@ class GraphVH(GraphCurve):
     _fig_size = (16.5, 9)
     # Подписи осей
     _x_label_text = "V, м/c"
-    _y_label_text = f"H, м {config.ALTITUDE_SYSTEM}"
     _ax_title_text = "Кривая скоростей V=f(H)"
 
     def draw(self):
-        self.draw_curve(self.morfostvor, self.ax, "V", "УВ", smooth=config.HYDRAULIC_CURVE_SMOOTHED)
+        self.draw_curve(self.morfostvor, self.ax, "V", "УВ", smooth=self.morfostvor.curves_smoothed)
         y_min = self.ax.get_ylim()[0]
         # self.draw_water_levels(self.morfostvor, self.ax, "V", "H", y_min=y_min, )
         self.draw_legend(self.ax)
@@ -1033,11 +1034,10 @@ class GraphFH(GraphCurve):
     _fig_size = (16.5, 9)
     # Подписи осей
     _x_label_text = "F, м²"
-    _y_label_text = f"H, м {config.ALTITUDE_SYSTEM}"
     _ax_title_text = "Кривая площадей F=f(H)"
 
     def draw(self):
-        self.draw_curve(self.morfostvor, self.ax, "F", "УВ", smooth=config.HYDRAULIC_CURVE_SMOOTHED)
+        self.draw_curve(self.morfostvor, self.ax, "F", "УВ", smooth=self.morfostvor.curves_smoothed)
         # self.draw_water_levels(self.morfostvor, self.ax, "F", "УВ")
         self.draw_legend(self.ax)
 
@@ -1053,7 +1053,7 @@ class GraphQF(GraphCurve):
     _ax_title_text = "Кривая площадей F=f(Q)"
 
     def draw(self):
-        self.draw_curve(self.morfostvor, self.ax, "Q", "F", smooth=config.HYDRAULIC_CURVE_SMOOTHED)
+        self.draw_curve(self.morfostvor, self.ax, "Q", "F", smooth=self.morfostvor.curves_smoothed)
         self.draw_water_levels(self.morfostvor, self.ax, "Q", "F")
         self.draw_legend(self.ax)
 
@@ -1892,7 +1892,7 @@ class GraphProfile(Graph):
             if section is not None:
                 draw_line(self, section)
         else:
-            waters, _ = get_water_sections(self.morfostvor, h, config.OVERFLOW)
+            waters, _ = get_water_sections(self.morfostvor, h, self.morfostvor.overflow)
             for water in waters:
                 draw_line(self, water)
 
@@ -2158,15 +2158,15 @@ class GraphProfile(Graph):
 
         # Цикл расчёта до максимального уровня воды
         while water_level <= self.morfostvor.levels_result["H"].max() + dh * config.PROFILE_WET_PERIMETER_NUM:
-            if config.OVERFLOW:
+            if self.morfostvor.overflow:
                 for i in calc_sectors:
-                    waters, sectors = get_water_sections(self.morfostvor, water_level, config.OVERFLOW)
+                    waters, sectors = get_water_sections(self.morfostvor, water_level, self.morfostvor.overflow)
                     for water in waters:
                         # Отрисовка смоченного периметра на профиле на профиле
                         for segment in water.segments:
                             segment_fill(self.ax, segment)
             else:
-                waters, sectors = get_water_sections(self.morfostvor, water_level, config.OVERFLOW)
+                waters, sectors = get_water_sections(self.morfostvor, water_level, self.morfostvor.overflow)
                 for water in waters:
                     # Отрисовка смоченного периметра для каждого сегмента
                     for segment in water.segments:
