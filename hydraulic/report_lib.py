@@ -33,6 +33,12 @@ def insert_summary_QV_tables(stvors: list, out_filename: str) -> None:
 
         В таблицах используются обеспеченности всех створов. Пропуски отмечаются прочерком.
     """
+    report = Report(out_filename)
+    append_summary_tables(report, stvors)
+    report.save(out_filename)
+
+
+def append_summary_tables(report, stvors):
     print(
         "Формируем и вставляем сводные таблицы уровней, скоростей и таблиц параметров при РУВВ... ",
         end="",
@@ -40,7 +46,6 @@ def insert_summary_QV_tables(stvors: list, out_filename: str) -> None:
     probabilities = list(dict.fromkeys(label for stvor in stvors for label, _ in stvor.probability))
     base_headings = ("№", "Описание", "Мин. отм", "УВ")
     column_count = len(base_headings) + len(probabilities)
-    report = Report(out_filename)
     report.insert_page_break()
 
     report.add_paragraph("Сводные таблицы", style="З-приложение-подзаголовок")
@@ -155,4 +160,3 @@ def insert_summary_QV_tables(stvors: list, out_filename: str) -> None:
     set_table_font_size(ruvv_table, 8)
 
     print("успешно!")
-    report.save(out_filename)

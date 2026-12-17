@@ -221,15 +221,14 @@ def banks(report, points, crests, p, d, retreats):
                          f"после смещения {number(width + sum(retreats), 'width')} м.")
 
 
-def section(report, key, profiles, p, longitudinal):
+def section(report, key, profiles, p, longitudinal, model=None):
     source = profiles[key]
     points = source["points"]
     method = p.get("vertical_method", "vsn")
     process = p.get("channel_process")
     bed = min(z for x, z in points)
     d = {}
-    model = None
-    if method == "mountain_1972":
+    if model is None and method == "mountain_1972":
         if not p.get("scour_profile", {}).get(process) or process == "free_meandering" or p.get("reduced_survey"):
             model = make_morfostvor(source)
             model.calculate(levels_only=True)
@@ -325,7 +324,7 @@ def section(report, key, profiles, p, longitudinal):
             number(left, "width"), number(right, "width"))
 
 
-def generate_deformation_report(project_name, keys, profiles, deformations, longitudinal):
+def generate_deformation_report(project_name, keys, profiles, deformations, longitudinal, *, calculated=None):
     report = Report()
     report.add_paragraph("Расчёт русловых деформаций", style="З-приложение-подзаголовок")
     report.add_paragraph(project_name)
@@ -334,7 +333,8 @@ def generate_deformation_report(project_name, keys, profiles, deformations, long
         if summary:
             report.doc.add_page_break()
         try:
-            summary.append(section(report, key, profiles, deformations.get(key, {}), longitudinal))
+            model = calculated.get(key) if calculated else None
+            summary.append(section(report, key, profiles, deformations.get(key, {}), longitudinal, model))
         except ValueError as exc:
             raise ValueError(f"Створ «{profiles[key]['title']}». {exc}") from exc
     if len(summary) > 1:

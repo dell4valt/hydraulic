@@ -16,11 +16,21 @@ from docx.oxml.ns import qn
 from docx.shared import Cm, Mm, Pt
 from PIL import Image
 from pathvalidate import sanitize_filename
-from report.core import Report, set_table_font_size
+from report.core import Report as BaseReport, set_table_font_size
 
 from hydraulic.precision import COLUMNS, display, report_formats, station_label
 from hydraulic import config
-from hydraulic.lib import rmdir, text_sanitize
+from hydraulic.lib import text_sanitize
+
+
+class Report(BaseReport):
+    """Вставляет график без промежуточного PNG в общей папке TEMP."""
+
+    def insert_mpl_figure(self, chart, title="", dpi=200, width=16.5):
+        with BytesIO() as image:
+            chart.savefig(image, format="png", dpi=dpi, pil_kwargs={"compress_level": 1})
+            image.seek(0)
+            self.insert_picture(image, title=title, width=width)
 
 
 def _insert_profile_figure(report, profile, title, scour_line):
@@ -51,89 +61,59 @@ def generate_morfostvor_report(morfostvor, out_filename, rewrite=False, *, scour
         if len(report.doc.paragraphs) > 2:
             report.insert_page_break()
 
-    # Создаем временную папку, и папку для графики если они не существуют
-    temp_dir = Path(config.TEMP_DIR_NAME)
-    temp_dir.mkdir(parents=True, exist_ok=True)
+    _append_profile(report, morfostvor, scour_line)
+    try:
+        report.save(out_filename)
+    except PermissionError:
+        print("\nОшибка! Не удалось сохранить файл. Проверьте возможность записи файла по указанному пути.")
+        print("Возможно записываемый файл уже существует и открыт.")
+        sys.exit(1)
 
-    if config.GRAPHICS_TITLES_TEXT:
-        profile_title = f"{morfostvor.fig_profile.morfostvor.title}"
-        qh_title = f"{morfostvor.fig_qh._ax_title_text}"
-        qhv_title = f"{morfostvor.fig_qhv._ax_title_text}"
-        qv_title = f"{morfostvor.fig_qv._ax_title_text}"
-        vh_title = f"{morfostvor.fig_vh._ax_title_text}"
-        qf_title = f"{morfostvor.fig_qf._ax_title_text}"
-        fh_title = f"{morfostvor.fig_fh._ax_title_text}"
-        qwvh_title = f"{morfostvor.fig_qwvh._ax_title_text}"
-    else:
-        profile_title = ""
-        qh_title = ""
-        qhv_title = ""
-        qv_title = ""
-        vh_title = ""
-        qf_title = ""
-        fh_title = ""
-        qwvh_title = ""
 
-    # Вставляем заголовок профиля
+def hydraulic_report(profiles, deformations, longitudinal, calculated):
+    """Собирает выбранные створы и сводные таблицы в одном документе."""
+    from hydraulic.deformation_profile import profile_scour
+    from hydraulic.report_lib import append_summary_tables
+
+    report = Report()
+    for i, (key, profile) in enumerate(calculated.items()):
+        if i:
+            report.insert_page_break()
+        scour = profile_scour(key, profile, deformations.get(key), profiles, longitudinal)
+        try:
+            _append_profile(report, profile, scour.line)
+        finally:
+            profile.release_figures()
+    if len(calculated) > 1:
+        append_summary_tables(report, list(calculated.values()))
+    output = BytesIO()
+    report.doc.save(output)
+    return output.getvalue()
+
+
+def _append_profile(report, morfostvor, scour_line):
     report.add_paragraph(morfostvor.title, style="З-приложение-подзаголовок")
+    title = morfostvor.title if config.GRAPHICS_TITLES_TEXT else ""
+    if scour_line:
+        graph = morfostvor.build_profile_figure(scour_line)
+        report.insert_mpl_figure(graph.fig, width=16, title=title)
+    else:
+        _insert_profile_figure(report, morfostvor.fig_profile, title, ())
 
-    # Добавляем изображения профиля и гидравлической кривой
-    print("    — Вставляем графику (профиль)... ", end="")
-    _insert_profile_figure(report, morfostvor.fig_profile, profile_title, scour_line)
-    print("успешно!")
-
-    # Dictionary of curve configurations with their properties
-    curves = [
-        {
-            "config": "HYDRAULIC_CURVE",
-            "fig": morfostvor.fig_qh.fig,
-            "title": qh_title,
-            "message": "Вставляем график (кривая QH)",
-        },
-        {
-            "config": "QWVH_CURVE",
-            "fig": morfostvor.fig_qwvh.fig,
-            "title": qwvh_title,
-            "message": "Вставляем график (кривая QWVH)",
-        },
-        {
-            "config": "HYDRAULIC_AND_SPEED_CURVE",
-            "fig": morfostvor.fig_qhv.fig,
-            "title": qhv_title,
-            "message": "Вставляем график (кривая QHV)",
-        },
-        {
-            "config": "SPEED_CURVE",
-            "fig": morfostvor.fig_qv.fig,
-            "title": qv_title,
-            "message": "Вставляем график кривой скоростей QV",
-        },
-        {
-            "config": "SPEED_VH_CURVE",
-            "fig": morfostvor.fig_vh.fig,
-            "title": vh_title,
-            "message": "Вставляем график кривой скоростей VH",
-        },
-        {
-            "config": "AREA_CURVE",
-            "fig": morfostvor.fig_qf.fig,
-            "title": qf_title,
-            "message": "Вставляем график кривой площадей от расхода воды",
-        },
-        {
-            "config": "AREA_FH_CURVE",
-            "fig": morfostvor.fig_fh.fig,
-            "title": fh_title,
-            "message": "Вставляем график кривой площадей от уровня",
-        },
-    ]
-
-    # Insert all configured curves
-    for curve in curves:
-        if getattr(config, curve["config"]):
-            print(f"    — {curve['message']}... ", end="")
-            report.insert_mpl_figure(curve["fig"], width=16, title=curve["title"])
-            print("успешно!")
+    curves = (
+        (config.HYDRAULIC_CURVE, "fig_qh"),
+        (config.QWVH_CURVE, "fig_qwvh"),
+        (config.HYDRAULIC_AND_SPEED_CURVE, "fig_qhv"),
+        (config.SPEED_CURVE, "fig_qv"),
+        (config.SPEED_VH_CURVE, "fig_vh"),
+        (config.AREA_CURVE, "fig_qf"),
+        (config.AREA_FH_CURVE, "fig_fh"),
+    )
+    for enabled, name in curves:
+        if enabled:
+            graph = getattr(morfostvor, name)
+            title = graph._ax_title_text if config.GRAPHICS_TITLES_TEXT else ""
+            report.insert_mpl_figure(graph.fig, width=16, title=title)
 
     # Вывод таблицы расчётных уровней, скоростей и площадей воды
     print("    — Записываем таблицу уровней, скоростей и площадей воды ... ", end="")
@@ -308,18 +288,6 @@ def generate_morfostvor_report(morfostvor, out_filename, rewrite=False, *, scour
     )
 
     set_table_font_size(parameters, 8)
-    print("успешно!")
-
-    try:
-        report.save(out_filename)
-    except PermissionError:
-        print("\nОшибка! Не удалось сохранить файл. Проверьте возможность записи файла по указанному пути.")
-        print("Возможно записываемый файл уже существует и открыт.")
-        sys.exit(1)
-
-    # Удаляем временную папку со всем содержимым
-    print("    — Удаляем временную папку ... ", end="")
-    rmdir(Path(f"{config.TEMP_DIR_NAME}"))
     print("успешно!")
 
 

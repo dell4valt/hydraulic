@@ -1,42 +1,15 @@
 """Чертежи и отчёты текущего проекта."""
 
-import tempfile
 from functools import partial
-from pathlib import Path
 
 import streamlit as st
 from pathvalidate import sanitize_filename
 
-from hydraulic import config
 from hydraulic.deformation_profile import profile_scour
 from hydraulic.profile_data import make_morfostvor
 from hydraulic.ui import notifications as notify
 from hydraulic.ui.page_layout import page_heading
 from hydraulic.ui.project_ui import CALC_LABELS, calculation_signature, profile_calculation_signature
-
-
-def word_report(keys, combined):
-    from hydraulic.report import generate_morfostvor_report
-
-    previous = config.TEMP_DIR_NAME
-    try:
-        with tempfile.TemporaryDirectory(prefix="hydraulic_report_") as folder:
-            output = Path(folder) / "report.docx"
-            config.TEMP_DIR_NAME = str(Path(folder) / "images")
-            calculated = []
-            for key in keys:
-                profile = make_morfostvor(profiles[key])
-                profile.calculate()
-                scour = profile_scour(key, profile, deformations.get(key), profiles, inputs)
-                generate_morfostvor_report(profile, str(output), scour_line=scour.line)
-                calculated.append(profile)
-            if combined:
-                from hydraulic.report_lib import insert_summary_QV_tables
-
-                insert_summary_QV_tables(calculated, str(output))
-            return output.read_bytes()
-    finally:
-        config.TEMP_DIR_NAME = previous
 
 
 def select_profiles():
@@ -138,11 +111,30 @@ with tabs[active]:
     inputs = {name: stations[name] for name in ("profiles", "stations", "slopes") if name in stations}
     signature = calculation_signature([state["project_name"], list(profiles.items()), settings, deformations, inputs, keys])
 
+    results = state.setdefault("calculation_results_by_source", {})
+    signatures = {key: profile_calculation_signature(profiles[key], settings) for key in keys}
+    failed = state.get("automatic_recalculation_failed_key")
+    pending = [key for key in keys if results.get(key, {}).get("calculation_key") != signatures[key]
+               or signatures[key] == failed]
+
+    def calculate_source(key):
+        source = profiles[key]
+        profile = make_morfostvor(source)
+        profile.calculate()
+        results[key] = {
+            "source_key": key, "calculation_key": signatures[key], "calculated": profile,
+            "context": {"profile_name": source["title"], "calc_type_label": CALC_LABELS[settings["CALC_TYPE"] - 1],
+                        "shezi_type": settings["SHEZI_TYPE"]},
+        }
+        if signatures[key] == failed:
+            state.pop("automatic_recalculation_failed_key", None)
+            state.pop("calculation_failure", None)
+
     if kind in (hydraulic, deformation):
         combined = len(keys) > 1
         title = state["project_name"] if combined else profiles[keys[0]]["title"]
         if kind == hydraulic:
-            st.caption("Перед созданием отчёта выбранные створы будут рассчитаны по параметрам проекта."
+            st.caption("Перед созданием отчёта будут рассчитаны створы без актуальных результатов."
                        + (" В конце отчёта будут сводные таблицы." if combined else ""))
         else:
             st.caption("В отчёт войдут графики, исходные данные, расчёты по выбранной методике и таблицы деформаций.")
@@ -151,11 +143,18 @@ with tabs[active]:
             try:
                 with notify.busy("Подготавливается отчёт…", target=actions):
                     if kind == hydraulic:
-                        data = word_report(keys, combined)
+                        from hydraulic.report import hydraulic_report
+
+                        for key in pending:
+                            calculate_source(key)
+                        calculated = {key: results[key]["calculated"] for key in keys}
+                        data = hydraulic_report(profiles, deformations, inputs, calculated)
                     else:
                         from hydraulic.deformation_report import generate_deformation_report
 
-                        data = generate_deformation_report(state["project_name"], keys, profiles, deformations, inputs)
+                        current = {key: results[key]["calculated"] for key in keys if key not in pending}
+                        data = generate_deformation_report(state["project_name"], keys, profiles, deformations, inputs,
+                                                           calculated=current)
                     state["export_word"] = (request, data)
             except Exception as error:
                 notify.error(f"Не удалось создать отчёт. {notify.reason(error)}")
@@ -168,27 +167,13 @@ with tabs[active]:
                                on_click="ignore")
         st.stop()
 
-    results = state.setdefault("calculation_results_by_source", {})
-    signatures = {key: profile_calculation_signature(profiles[key], settings) for key in keys}
-    failed = state.get("automatic_recalculation_failed_key")
-    pending = [key for key in keys if results.get(key, {}).get("calculation_key") != signatures[key]
-               or signatures[key] == failed]
     failures = []
     if actions.button("Рассчитать уровни", icon=":material/calculate:", disabled=not pending):
         with notify.busy("Выполняется расчёт уровней…", target=actions):
             for key in pending.copy():
                 source = profiles[key]
                 try:
-                    profile = make_morfostvor(source)
-                    profile.calculate()
-                    results[key] = {
-                        "source_key": key, "calculation_key": signatures[key], "calculated": profile,
-                        "context": {"profile_name": source["title"], "calc_type_label": CALC_LABELS[settings["CALC_TYPE"] - 1],
-                                    "shezi_type": settings["SHEZI_TYPE"]},
-                    }
-                    if signatures[key] == failed:
-                        state.pop("automatic_recalculation_failed_key", None)
-                        state.pop("calculation_failure", None)
+                    calculate_source(key)
                     pending.remove(key)
                 except Exception as error:
                     failures.append(f"«{source['title']}» — {notify.reason(error)}")
