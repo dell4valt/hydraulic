@@ -3,6 +3,7 @@ import sys
 import time
 from contextlib import closing
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -609,40 +610,18 @@ class Morfostvor:
     def get_sectors_result(self):
         df = self.hydraulic_table.swaplevel(0, 1, axis=0)
         wl = self.levels_result.iloc[self.design_water_level_index]["H"]
-        q, h, v, b, f = np.nan, np.nan, np.nan, np.nan, np.nan
+
+        def at_level(section):
+            return tuple(float(interpolate.interp1d(section.index, section[column].values)(wl))
+                         for column in ("Q", "Hср", "V", "B", "F"))
 
         rows = []
         for sector in self.sectors:
-            try:
-                if wl >= df.loc[sector.name].index.min() and wl <= df.loc[sector.name].index.max():
-                    fq = interpolate.interp1d(
-                        df.loc[(sector.name), "Q"].index,
-                        df.loc[(sector.name), "Q"].values,
-                    )
-                    fv = interpolate.interp1d(
-                        df.loc[(sector.name), "V"].index,
-                        df.loc[(sector.name), "V"].values,
-                    )
-                    fh = interpolate.interp1d(
-                        df.loc[(sector.name), "Hср"].index,
-                        df.loc[(sector.name), "Hср"].values,
-                    )
-                    fb = interpolate.interp1d(
-                        df.loc[(sector.name), "B"].index,
-                        df.loc[(sector.name), "B"].values,
-                    )
-                    ff = interpolate.interp1d(
-                        df.loc[(sector.name), "F"].index,
-                        df.loc[(sector.name), "F"].values,
-                    )
-
-                    q = float(fq(wl))
-                    h = float(fh(wl))
-                    v = float(fv(wl))
-                    b = float(fb(wl))
-                    f = float(ff(wl))
-            except KeyError:
-                q, h, v, b, f = np.nan, np.nan, np.nan, np.nan, np.nan
+            q, h, v, b, f = (np.nan,) * 5
+            if sector.name in df.index.levels[0]:
+                section = df.loc[sector.name]
+                if section.index.min() <= wl <= section.index.max():
+                    q, h, v, b, f = at_level(section)
 
             row = {
                 "name": sector.name,
@@ -661,22 +640,8 @@ class Morfostvor:
             sector.area = f
             sector.depth = h
             rows.append(row)
-            q, h, v, b, f = np.nan, np.nan, np.nan, np.nan, np.nan
 
-        # Подбираем параметры суммирующей кривой
-        sum_text = "Сумма"
-
-        fq = interpolate.interp1d(df.loc[(sum_text), "Q"].index, df.loc[(sum_text), "Q"].values)
-        fv = interpolate.interp1d(df.loc[(sum_text), "V"].index, df.loc[(sum_text), "V"].values)
-        fh = interpolate.interp1d(df.loc[(sum_text), "Hср"].index, df.loc[(sum_text), "Hср"].values)
-        fb = interpolate.interp1d(df.loc[(sum_text), "B"].index, df.loc[(sum_text), "B"].values)
-        ff = interpolate.interp1d(df.loc[(sum_text), "F"].index, df.loc[(sum_text), "F"].values)
-
-        q = round(float(fq(wl)), 3)
-        h = round(float(fh(wl)), 3)
-        v = round(float(fv(wl)), 3)
-        b = round(float(fb(wl)), 3)
-        f = round(float(ff(wl)), 3)
+        q, h, v, b, f = (round(value, 3) for value in at_level(df.loc["Сумма"]))
 
         sum_row = {
             "name": "Все участки",
@@ -749,10 +714,12 @@ class Morfostvor:
 
         rows = [zero_row("Сумма", self.ele_min)]
         rows.extend(zero_row(sector.name, self.ele_min) for sector in self.sectors if min(sector.coord[1]) < water_level)
+        sections = self._section_builder()
         consumption_summ = 0
         while consumption_summ < consumption_check:
-            print(f"Выполняем расчёты для уровня {water_level:.2f}", end="\r")
-            level_rows = list(self._level_rows(water_level))
+            if config.DEBUG:
+                print(f"Выполняем расчёты для уровня {water_level:.2f}", end="\r")
+            level_rows = list(self._level_rows(water_level, sections))
             consumption_summ = sum(row["Q"] for row in level_rows)
             rows.extend(level_rows)
             rows.append(zero_row("Сумма", round(water_level, 2)))
@@ -1077,8 +1044,16 @@ class Morfostvor:
                 result[(name.lower(), plot_x, plot_y)] = curve
         return result
 
-    def _level_rows(self, water_level):
-        sections = self._overflow_sections if config.OVERFLOW else self._wet_sections
+    def _section_builder(self):
+        # Геометрия участков постоянна в пределах одного расчёта.
+        if config.OVERFLOW:
+            crests = [tuple(map(max, split_list_by_min_value(sector.coord[1]))) for sector in self.sectors]
+            return partial(self._overflow_sections, min_sector=self.get_min_sector(), crests=crests)
+        return partial(self._wet_sections, minima=[min(sector.coord[1]) for sector in self.sectors])
+
+    def _level_rows(self, water_level, sections=None):
+        if sections is None:
+            sections = self._section_builder()
         for sector, water in sections(water_level):
             calc = ComputeCVQ(
                 h=water.average_depth, n=sector.roughness, i=sector.slope,
@@ -1091,16 +1066,13 @@ class Morfostvor:
                 "V": calc.v, "Q": calc.q, "Shezi": calc.shezi,
             }
 
-    def _wet_sections(self, water_level):
-        for sector in self.sectors:
+    def _wet_sections(self, water_level, minima):
+        for sector, minimum in zip(self.sectors, minima):
             x, y = sector.coord
-            if min(y) < water_level:
+            if minimum < water_level:
                 yield sector, WaterSection(x, y, water_level)
 
-    def _overflow_sections(self, water_level):
-        # Сектор с минимальной отметкой
-        min_sector = self.get_min_sector()
-
+    def _overflow_sections(self, water_level, min_sector, crests):
         # Исходные сектора для расчёта (сектор, содержащий минимальную отметку)
         calc_sectors = [min_sector[0]]
         for i in calc_sectors:
@@ -1108,10 +1080,7 @@ class Morfostvor:
             x = sector.coord[0]
             y = sector.coord[1]
 
-            # Максимальная отметка слева
-            left_max_ele = max(split_list_by_min_value(y)[0])
-            # Максимальная отметка справа
-            right_max_ele = max(split_list_by_min_value(y)[1])
+            left_max_ele, right_max_ele = crests[i]
 
             # Проверка на перелив через границы участка
             if (water_level >= left_max_ele) and (i - 1 not in calc_sectors) and (i - 1 >= 0):

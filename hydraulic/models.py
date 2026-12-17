@@ -4,7 +4,6 @@ import re
 from typing import ClassVar, Dict, List
 
 import numpy as np
-from scipy import interpolate
 
 from hydraulic import config
 from hydraulic.lib import calculate_line_length, poly_area
@@ -244,7 +243,6 @@ class WaterSection:
         # Списки для хранения параметров по каждому сечению
         widths = []
         areas = []
-        avg_depths = []
         max_depths = []
         perimeters = []
         r_hydraulics = []
@@ -256,7 +254,6 @@ class WaterSection:
             params, ws_x, ws_y = self._calculate_parameters(seg)
             widths.append(params["width"])
             areas.append(params["area"])
-            avg_depths.append(params["average_depth"])
             max_depths.append(params["max_depth"])
             perimeters.append(params["wet_perimeter"])
             r_hydraulics.append(params["r_hydraulic"])
@@ -316,15 +313,13 @@ class WaterSection:
         for i in range(n - 1):
             # Переход из надводного в подводное – начало сечения
             if not in_segment and y[i] > water_level and y[i + 1] <= water_level:
-                f = interpolate.interp1d([y[i], y[i + 1]], [x[i], x[i + 1]])
-                segment_start_x = float(f(water_level))
+                segment_start_x = float(np.interp(water_level, [y[i + 1], y[i]], [x[i + 1], x[i]]))
                 segment_start_index = i
                 in_segment = True
 
             # Переход из подводного в надводное – конец сечения
             elif in_segment and y[i] <= water_level and y[i + 1] > water_level:
-                f = interpolate.interp1d([y[i], y[i + 1]], [x[i], x[i + 1]])
-                segment_end_x = float(f(water_level))
+                segment_end_x = float(np.interp(water_level, [y[i], y[i + 1]], [x[i], x[i + 1]]))
                 segment_end_index = i + 1
 
                 # Собираем точки сечения: начинаем с левой границы
@@ -351,8 +346,7 @@ class WaterSection:
                 segment_end_x = x[-1]
                 segment_end_index = n - 1
             else:
-                f = interpolate.interp1d([y[-2], y[-1]], [x[-2], x[-1]])
-                segment_end_x = float(f(water_level))
+                segment_end_x = float(np.interp(water_level, [y[-2], y[-1]], [x[-2], x[-1]]))
                 segment_end_index = n - 2
 
             seg_x = [segment_start_x]
@@ -384,16 +378,7 @@ class WaterSection:
         seg_x, seg_y, seg_indices = water_boundary
         water_level = self.water_level
 
-        # Функция для линейной интерполяции x по дну, зная y
-        def interpolate_x(y_target, idx1, idx2):
-            """Интерполирует x-координату для заданного уровня y по дну."""
-            x1, x2 = self.profile_x_coords[idx1], self.profile_x_coords[idx2]
-            y1, y2 = self.profile_y_coords[idx1], self.profile_y_coords[idx2]
-            if y1 == y2:
-                return x1  # На случай горизонтального участка дна
-            f = interpolate.interp1d([y1, y2], [x1, x2], fill_value="extrapolate")
-            return float(f(y_target))
-
+        # Для затопленного края нужна сама точка дна, её отметка уже известна.
         # Проверяем что левая граница находится на уровне воды
         # и при необходимости добавляем точку чтобы избежать
         # срезания углов левой границы сегмента
@@ -401,7 +386,7 @@ class WaterSection:
             first_index = seg_indices[0]
 
             if self.profile_y_coords[first_index] < water_level and water_level <= max(seg_y):  # Дно ниже уровня воды
-                x_interp = interpolate_x(self.profile_y_coords[first_index], first_index, first_index + 1)
+                x_interp = self.profile_x_coords[first_index]
 
                 # Вставляем точки чтобы избежать срезания углов
                 seg_x.insert(1, x_interp)
@@ -412,10 +397,7 @@ class WaterSection:
         if seg_y[-1] == water_level:
             last_index = seg_indices[-2] if seg_indices[-1] == self.profile_x_coords else seg_indices[-1]
             if self.profile_y_coords[last_index] < water_level:  # Дно ниже уровня воды
-                x_interp = interpolate_x(self.profile_y_coords[last_index], last_index - 1, last_index)
-                # Проверяем не ровное ли дно на последних точках
-                if self.profile_y_coords[last_index] == self.profile_y_coords[last_index - 1]:
-                    x_interp = self.profile_x_coords[last_index]
+                x_interp = self.profile_x_coords[last_index]
                 # Вставляем точки чтобы избежать срезания углов
                 seg_x.insert(-1, x_interp)
                 seg_y.insert(-1, self.profile_y_coords[last_index])
