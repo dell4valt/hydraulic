@@ -114,7 +114,7 @@ with tabs[active]:
 
     results = state.setdefault("calculation_results_by_source", {})
     signatures = {key: profile_calculation_signature(profiles[key], settings) for key in keys}
-    failed = state.get("automatic_recalculation_failed_key")
+    failed = state.get("calculation_failed_key")
     pending = [key for key in keys if results.get(key, {}).get("calculation_key") != signatures[key]
                or signatures[key] == failed]
 
@@ -129,7 +129,7 @@ with tabs[active]:
                         "shezi_type": settings["SHEZI_TYPE"]},
         }
         if signatures[key] == failed:
-            state.pop("automatic_recalculation_failed_key", None)
+            state.pop("calculation_failed_key", None)
             state.pop("calculation_failure", None)
 
     if kind in (hydraulic, deformation):

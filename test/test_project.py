@@ -317,9 +317,21 @@ def test_calculation_notifications_survive_reruns_without_duplicate_toasts():
             app.run()
         click(app, "Рассчитать")
         assert not app.error
-        app.session_state["automatic_recalculation_requested"] = True
-        app.run()
+        def summary():
+            return next(m.value for m in app.markdown if "Расчётных обеспеченностей:" in m.value)
+
+        previous_summary = summary()
+        flow = source["probability"][0][1] + 1
+        with patch("hydraulic.profile.Morfostvor.calculate") as calculate:
+            edit_profile_table(app, "probability", edited_rows={0: {"flow": flow}})
+            assert summary() == previous_summary
+            assert app.session_state["project_profiles"]["a"]["probability"][0][1] == flow
+            app.run()
+            assert "Требуется перерасчёт" in [c.value for c in app.caption]
+            calculate.assert_not_called()
+        click(app, "Рассчитать")
         assert not app.exception and not app.error
+        assert summary() != previous_summary
         assert [c.value for c in app.caption].count("Расчёт актуален") == 1
         toast.assert_not_called()
 

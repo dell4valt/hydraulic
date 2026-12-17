@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import time
-
 import streamlit as st
 
 from hydraulic import config
@@ -13,7 +11,6 @@ from hydraulic.project import SETTING_RANGES
 from hydraulic.ui import notifications as notify
 from hydraulic.ui.project_ui import (
     CALC_LABELS,
-    SIDEBAR_SETTINGS,
     calculation_signature,
     profile_calculation_signature,
     sync_sidebar_settings,
@@ -73,11 +70,6 @@ def _edit_probabilities(data: dict, key: str) -> tuple[list, int | None]:
     return probabilities, selected[0] if selected else None
 
 
-def parameter_signature() -> tuple[object, ...]:
-    """Возвращает значения параметров, которые могут запустить новый расчёт."""
-    return tuple(st.session_state.get(key) for key in SIDEBAR_SETTINGS)
-
-
 profiles = st.session_state["project_profiles"]
 source_key = st.session_state["active_profile_id"]
 if source_key is None:
@@ -114,30 +106,25 @@ with st.sidebar:
         "Тип расчёта",
         CALC_LABELS,
         key="sidebar_calc_type",
-        on_change="ignore",
     )
     shezi_type = st.selectbox(
         "Формула коэффициента Шези",
         config.SHEZI_TYPE_DEFAULTS,
         key="sidebar_shezi_type",
-        on_change="ignore",
     )
     st.checkbox(
         "Расчёт с переливом через бровку",
         key="sidebar_overflow",
-        on_change="ignore",
     )
     st.checkbox(
         "Использовать среднюю глубину вместо гидравлического радиуса",
         key="sidebar_use_depth",
-        on_change="ignore",
     )
     st.divider()
     st.markdown("**Расчётные кривые**")
     st.checkbox(
         "Сглаживать расчётные кривые",
         key="sidebar_smooth_curve",
-        on_change="ignore",
     )
     with st.expander("Параметры сглаживания", expanded=False):
         st.slider(
@@ -148,28 +135,24 @@ with st.sidebar:
             format="%0.3f",
             help="Минимальное отклонение от локального тренда как доля диапазона кривой.",
             key="sidebar_smoothing_tolerance",
-            on_change="ignore",
         )
         st.slider(
             "Точек отрисовки на интервал",
             min_value=1,
             max_value=20,
             key="sidebar_smoothing_points",
-            on_change="ignore",
         )
         st.slider(
             "Закрепить начальные точки",
             min_value=0,
             max_value=SETTING_RANGES["HYDRAULIC_CURVE_SMOOTHING_PRESERVE_INITIAL_POINTS"][1],
             key="sidebar_smoothing_preserve",
-            on_change="ignore",
         )
         st.slider(
             "Ширина окна вокруг скачка",
             min_value=0,
             max_value=SETTING_RANGES["HYDRAULIC_CURVE_SMOOTHING_WINDOW"][1],
             key="sidebar_smoothing_window",
-            on_change="ignore",
         )
         st.slider(
             "Сила сглаживания",
@@ -177,7 +160,6 @@ with st.sidebar:
             max_value=1.0,
             step=0.05,
             key="sidebar_smoothing_strength",
-            on_change="ignore",
         )
 
 result_sections = ["Обзор", "Графики", "Таблицы"]
@@ -202,7 +184,7 @@ overview_tab, charts_tab, tables_tab = st.tabs(
 
 with overview_tab:
     main_charts = st.columns([1.6, 1])
-    summary_slot = main_charts[1].empty()
+    summary_slot = main_charts[1].container(key="calculation_summary")
     probability_section = main_charts[1].container(border=True, gap="small")
 
 state = st.session_state
@@ -213,8 +195,9 @@ baseline = [[_number_or_text(str(label)), flow] for label, flow in source["proba
 changed = probabilities != baseline or design_index != source["design_water_level_index"]
 payload = {**source, "probability": probabilities, "design_water_level_index": design_index}
 if changed:
+    resized = len(probabilities) != len(baseline)
     try:
-        _save_profile(payload, source_key)
+        _save_profile(payload, source_key, reset_editor=resized)
     except ValueError as exc:
         message = str(exc)
         if state.get("calculation_results_by_source", {}).get(source_key):
@@ -223,9 +206,7 @@ if changed:
     else:
         source = profiles[source_key]
         changed = False
-        if state.get("automatic_recalculation_enabled"):
-            state["calculation_recalc_pending_since"] = time.monotonic()
-        if not state.get("profile_leave_action") and not state.get("calculate_profile"):
+        if resized and not state.get("profile_leave_action") and not state.get("calculate_profile"):
             st.rerun()
 
 if action := state.get("profile_leave_action"):
@@ -244,24 +225,8 @@ calculation_key = profile_calculation_signature(source, settings)
 results_by_source = st.session_state.setdefault("calculation_results_by_source", {})
 
 current_result = results_by_source.get(source_key, {})
-automatic_recalculation_enabled = st.session_state.get("automatic_recalculation_enabled", False)
-settings_parameters_changed = st.session_state.pop("settings_parameters_changed", False)
-if (
-    automatic_recalculation_enabled
-    and settings_parameters_changed
-    and current_result.get("calculation_key") != calculation_key
-    and st.session_state.get("automatic_recalculation_failed_key") != calculation_key
-    and "calculation_recalc_pending_since" not in st.session_state
-):
-    # Применённые на странице настроек параметры обновляют текущий профиль.
-    st.session_state["calculation_recalc_pending_since"] = time.monotonic()
-
-automatic_recalculation_requested = st.session_state.pop("automatic_recalculation_requested", False)
-if not changed and (calculate_clicked or (
-    automatic_recalculation_requested and current_result.get("calculation_key") != calculation_key
-)):
-    st.session_state.pop("calculation_recalc_pending_since", None)
-    st.session_state.pop("automatic_recalculation_failed_key", None)
+if calculate_clicked and not changed:
+    st.session_state.pop("calculation_failed_key", None)
     state.pop("calculation_failure", None)
     with notify.busy("Выполняется расчёт…", target=status):
         try:
@@ -279,13 +244,12 @@ if not changed and (calculate_clicked or (
                     "shezi_type": shezi_type,
                 },
             }
-            st.session_state["automatic_recalculation_enabled"] = True
         except Exception as exc:
-            st.session_state["automatic_recalculation_failed_key"] = calculation_key
+            st.session_state["calculation_failed_key"] = calculation_key
             state["calculation_failure"] = notify.reason(exc)
     current_result = results_by_source.get(source_key, current_result)
 
-calculation_failed = st.session_state.get("automatic_recalculation_failed_key") == calculation_key
+calculation_failed = st.session_state.get("calculation_failed_key") == calculation_key
 has_current_calculation = not calculation_failed and current_result.get("calculation_key") == calculation_key
 if calculation_failed and not changed:
     detail = state.get("calculation_failure", "Проверьте исходные данные.")
@@ -301,31 +265,6 @@ elif has_current_calculation:
 else:
     notify.status("Требуется перерасчёт", target=status)
 
-
-@st.fragment(run_every=0.4)
-def monitor_calculation_parameters() -> None:
-    """Отслеживает параметры в фоне и обновляет расчёт после паузы во вводе."""
-    signature = parameter_signature()
-    previous_signature = st.session_state.get("observed_calculation_parameters")
-    if previous_signature is None:
-        st.session_state["observed_calculation_parameters"] = signature
-    elif signature != previous_signature:
-        st.session_state["observed_calculation_parameters"] = signature
-        if st.session_state.get("automatic_recalculation_enabled", False):
-            st.session_state["calculation_recalc_pending_since"] = time.monotonic()
-
-    pending_since = st.session_state.get("calculation_recalc_pending_since")
-    if pending_since is None or not st.session_state.get("automatic_recalculation_enabled", False):
-        return
-
-    if time.monotonic() - pending_since >= 0.8:
-        st.session_state.pop("calculation_recalc_pending_since", None)
-        st.session_state["automatic_recalculation_requested"] = True
-        st.rerun()
-
-
-if not changed:
-    monitor_calculation_parameters()
 
 calculated = current_result.get("calculated")
 has_calculation = calculated is not None
@@ -361,25 +300,24 @@ if overview_tab.open:
         if has_selected_calculation:
             levels = calculated.levels_result
 
+            with summary_slot.container(border=True):
+                summary = "\n".join(
+                    f"- **P{p}**: *{display(q, 'flow')}* м³/с, **H{p}:** *{display(h, 'elevation')}* м, "
+                    f"**V{p}:** *{display(v, 'speed')}* м/с"
+                    for p, q, h, v in levels[["P", "Q", "H", "V"]].itertuples(index=False, name=None)
+                )
+                st.markdown("#### Сводка расчёта")
+                st.markdown(
+                    f"Створ: **{calculated_context.get('profile_name', '—')}**  \n "
+                    f"Тип расчёта: **{calculated_context.get('calc_type_label', '—')}**  \n "
+                    f"Формула Шези: **{calculated_context.get('shezi_type', '—')}**  \n "
+                    f"Расчётных участков: **{len(calculated.sectors_result) - 1}**  \n "
+                    f"Расчётных обеспеченностей: **{len(levels)}**  \n{summary}",
+                )
+
             with main_charts[0]:
                 with st.container(border=True, key=f"overview_profile_{source_key[:16]}"):
                     charts.profile(calculated, scour_line, model=True)
-            with summary_slot.container():
-                with st.container(border=True):
-                    summary = "\n".join(
-                        f"- **P{p}**: *{display(q, 'flow')}* м³/с, **H{p}:** *{display(h, 'elevation')}* м, "
-                        f"**V{p}:** *{display(v, 'speed')}* м/с"
-                        for p, q, h, v in levels[["P", "Q", "H", "V"]].itertuples(index=False, name=None)
-                    )
-                    st.markdown("#### Сводка расчёта")
-                    st.markdown(
-                        f"Створ: **{calculated_context.get('profile_name', '—')}**  \n "
-                        f"Тип расчёта: **{calculated_context.get('calc_type_label', '—')}**  \n "
-                        f"Формула Шези: **{calculated_context.get('shezi_type', '—')}**  \n "
-                        f"Расчётных участков: **{len(calculated.sectors_result) - 1}**  \n "
-                        f"Расчётных обеспеченностей: **{len(levels)}**  \n{summary}",
-                    )
-
             with st.container(border=True):
                 charts.curve(calculated, "fig_qwvh")
 

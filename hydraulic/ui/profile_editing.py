@@ -19,7 +19,7 @@ def _number_or_text(value: str | None) -> float | str | None:
     return number if isfinite(number) else value
 
 
-def _save_profile(payload: dict, profile_id: str | None) -> None:
+def _save_profile(payload: dict, profile_id: str | None, *, reset_editor: bool = True) -> None:
     if payload["design_water_level_index"] is None:
         raise ValueError("Отметьте строку РУВВ в таблице обеспеченностей и расходов.")
     updated = validate_profile_data(payload)
@@ -31,7 +31,8 @@ def _save_profile(payload: dict, profile_id: str | None) -> None:
     else:
         state["project_profiles"][profile_id] = updated
         mark_profiles_changed()
-    state["profile_editor_revision"] = state.get("profile_editor_revision", 0) + 1
+    if reset_editor:
+        state["profile_editor_revision"] = state.get("profile_editor_revision", 0) + 1
 
 
 

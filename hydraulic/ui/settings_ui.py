@@ -602,5 +602,4 @@ def render_settings_form(key_prefix: str = "cfg_", *, category=None, actions=Non
     for name, value in values.items():
         setattr(config, name, value)
     save_applied_settings()
-    st.session_state["settings_parameters_changed"] = True
     return True

@@ -29,9 +29,8 @@ SIDEBAR_SETTINGS = {
     "sidebar_smoothing_strength": "HYDRAULIC_CURVE_SMOOTHING_STRENGTH",
 }
 _CALCULATION_STATE_KEYS = (
-    "prepared_profile_export", "export_word", "calculation_results_by_source", "calculation_charts", "settings_parameters_changed", "longitudinal_state",
-    "automatic_recalculation_enabled", "automatic_recalculation_requested", "automatic_recalculation_failed_key",
-    "observed_calculation_parameters", "calculation_recalc_pending_since", "calculation_failure",
+    "prepared_profile_export", "export_word", "calculation_results_by_source", "calculation_charts", "longitudinal_state",
+    "calculation_failed_key", "calculation_failure",
     "all_profiles_report", "all_profiles_report_name", "all_profiles_calculation_key",
 )
 
