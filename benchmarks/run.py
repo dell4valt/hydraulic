@@ -28,6 +28,8 @@ def measure(name, action, n=3):
 
 
 def rss():
+    if sys.platform == "win32":
+        return None
     import resource
     return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss /
                  (1024**2 if sys.platform == "darwin" else 1024), 1)
@@ -68,6 +70,25 @@ def reference(profiles):
             assert line
             raw = [f.reset_index().to_dict("split") for f in frames]
             metrics[index] = hashlib.sha256(json.dumps([raw, line], default=str).encode()).hexdigest()
+
+
+def parallel(profiles):
+    """Include process startup, input serialization and return of numerical tables."""
+    from concurrent.futures import ProcessPoolExecutor
+    from multiprocessing import get_context
+
+    data = list(profiles.values())
+    calculate(data[0])
+    measure("sequential", lambda: list(map(calculate, data)))
+
+    def spawn():
+        with ProcessPoolExecutor(2, mp_context=get_context("spawn")) as pool:
+            return list(pool.map(calculate, data))
+
+    measure("spawn", spawn)
+    with ProcessPoolExecutor(2, mp_context=get_context("spawn")) as pool:
+        list(pool.map(calculate, data))
+        measure("pool", lambda: list(pool.map(calculate, data)))
 
 
 def bench(profiles):
@@ -135,18 +156,37 @@ def ui(fixture):
     measure("load", lambda: load_project(fixture))
     app.button(key="calculate_profile").click()
     measure("first_calc_ui", run, 1)
-    measure("first_word", lambda: word(load_project(fixture).profiles["1"]), 1)
+    if mode == "switch":
+        app.button(key="profile_select_1").click()
+        run()
+        app.button(key="calculate_profile").click()
+        run()
+    else:
+        measure("first_word", lambda: word(load_project(fixture).profiles["1"]), 1)
+
     def change():
         app.button(key="profile_select_1").click()
         run()
         app.button(key="profile_select_-1").click()
         run()
+    if mode == "switch":
+        app.button(key="profile_select_-1").click()
+        run()
+        measure("calculated_pair", change)
+        return
     measure("switch_pair", change)
     def pages():
         for name in ("settings", "calculation"):
             app.switch_page(f"hydraulic/ui/app_pages/{name}.py")
             run()
     measure("pages_pair", pages)
+    app.switch_page("hydraulic/ui/app_pages/export.py")
+    run()
+    app.multiselect[0].set_value(["1", "2"])
+    run()
+    next(b for b in app.button if b.label == "Создать отчёт Word").click()
+    measure("combined_word_ui", run, 1)
+    assert app.session_state["export_word"][1].startswith(b"PK")
 
 
 if __name__ == "__main__":
@@ -157,7 +197,7 @@ if __name__ == "__main__":
             from desktop import local_server
             with local_server():
                 metrics["health"] = round((perf_counter()-start)*1000, 2)
-        elif mode == "ui":
+        elif mode in ("ui", "switch"):
             ui(Path(sys.argv[2]).read_bytes())
         else:
             from hydraulic.profile_data import read_excel_profiles
@@ -167,6 +207,10 @@ if __name__ == "__main__":
                 Path(sys.argv[2]).write_bytes(dump_project(Project("Example", DEFAULT_SETTINGS, profiles, "1")))
             elif mode == "reference":
                 reference(profiles)
+                expected = json.loads(Path(__file__).with_name("reference.json").read_text())
+                assert {str(k): v for k, v in metrics.items()} == expected, metrics
+            elif mode == "parallel":
+                parallel(profiles)
             elif mode == "profile":
                 cProfile.run("calculate(large())", sys.argv[2])
             elif mode == "bench":
