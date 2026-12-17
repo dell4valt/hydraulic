@@ -145,3 +145,18 @@ def test_calc_by_sectors_records_section_parameters_and_flow(overflow):
     assert result.loc[0, "F"] > 0
     assert result.loc[0, "V"] > 0
     assert result.loc[0, "Q"] == pytest.approx(result.loc[0, "F"] * result.loc[0, "V"])
+
+
+def test_profile_footer_shows_short_intervals_and_ground_marks():
+    from hydraulic.graph import GraphProfile
+
+    profile = Morfostvor(x=[0, 0.127, 0.305, 10], y=[2, 1, -0.2, 2])
+    profile.levels_result = pd.DataFrame({"H": [0.5]})
+    with patch.dict(config.DECIMALS, station=3):
+        footer = GraphProfile(profile).ax_bottom
+
+    ground = [t for t in footer.texts if (t.get_gid() or "").startswith("dxf_ground:")]
+    assert [t.get_position()[0] for t in ground if t.get_visible()] == profile.x
+    distances = [t for t in footer.texts if t not in ground and t.get_visible()]
+    assert [t.get_text() for t in distances] == ["0.127", "0.178", "9.695"]
+    assert [t.get_position()[0] for t in distances] == pytest.approx([0.0635, 0.216, 5.1525])
