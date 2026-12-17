@@ -1,5 +1,6 @@
 """Точка входа и навигация многостраничного Streamlit-приложения."""
 
+from base64 import b64encode
 from functools import partial
 from html import escape
 from pathlib import Path
@@ -15,6 +16,10 @@ from hydraulic.ui.project_ui import (
     initialize_project_state,
     render_profile_selector,
 )
+
+
+_ICON = Path(__file__).with_name("brand") / "icon.svg"
+_ICON_URL = "data:image/svg+xml;base64," + b64encode(_ICON.read_bytes()).decode("ascii")
 
 
 _PAGE_MENU_STYLE = """
@@ -53,7 +58,7 @@ _PAGE_MENU_STYLE = """
 
 def run() -> None:
     pages_directory = Path(__file__).with_name("app_pages")
-    st.set_page_config(page_title="Hydraulic", page_icon="🌊", layout="wide", initial_sidebar_state="expanded")
+    st.set_page_config(page_title="Hydraulic", page_icon=_ICON, layout="wide", initial_sidebar_state="expanded")
     render_layout_style()
 
     calculation_page = st.Page(
@@ -128,8 +133,9 @@ def run() -> None:
     render_project_dialog()
 
     with st.sidebar, st.container(key="project_context", gap="xsmall"):
-        with st.container(key="brand"):
-            st.markdown(":material/water_drop: Hydraulic")
+        with st.container(key="brand", horizontal=True, vertical_alignment="center", gap="xsmall"):
+            st.html(f'<img src="{_ICON_URL}" width="28" height="28" alt="">', width="content")
+            st.markdown("Hydraulic", width="content")
         with st.container(key="project_name_row", horizontal=True, vertical_alignment="center", gap="xsmall"):
             st.text(st.session_state["project_name"])
             if st.session_state.get("project_name_changed") or st.session_state.get("profile_project_changed"):

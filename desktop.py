@@ -73,11 +73,12 @@ def local_server():
 def main():
     import webview
 
+    icon = ROOT / "hydraulic" / "ui" / "brand" / ("Hydraulic.ico" if sys.platform == "win32" else "Hydraulic.icns")
     webview.settings["ALLOW_DOWNLOADS"] = True
     with local_server() as url:
         webview.create_window("Hydraulic", url, width=1280, height=850, min_size=(760, 520),
                               confirm_close=True)
-        webview.start(localization={
+        webview.start(icon=str(icon), localization={
             "global.quitConfirmation": "Закрыть Hydraulic? Несохранённые изменения будут потеряны.",
             "global.quit": "Закрыть", "global.cancel": "Отмена",
         })

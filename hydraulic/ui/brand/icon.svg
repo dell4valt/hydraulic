@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 128 128">
+  <title>Hydraulic</title>
+  <defs>
+    <linearGradient id="depth" x1="0%" y1="0%" x2="65%" y2="100%">
+      <stop stop-color="#098ED6"/>
+      <stop offset=".52" stop-color="#205DE0"/>
+      <stop offset="1" stop-color="#12369B"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="29" fill="url(#depth)"/>
+  <path fill="#fff" d="M28 29Q28 24 33 24H48V53C65 61 74 61 80 58V24H95Q100 24 100 29V69C70 88 53 53 28 72Z"/>
+  <path fill="#69F5EC" d="M28 79C53 60 70 95 100 76V99Q100 104 95 104H80V88C69 89 58 83 48 82V104H33Q28 104 28 99Z"/>
+</svg>

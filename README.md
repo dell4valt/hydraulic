@@ -1,4 +1,4 @@
-# Hydraulic
+# <img src="hydraulic/ui/brand/icon.png" width="36" alt="" align="absmiddle"> Hydraulic
 
 ![GitHub last commit](https://img.shields.io/github/last-commit/dell4valt/hydraulic)
 

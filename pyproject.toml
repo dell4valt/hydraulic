@@ -34,6 +34,9 @@ gost-frame-dxf = { git = "https://github.com/dell4valt/gostdxf.git", rev = "da6d
 [tool.setuptools.packages.find]
 include = ["hydraulic", "hydraulic.ui", "hydraulic.ui.*"]
 
+[tool.setuptools.package-data]
+"hydraulic.ui" = ["brand/*"]
+
 [project.urls]
 "Homepage" = "https://github.com/dell4valt/hydraulic"
 "Repository" = "https://github.com/dell4valt/hydraulic"
