@@ -89,3 +89,19 @@ def test_lazy_chart_uses_calculated_mode_and_current_altitude_system():
         model.calculate(levels_only=True)
         assert not model.smoothed_curve_tables
         assert model.sectors_result.empty
+
+
+def test_chart_cache_is_bounded_and_prefers_recent_profiles():
+    from hydraulic.ui.calculation_charts import CalculationCharts, remember_charts
+
+    cache = {}
+    for key in "abcade":
+        item = CalculationCharts(key)
+        item._profile = b"123"
+        remember_charts(cache, key, item)
+    assert list(cache) == list("cade")
+    item._curves["qh"] = b"123"
+    remember_charts(cache, "e", item, budget=9)
+    assert list(cache) == list("de")
+    remember_charts(cache, "e", item, budget=4)
+    assert list(cache) == ["d"]

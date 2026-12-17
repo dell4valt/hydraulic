@@ -268,7 +268,7 @@ if not changed and (calculate_clicked or (
             calculated = make_morfostvor(source)
             calculated.calculate()
 
-            state.pop("calculation_charts", None)
+            state.get("calculation_charts", {}).pop(source_key, None)
             results_by_source[source_key] = {
                 "calculated": calculated,
                 "calculation_key": calculation_key,
@@ -336,14 +336,15 @@ if has_selected_calculation and not has_current_calculation and not changed and 
     notify.warning(f"Показаны прежние результаты для створа «{profile_name}».")
 
 
-if has_selected_calculation and (overview_tab.open or charts_tab.open):
-    from hydraulic.ui.calculation_charts import CalculationCharts
+show_charts = has_selected_calculation and (overview_tab.open or charts_tab.open)
+if show_charts:
+    from hydraulic.ui.calculation_charts import CalculationCharts, remember_charts
 
-    charts = state.get("calculation_charts")
+    previews = state.setdefault("calculation_charts", {})
+    charts = previews.pop(source_key, None)
     chart_key = calculation_signature([current_result["calculation_key"], settings])
     if charts is None or charts.calculation_key != chart_key:
         charts = CalculationCharts(chart_key)
-        state["calculation_charts"] = charts
 
     scour_line = ()
     parameters = state.get("project_deformations", {}).get(source_key)
@@ -424,6 +425,9 @@ if charts_tab.open:
                 with st.container(border=True):
                     st.markdown(f"#### Поперечный профиль выбранного створа: {profile_name}")
                     render_source_preview("charts")
+
+if show_charts:
+    remember_charts(previews, source_key, charts)
 
 if tables_tab.open:
     with tables_tab:

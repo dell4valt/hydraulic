@@ -99,6 +99,7 @@ def delete_project_profile(profile_id: str) -> None:
         state["active_profile_id"] = remaining[min(index, len(remaining) - 1)] if remaining else None
     state.get("project_deformations", {}).pop(profile_id, None)
     state.get("calculation_results_by_source", {}).pop(profile_id, None)
+    state.get("calculation_charts", {}).pop(profile_id, None)
     longitudinal = state.get("longitudinal_state", {})
     for field in ("stations", "slopes"):
         longitudinal.get(field, {}).pop(profile_id, None)

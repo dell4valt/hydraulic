@@ -122,6 +122,7 @@ with tabs[active]:
         source = profiles[key]
         profile = make_morfostvor(source)
         profile.calculate()
+        state.get("calculation_charts", {}).pop(key, None)
         results[key] = {
             "source_key": key, "calculation_key": signatures[key], "calculated": profile,
             "context": {"profile_name": source["title"], "calc_type_label": CALC_LABELS[settings["CALC_TYPE"] - 1],

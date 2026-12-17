@@ -1,4 +1,4 @@
-"""Экранные снимки графиков одного расчёта в текущей сессии."""
+"""Экранные снимки графиков последних расчётов в текущей сессии."""
 
 from dataclasses import dataclass, field
 from io import BytesIO
@@ -31,6 +31,10 @@ class CalculationCharts:
     _profile: bytes | None = field(default=None, init=False)
     _line: tuple = field(default=(), init=False)
 
+    @property
+    def size(self):
+        return len(self._profile or b"") + sum(map(len, self._curves.values()))
+
     def curve(self, graph, name=None) -> None:
         kind = name or type(graph)
         if kind not in self._curves:
@@ -54,3 +58,13 @@ class CalculationCharts:
                     self._profile = _png(figure)
             self._line = line
         st.image(self._profile, width="stretch", output_format="PNG")
+
+
+def remember_charts(cache, source, charts, *, budget=12 * 1024**2):
+    """Оставляет последние просмотренные створы в пределах бюджета PNG."""
+    cache.pop(source, None)
+    if charts.size > budget:
+        return
+    cache[source] = charts
+    while len(cache) > 4 or sum(item.size for item in cache.values()) > budget:
+        del cache[next(iter(cache))]
