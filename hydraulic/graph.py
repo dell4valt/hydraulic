@@ -1262,11 +1262,10 @@ class GraphProfile(Graph):
                 alpha=config.TRANSPARENCY["profile_footer_divider"],
             )
 
-        def narrow_check(x, x_prev, min_dist=1):
-            dist = x - x_prev
-            if dist < min_dist:
-                return True
-            return False
+        # Ширина в типографских пунктах с учётом полей оси, независимо от DPI.
+        width = self.ax_bottom.get_position().width * self.fig.get_figwidth() * 72
+        span = (x2 - x1) * (1 + 2 * self.ax_bottom.margins()[0])
+        points_per_meter = width / span if span > 0 else 0
 
         def draw_h():
             hs = hs_big
@@ -1283,13 +1282,13 @@ class GraphProfile(Graph):
             __draw_label(x2, y_mid, label)
             __draw_borders(x1, x2, y_top, y_bot)
 
-            # Цикл по всем точкам
-            for i in range(len(self.morfostvor.x)):
-                x = self.morfostvor.x[i]
-                y = self.morfostvor.y[i]
-
+            last_visible = None
+            for x, y in zip(self.morfostvor.x, self.morfostvor.y):
                 # В DXF близкие отметки раздвигаются после выбора масштаба.
-                compact = i > 0 and narrow_check(x, self.morfostvor.x[i - 1], 0.5)
+                compact = (last_visible is not None and
+                           (x - last_visible) * points_per_meter < 1.3 * config.FONT_SIZE["bottom_small"])
+                if not compact:
+                    last_visible = x
 
                 # Подписи отметок
                 self.ax_bottom.text(
@@ -1342,14 +1341,9 @@ class GraphProfile(Graph):
             __draw_borders(x1, x2, y_top, y_bot)
             __draw_label(x2, y_mid, label)
 
-            # Цикл по всем точкам
-            for i in range(len(self.morfostvor.x)):
-                x = self.morfostvor.x[i]
-
-                if i > 0 and narrow_check(x, self.morfostvor.x[i - 1], 0.5):
-                    # TODO: необходимо реализовать обработку накладывающихся точек
-                    continue
-
+            measure = TextToPath()
+            font = FontProperties(size=config.FONT_SIZE["bottom_main"])
+            for i, x in enumerate(self.morfostvor.x):
                 # Разделители расстояний между точками
                 self.ax_bottom.plot(
                     (x, x),
@@ -1362,14 +1356,20 @@ class GraphProfile(Graph):
 
                 # Подписи расстояний между точками
                 if i < len(self.morfostvor.x) - 1:
-                    x1_ = self.morfostvor.x[i + 1]
-                    # Подписи расстояний между точками
+                    distance = self.morfostvor.x[i + 1] - x
+                    label = display(distance, "station")
+                    available = distance * points_per_meter
+                    text_width = measure.get_text_width_height_descent(label, font, False)[0]
+                    vertical = text_width + 3 > available
+                    size = config.FONT_SIZE["bottom_small" if vertical else "bottom_main"]
                     self.ax_bottom.text(
-                        (x + x1_) / 2,
+                        x + distance / 2,
                         y_mid,
-                        f"{x1_ - x:.0f}",
+                        label,
+                        rotation=90 if vertical else 0,
+                        visible=available >= 1.3 * size,
                         color=config.COLOR["bottom_text"],
-                        fontsize=config.FONT_SIZE["bottom_main"],
+                        fontsize=size,
                         verticalalignment="center",
                         horizontalalignment="center",
                     )
