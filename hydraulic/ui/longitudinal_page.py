@@ -3,7 +3,6 @@
 from io import BytesIO
 from math import isfinite, sqrt
 
-import altair as alt
 import pandas as pd
 import streamlit as st
 from pathvalidate import sanitize_filename
@@ -18,7 +17,6 @@ from hydraulic.longitudinal_graph import (
 )
 from hydraulic.profile_data import make_morfostvor
 from hydraulic.profile_validation import is_number
-from hydraulic.report import generate_longitudinal_report
 from hydraulic.ui import notifications as notify
 from hydraulic.ui.profile_export import render_export
 from hydraulic.ui.page_layout import page_heading
@@ -86,6 +84,8 @@ def render_chart(table, levels, axis):
     if data.empty:
         notify.info("Для выбранных уровней пока нет отметок.")
         return
+
+    import altair as alt
 
     x = alt.X(field=axis, type="quantitative", scale=alt.Scale(zero=False))
     if axis == ORDER:
@@ -168,6 +168,8 @@ def render_longitudinal_export(actions, table, levels, settings, axis, state, pr
     )
     with st.expander("Просмотр PNG и отчёт Word"):
         if document is None and st.button("Создать отчёт Word"):
+            from hydraulic.report import generate_longitudinal_report
+
             document = generate_longitudinal_report(project_name, images)
             state["drawing"] = (signature, images, document)
         if document is not None:

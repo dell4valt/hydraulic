@@ -1,9 +1,9 @@
 """Точка входа Streamlit для Hydraulic."""
 
-import matplotlib
+import os
 
 # Streamlit строит графики в рабочем потоке без окон графической системы macOS.
-matplotlib.use("Agg")
+os.environ["MPLBACKEND"] = "Agg"
 
 from hydraulic.ui.app import run
 

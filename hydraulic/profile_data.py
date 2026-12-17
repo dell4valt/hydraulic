@@ -5,11 +5,11 @@ from contextlib import closing
 from copy import deepcopy
 from datetime import date
 
-from openpyxl import load_workbook
+from typing import TYPE_CHECKING
 
-from hydraulic.lib import split_list_by_min_value
-from hydraulic.models import ProfileSector, SituationBorder, SituationSector
-from hydraulic.profile import Morfostvor
+if TYPE_CHECKING:
+    from hydraulic.profile import Morfostvor
+
 from hydraulic.profile_validation import is_number, is_index, validate_profile_sectors
 
 
@@ -104,6 +104,10 @@ def validate_profile_data(data: object) -> dict:
 
 def make_morfostvor(data: dict) -> Morfostvor:
     """Создаёт экземпляр для расчёта из проверенных исходных данных."""
+    from hydraulic.lib import split_list_by_min_value
+    from hydraulic.models import ProfileSector, SituationBorder, SituationSector
+    from hydraulic.profile import Morfostvor
+
     source = deepcopy(data)
     x, y = map(list, zip(*source["points"]))
     waterline = source["waterline"]
@@ -134,6 +138,9 @@ def make_morfostvor(data: dict) -> Morfostvor:
 
 def read_excel_profiles(content: bytes) -> list[tuple[str, dict]]:
     """Преобразует каждый лист книги в независимый набор параметров."""
+    from openpyxl import load_workbook
+    from hydraulic.profile import Morfostvor
+
     profiles = []
     with closing(load_workbook(io.BytesIO(content), read_only=True, data_only=True, keep_links=False)) as workbook:
         for sheet in workbook.worksheets:

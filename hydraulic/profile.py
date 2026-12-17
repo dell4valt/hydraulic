@@ -1,29 +1,15 @@
 import os
 import sys
 import time
-import warnings
 from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from openpyxl import load_workbook
-from report.utils import get_xls_sheet_quantity
 from scipy import interpolate
 
 from hydraulic import config
-from hydraulic.graph import (
-    GraphFH,
-    GraphProfile,
-    GraphQF,
-    GraphQH,
-    GraphQHV,
-    GraphQV,
-    GraphQWVH,
-    GraphVH,
-)
 from hydraulic.lib import (
     question_continue_app,
     split_list_by_min_value,
@@ -34,13 +20,6 @@ from hydraulic.models import (
     SituationSector,
     WaterSection,
 )
-from hydraulic.report import generate_morfostvor_report, save_graphic
-from hydraulic.report_lib import insert_summary_QV_tables
-
-# Отключаем все UserWarning (предупреждения от labellines)
-warnings.filterwarnings("ignore", category=UserWarning)
-# Закрывает все открытые графики
-plt.close("all")
 
 
 @dataclass
@@ -339,6 +318,8 @@ class Morfostvor:
     def read_xls(self, file_path, page=0):
         """Функция чтения из xls файла."""
         try:
+            from openpyxl import load_workbook
+
             data_file = load_workbook(file_path, data_only=True)  # Открываем xls файл
         except FileNotFoundError:
             print(f"Ошибка! Файл {file_path} не найден. Программа будет завершена.")
@@ -808,6 +789,8 @@ class Morfostvor:
         self.smoothed_curve_tables = self._make_smoothed_curve_tables(df, self.smoothed_hydraulic_tables)
         self.sectors_result = self.get_sectors_result()
 
+        from hydraulic.graph import GraphFH, GraphQF, GraphQH, GraphQHV, GraphQV, GraphQWVH, GraphVH
+
         self.fig_qh = GraphQH(self)
         self.fig_qhv = GraphQHV(self)
         self.fig_qv = GraphQV(self)
@@ -821,6 +804,8 @@ class Morfostvor:
 
     def build_profile_figure(self, scour_line=(), *, scales=None):
         """Строит поперечник из текущих результатов гидравлического расчёта."""
+        from hydraulic.graph import GraphProfile
+
         bottom = min(y for _, y in scour_line) if scour_line else None
         figure = GraphProfile(self, scour_elevation=bottom)
         # Отрисовка смоченного периметра
@@ -1236,6 +1221,8 @@ def xls_calculate_hydraulic(in_filename, out_filename, page=None):
             print("Программа будет завершена.")
             sys.exit(35)
 
+    from report.utils import get_xls_sheet_quantity
+
     page_quantity = get_xls_sheet_quantity(in_filename)
     stvors = []
 
@@ -1257,8 +1244,12 @@ def xls_calculate_hydraulic(in_filename, out_filename, page=None):
         __compute_time = time.time() - __start_time
         __report_start_time = time.time()
         if config.SAVE_REPORT:
+            from hydraulic.report import generate_morfostvor_report
+
             generate_morfostvor_report(stvor, out_filename)
         if config.PROFILE_SAVE_PICTURES or config.CURVE_SAVE_PICTURES:
+            from hydraulic.report import save_graphic
+
             save_graphic(stvor, str(Path(out_filename).parents[0]))
 
         print(f"\n------------------------ Файл {out_filename} сохранён успешно ------------------------\n")
@@ -1276,6 +1267,8 @@ def xls_calculate_hydraulic(in_filename, out_filename, page=None):
         if config.SAVE_REPORT:
             # Вставка сводных таблиц
             __summary_start_time = time.time()
+            from hydraulic.report_lib import insert_summary_QV_tables
+
             insert_summary_QV_tables(stvors, out_filename)
             if config.DEBUG:
                 print(f"\n--- Вставка сводных таблиц: {time.time() - __summary_start_time:.4f} секунд ---")

@@ -9,8 +9,6 @@ from dataclasses import dataclass, field
 from pathlib import PureWindowsPath
 from uuid import uuid4
 
-from matplotlib.colors import is_color_like
-
 from hydraulic import config
 from hydraulic.profile_data import read_excel_profiles, validate_profile_data
 from hydraulic.profile_validation import is_number
@@ -169,6 +167,8 @@ def _validate_setting(value, default, name: str, group: str) -> None:
     elif group in ("EXPORT_SHEET_FORMAT", "EXPORT_LONGITUDINAL_SHEET_FORMAT"):
         valid = valid and value in config.EXPORT_SHEET_FORMATS
     elif group == "COLOR":
+        from matplotlib.colors import is_color_like
+
         valid = valid and is_color_like(value)
     elif group == "SHEZI_TYPE":
         valid = valid and value in _SHEZI_TYPES

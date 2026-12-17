@@ -9,18 +9,15 @@ from pathvalidate import sanitize_filename
 
 from hydraulic import config
 from hydraulic.deformation_profile import profile_scour
-from hydraulic.deformation_report import generate_deformation_report
 from hydraulic.profile_data import make_morfostvor
-from hydraulic.report import generate_morfostvor_report
-from hydraulic.report_lib import insert_summary_QV_tables
 from hydraulic.ui import notifications as notify
-from hydraulic.ui.longitudinal_page import render_longitudinal
 from hydraulic.ui.page_layout import page_heading
-from hydraulic.ui.profile_export import render_export, render_sheet_format
 from hydraulic.ui.project_ui import CALC_LABELS, calculation_signature, profile_calculation_signature
 
 
 def word_report(keys, combined):
+    from hydraulic.report import generate_morfostvor_report
+
     previous = config.TEMP_DIR_NAME
     try:
         with tempfile.TemporaryDirectory(prefix="hydraulic_report_") as folder:
@@ -34,6 +31,8 @@ def word_report(keys, combined):
                 generate_morfostvor_report(profile, str(output), scour_line=scour.line)
                 calculated.append(profile)
             if combined:
+                from hydraulic.report_lib import insert_summary_QV_tables
+
                 insert_summary_QV_tables(calculated, str(output))
             return output.read_bytes()
     finally:
@@ -87,6 +86,8 @@ active = next((index for index, tab in enumerate(tabs) if tab.open), 0)
 kind = sections[active]
 with tabs[active]:
     if kind in (cross, longitudinal):
+        from hydraulic.ui.profile_export import render_export, render_sheet_format
+
         toolbar = actions
         actions = toolbar.container(horizontal=True, width="content", vertical_alignment="center")
         formats = ("PDF", "DXF", "PNG") if kind == longitudinal else ("PDF", "DXF")
@@ -126,6 +127,8 @@ with tabs[active]:
                 st.caption(row)
 
     if kind == longitudinal:
+        from hydraulic.ui.longitudinal_page import render_longitudinal
+
         show_files(render_longitudinal(export=True, actions=actions, parameters=parameters, progress=progress, png_slot=slots["PNG"]))
         st.stop()
 
@@ -150,6 +153,8 @@ with tabs[active]:
                     if kind == hydraulic:
                         data = word_report(keys, combined)
                     else:
+                        from hydraulic.deformation_report import generate_deformation_report
+
                         data = generate_deformation_report(state["project_name"], keys, profiles, deformations, inputs)
                     state["export_word"] = (request, data)
             except Exception as error:

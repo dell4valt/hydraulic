@@ -4,12 +4,10 @@ from __future__ import annotations
 
 import time
 
-import pandas as pd
 import streamlit as st
 
 from hydraulic import config
 from hydraulic.precision import COLUMNS, display, fmt
-from hydraulic.deformation_profile import profile_scour
 from hydraulic.profile_data import make_morfostvor
 from hydraulic.project import SETTING_RANGES
 from hydraulic.ui import notifications as notify
@@ -19,9 +17,7 @@ from hydraulic.ui.project_ui import (
     profile_calculation_signature,
     sync_sidebar_settings,
 )
-from hydraulic.ui.calculation_charts import CalculationCharts
 from hydraulic.ui.page_layout import page_heading
-from hydraulic.ui.profile_preview import render_profile_preview
 from hydraulic.ui.profile_editing import (
     _cancel_profile_navigation, _confirm_profile_leave, _number_or_text, _save_profile,
 )
@@ -88,6 +84,8 @@ if source_key is None:
     notify.info("Создайте створ на странице «Створ» или импортируйте данные через «Проект» → «Настройки проекта».")
     st.stop()
 
+import pandas as pd
+
 source = profiles[source_key]
 profile_name = source["title"]
 actions = page_heading("Расчёт", profile_name)
@@ -95,6 +93,8 @@ status = actions.empty()
 
 
 def render_source_preview(section: str) -> None:
+    from hydraulic.ui.profile_preview import render_profile_preview
+
     key = f"calculation_{section}_{source_key}"
     render_profile_preview(
         [{"x": x, "y": y} for x, y in source["points"]],
@@ -334,6 +334,8 @@ if has_selected_calculation and not has_current_calculation and not changed and 
 
 
 if has_selected_calculation and (overview_tab.open or charts_tab.open):
+    from hydraulic.ui.calculation_charts import CalculationCharts
+
     charts = state.get("calculation_charts")
     if charts is None or charts.calculation_key != current_result["calculation_key"]:
         charts = CalculationCharts(current_result["calculation_key"])
@@ -342,6 +344,8 @@ if has_selected_calculation and (overview_tab.open or charts_tab.open):
     scour_line = ()
     parameters = state.get("project_deformations", {}).get(source_key)
     if has_current_calculation and parameters:
+        from hydraulic.deformation_profile import profile_scour
+
         longitudinal = state.get("longitudinal_state", {})
         inputs = {key: longitudinal[key] for key in ("profiles", "stations", "slopes") if key in longitudinal}
         scour_line = profile_scour(source_key, calculated, parameters, profiles, inputs).line
