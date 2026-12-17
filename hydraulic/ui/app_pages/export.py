@@ -13,6 +13,7 @@ from hydraulic.deformation_report import generate_deformation_report
 from hydraulic.profile_data import make_morfostvor
 from hydraulic.report import generate_morfostvor_report
 from hydraulic.report_lib import insert_summary_QV_tables
+from hydraulic.ui import notifications as notify
 from hydraulic.ui.longitudinal_page import render_longitudinal
 from hydraulic.ui.page_layout import page_heading
 from hydraulic.ui.profile_export import render_export, render_sheet_format
@@ -54,7 +55,7 @@ def select_profiles():
                               placeholder="Выберите створы", on_change=remember_selection)
     saved[kind] = list(selected)
     if not selected:
-        st.info("Выберите хотя бы один створ.")
+        notify.info("Выберите хотя бы один створ.")
         st.stop()
     return [key for key in options if key in selected]
 
@@ -95,7 +96,7 @@ with tabs[active]:
                         help="Выберите створы и уровни с отметками." if ext == "PNG" else "Сначала подготовьте DXF и PDF.")
 
     if not profiles:
-        st.info("Добавьте створы на странице «Створ» или импортируйте их через меню «Проект».")
+        notify.info("Добавьте створы на странице «Створ» или импортируйте их через меню «Проект».")
         st.stop()
 
     if kind != longitudinal:
@@ -145,14 +146,14 @@ with tabs[active]:
         request = (generation, signature, kind)
         if actions.button("Создать отчёт Word", type="primary"):
             try:
-                with st.spinner("Подготовка отчёта…"):
+                with notify.busy("Подготавливается отчёт…", target=actions):
                     if kind == hydraulic:
                         data = word_report(keys, combined)
                     else:
                         data = generate_deformation_report(state["project_name"], keys, profiles, deformations, inputs)
                     state["export_word"] = (request, data)
             except Exception as error:
-                st.error(f"Не удалось создать отчёт. {error}")
+                notify.error(f"Не удалось создать отчёт. {notify.reason(error)}")
                 st.stop()
         result = state.get("export_word")
         if result and result[0] == request:
@@ -167,8 +168,9 @@ with tabs[active]:
     failed = state.get("automatic_recalculation_failed_key")
     pending = [key for key in keys if results.get(key, {}).get("calculation_key") != signatures[key]
                or signatures[key] == failed]
-    if actions.button("Рассчитать уровни", icon=":material/calculate:"):
-        with calculation_status, st.spinner("Расчёт выбранных створов…"):
+    failures = []
+    if actions.button("Рассчитать уровни", icon=":material/calculate:", disabled=not pending):
+        with notify.busy("Выполняется расчёт уровней…", target=actions):
             for key in pending.copy():
                 source = profiles[key]
                 try:
@@ -181,15 +183,20 @@ with tabs[active]:
                     }
                     if signatures[key] == failed:
                         state.pop("automatic_recalculation_failed_key", None)
+                        state.pop("calculation_failure", None)
                     pending.remove(key)
                 except Exception as error:
-                    st.error(f"Створ «{source['title']}» — {error}")
+                    failures.append(f"«{source['title']}» — {notify.reason(error)}")
+    if failures:
+        notify.level_errors(failures, target=calculation_status)
+        st.stop()
     if pending:
-        calculation_status.info("Нажмите «Рассчитать уровни». Требуется расчёт для створов — "
-                + ", ".join(profiles[key]["title"] for key in pending))
+        notify.info("Рассчитайте уровни для створов «" + "», «".join(profiles[key]["title"] for key in pending)
+                    + "».", target=calculation_status)
         st.stop()
 
-    calculation_status.caption(f"Расчёт актуален для всех выбранных створов ({len(keys)}). Порядок листов соответствует проекту.")
+    notify.status(f"Расчёт актуален для всех выбранных створов ({len(keys)}). Порядок листов соответствует проекту.",
+                  target=calculation_status)
     limits = [results[key]["calculated"].fig_profile.ax.viewLim for key in keys]
     spans = max(box.width for box in limits), max(box.height for box in limits)
     jobs = [(f"Поперечный профиль · {profiles[key]['title']}", partial(cross_figure, key)) for key in keys]

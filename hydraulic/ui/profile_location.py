@@ -5,6 +5,7 @@ import streamlit as st
 from hydraulic.deformation_profile import bank_crests
 from hydraulic.precision import display
 from hydraulic.profile_validation import is_index, is_number
+from hydraulic.ui import notifications as notify
 from hydraulic.ui.map_settings import LAYER_OPTIONS, MAP_PREFERENCES_JS, browser_keys
 from hydraulic.ui.profile_situation import profile_waterlines
 
@@ -292,7 +293,8 @@ export default function ({parentElement, data, setTriggerValue}) {
       let timer;
       try {
         if (!Object.hasOwn(layers, name)) {
-          status.textContent = "Подключаем спутниковую подложку…";
+          status.dataset.notice = "busy";
+          status.textContent = "Подключается спутниковая подложка…";
           status.hidden = false;
           const timeout = new Promise((_, reject) => { timer = setTimeout(reject, 30000); });
           layers[name] = await Promise.race([satelliteLayer(L, name, providers[name]), timeout]);
@@ -308,6 +310,7 @@ export default function ({parentElement, data, setTriggerValue}) {
         if (closed) return;
         if (layers[name] && map.hasLayer(layers[name])) map.removeLayer(layers[name]);
         layerPicker.value = current;
+        status.dataset.notice = "error";
         status.textContent = "Не удалось подключить подложку. Проверьте доступ к сервису и API-ключ.";
         status.hidden = false;
       } finally {
@@ -506,7 +509,11 @@ export default function ({parentElement, data, setTriggerValue}) {
       setTriggerValue("point", [pos.lat, pos.lng, angle]);
     };
   }).catch(() => {
-    if (!closed) node.textContent = "Не удалось загрузить карту. Координаты можно ввести вручную.";
+    if (!closed) {
+      node.dataset.notice = "error";
+      node.setAttribute("role", "alert");
+      node.textContent = "Не удалось загрузить карту. Координаты можно ввести вручную.";
+    }
   });
   return () => {
     closed = true;
@@ -593,7 +600,7 @@ def select_profile_location(
     points = [[row["x"], row["y"]] for row in points]
     arms = profile_arms(points, borders)
     if not arms:
-        st.warning("Для построения линии заполните точки профиля в порядке возрастания пикетажа.")
+        notify.warning("Для построения линии заполните точки профиля в порядке возрастания пикетажа.")
         return
     active = None if state.get("new_profile_draft") else state["active_profile_id"]
     stations = {}

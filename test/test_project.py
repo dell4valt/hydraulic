@@ -298,6 +298,61 @@ def test_profile_selects_one_design_water_level_in_probability_table():
     assert "Отметьте строку РУВВ" in app.error[0].value
 
 
+def test_calculation_notifications_survive_reruns_without_duplicate_toasts():
+    app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
+    source = read_excel_profiles((ROOT / "example/example_profile.xlsx").read_bytes())[0][1]
+    project = Project("Проверка", DEFAULT_SETTINGS, {"a": source}, "a")
+    with patch("streamlit.toast") as toast:
+        project_action(app, "open", text=dump_project(project).decode())
+        toast.assert_called_once_with("Проект открыт", icon=":material/check_circle:", duration="short")
+        toast.reset_mock()
+        app.run()
+        with patch("hydraulic.profile.Morfostvor.calculate", side_effect=RuntimeError("internal detail")):
+            click(app, "Рассчитать")
+        for _ in range(2):
+            assert len(app.error) == 1 and not app.info
+            assert "Не удалось выполнить расчёт" in app.error[0].value
+            assert "internal detail" not in app.error[0].value
+            assert app.error[0].proto.icon == ":material/error:"
+            app.run()
+        click(app, "Рассчитать")
+        assert not app.error
+        app.session_state["automatic_recalculation_requested"] = True
+        app.run()
+        assert not app.exception and not app.error
+        assert [c.value for c in app.caption].count("Расчёт актуален") == 1
+        toast.assert_not_called()
+
+
+def test_level_calculation_groups_failures_and_keeps_completed_profiles():
+    app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
+    source = read_excel_profiles((ROOT / "example/example_profile.xlsx").read_bytes())[0][1]
+    profiles = {key: {**source, "title": key} for key in ("Первый", "Второй", "Третий")}
+    project = Project("Уровни", DEFAULT_SETTINGS, profiles, "Первый")
+    project_action(app, "open", text=dump_project(project).decode())
+    app.switch_page("hydraulic/ui/app_pages/longitudinal.py").run()
+
+    def calculate(profile, *, levels_only):
+        assert levels_only
+        profile.levels_result = pd.DataFrame({"H": [1.] * len(source["probability"])})
+
+    def partial_calculation(profile, *, levels_only):
+        if profile.title != "Первый":
+            raise ValueError("Проверьте отметки.")
+        calculate(profile, levels_only=levels_only)
+
+    with patch("hydraulic.profile.Morfostvor.calculate", autospec=True, side_effect=partial_calculation):
+        click(app, "Рассчитать уровни")
+    assert len(app.error) == 1
+    assert "Второй" in app.error[0].value and "Третий" in app.error[0].value
+    assert set(app.session_state["longitudinal_state"]["results"]) == {"Первый"}
+    with patch("hydraulic.profile.Morfostvor.calculate", autospec=True, side_effect=calculate) as retry:
+        click(app, "Рассчитать уровни")
+    assert retry.call_count == 2
+    assert not app.error
+    assert any(item.value == "Расчёт уровней актуален" for item in app.caption)
+
+
 def test_profile_json_link_imports_into_empty_project():
     app = AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=45).run()
     assert not app.sidebar.get("bidi_component")
@@ -958,20 +1013,20 @@ def test_profile_preview_shows_edited_sector_boundaries():
     click(app, "Новый створ")
 
     edit_profile_table(app, "sectors", edited_rows={0: {"start_point": 1}})
-    assert "Первый участок должен начинаться с точки 0" in app.warning[0].value
+    assert "Первый участок должен начинаться с точки 0" in app.error[0].value
     edit_profile_table(app, "sectors", edited_rows={0: {"end_point": 1}})
     table = next(frame for frame in app.dataframe if frame.proto.id.endswith("_sectors"))
     assert table.value["end_point"].tolist() == [2]
-    assert not app.warning
+    assert not app.error
     second_sector = {"name": "Пойма", "start_point": 1, "end_point": 2, "roughness": 0.05, "slope": 2}
     edit_profile_table(app, "sectors", added_rows=[second_sector], save=True)
-    assert "Устраните перекрытие" in app.warning[0].value
     assert "Устраните перекрытие" in app.error[0].value
+    assert len(app.error) == 1 and not app.warning
     assert not app.session_state["project_profiles"]
 
     edit_profile_table(app, "sectors", edited_rows={0: {"roughness": None, "slope": None}}, save=True)
-    assert "Заполните коэффициент шероховатости n и уклон" in app.warning[0].value
     assert "Заполните коэффициент шероховатости n и уклон" in app.error[0].value
+    assert len(app.error) == 1 and not app.warning
     assert not app.session_state["project_profiles"]
 
     for invalid_roughness in (0, 0.009, 0.61):
@@ -983,7 +1038,7 @@ def test_profile_preview_shows_edited_sector_boundaries():
         app, "sectors", edited_rows={0: {"end_point": 1, "roughness": 0.01}},
         added_rows=[{**second_sector, "roughness": 0.6}],
     )
-    assert not app.warning
+    assert not app.error
     chart = app.get("vega_lite_chart")[0]
     spec = json.loads(chart.proto.spec)
     assert "params" not in spec
@@ -1216,7 +1271,7 @@ def test_project_restores_native_profiles_and_settings_without_excel():
 
     document["version"] = 99
     project_action(reopened, "open", text=json.dumps(document))
-    assert reopened.error[0].value == "Эта версия формата проекта не поддерживается."
+    assert reopened.error[0].value == "Не удалось открыть проект. Эта версия формата проекта не поддерживается."
     assert reopened.session_state["project_settings"]["ALTITUDE_SYSTEM"] == "БС77"
     assert reopened.session_state["project_profiles"] == project.profiles
 

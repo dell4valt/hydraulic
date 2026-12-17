@@ -144,7 +144,5 @@ def run() -> None:
         if page.url_path in (profiles_page.url_path, calculation_page.url_path, deformations_page.url_path):
             if st.session_state["project_profiles"]:
                 render_profile_selector(guard_edits=editing_profiles)
-            else:
-                st.caption("В проекте пока нет створов.")
     with use_project_settings(settings), page_toolbar(header):
         page.run()

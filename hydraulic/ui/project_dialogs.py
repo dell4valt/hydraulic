@@ -7,6 +7,7 @@ import streamlit as st
 from hydraulic.precision import display, spec
 from hydraulic.profile_data import make_morfostvor
 from hydraulic.project_settings import use_project_settings
+from hydraulic.ui import notifications as notify
 from hydraulic.ui.project_ui import delete_project_profile, mark_profiles_changed, render_profile_selector, render_project_imports
 
 
@@ -17,7 +18,7 @@ def _render_project_name(name_key: str) -> bool:
     name = field.text_input("Название проекта", value=state["project_name"], key=name_key).strip()
     changed = name != state["project_name"]
     if not name:
-        field.error("Введите название проекта.")
+        notify.error("Введите название проекта.", target=field)
     if controls.button(
         "Сохранить название", icon=":material/save:", type="primary", key=f"{name_key}_save",
         disabled=not name or not changed,
@@ -27,10 +28,9 @@ def _render_project_name(name_key: str) -> bool:
         state.pop("profile_export_id", None)
         other_key = "project_page_name_input" if name_key == "project_name_input" else "project_name_input"
         state.pop(other_key, None)
-        st.toast("Название сохранено в проекте.")
         st.rerun()
     if name and changed:
-        st.caption("Название изменено")
+        notify.status("Есть изменения", target=st)
     return changed
 
 
@@ -96,7 +96,7 @@ def _render_profile_list(profiles):
                     entry = removed[profile_id]
                     with st.container(width="stretch", gap=None):
                         _render_profile_title(index + 1, entry["profile"]["title"])
-                        st.caption("Створ удалён")
+                        notify.status("Створ удалён", target=st)
                     if st.button("Отменить", key=f"project_restore_{profile_id}"):
                         _restore_profile(profile_id, order, removed)
                     continue

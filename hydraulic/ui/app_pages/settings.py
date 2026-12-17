@@ -72,7 +72,6 @@ if saved:
     for key in tuple(st.session_state):
         if key.startswith("cfg_") and key != _REVISION_KEY:
             del st.session_state[key]
-    st.toast("Настройки сохранены в проекте.")
     st.rerun()
 
 st.session_state[_DRAFT_KEY] = {

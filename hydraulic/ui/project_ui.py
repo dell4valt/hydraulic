@@ -12,6 +12,7 @@ from hydraulic import config
 from hydraulic.profile_data import read_excel_profiles, validate_profile_data
 from hydraulic.project_settings import use_project_settings
 from hydraulic.project import DEFAULT_SETTINGS, LONGITUDINAL_DRAWING_SETTINGS, Project
+from hydraulic.ui import notifications as notify
 
 
 CALC_LABELS = ["Вода", "Водокаменный селевой поток", "Грязекаменный селевой поток"]
@@ -30,7 +31,7 @@ SIDEBAR_SETTINGS = {
 _CALCULATION_STATE_KEYS = (
     "calculation_results_by_source", "calculation_charts", "settings_parameters_changed", "longitudinal_state",
     "automatic_recalculation_enabled", "automatic_recalculation_requested", "automatic_recalculation_failed_key",
-    "observed_calculation_parameters", "calculation_recalc_pending_since", "calculation_recalc_toast_shown",
+    "observed_calculation_parameters", "calculation_recalc_pending_since", "calculation_failure",
     "all_profiles_report", "all_profiles_report_name", "all_profiles_calculation_key",
 )
 
@@ -208,14 +209,14 @@ def render_project_imports(*, key_prefix: str = "") -> bool:
         )
         if st.button("Добавить створы из Excel", disabled=workbook is None, key=f"{key_prefix}import_excel_submit"):
             try:
-                with use_project_settings(DEFAULT_SETTINGS):
+                with notify.busy("Выполняется импорт створов…"), use_project_settings(DEFAULT_SETTINGS):
                     profiles = [data for _, data in read_excel_profiles(workbook.getvalue())]
             except Exception as exc:
-                st.error(f"Не удалось импортировать створы: {exc}")
+                notify.error(f"Не удалось импортировать створы. {notify.reason(exc)}")
             else:
                 add_project_profiles(profiles)
                 state.pop("new_profile_draft", None)
-                st.toast(f"Добавлено створов: {len(profiles)}.")
+                notify.success(f"Добавлено створов: {len(profiles)}")
                 imported = True
 
     with json_files:
@@ -224,16 +225,17 @@ def render_project_imports(*, key_prefix: str = "") -> bool:
             key=f"{key_prefix}profile_json_upload_{generation}",
         )
         if st.button("Добавить створы из JSON", disabled=not uploads, key=f"{key_prefix}import_json_submit"):
-            profiles = []
-            for upload in uploads:
-                try:
-                    profiles.append(validate_profile_data(json.loads(upload.getvalue())))
-                except (ValueError, RecursionError) as exc:
-                    st.error(f"Не удалось импортировать «{upload.name}»: {exc}")
-                    break
-            else:
-                add_project_profiles(profiles)
-                state.pop("new_profile_draft", None)
-                st.toast(f"Добавлено створов: {len(profiles)}.")
-                imported = True
+            with notify.busy("Выполняется импорт створов…"):
+                profiles = []
+                for upload in uploads:
+                    try:
+                        profiles.append(validate_profile_data(json.loads(upload.getvalue())))
+                    except (ValueError, RecursionError) as exc:
+                        notify.error(f"Не удалось импортировать «{upload.name}». {notify.reason(exc)}")
+                        break
+                else:
+                    add_project_profiles(profiles)
+                    state.pop("new_profile_draft", None)
+                    notify.success(f"Добавлено створов: {len(profiles)}")
+                    imported = True
     return imported

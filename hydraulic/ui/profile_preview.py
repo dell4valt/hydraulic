@@ -8,6 +8,7 @@ from matplotlib.colors import to_hex
 from hydraulic import config
 from hydraulic.precision import display, spec
 from hydraulic.profile_validation import is_number
+from hydraulic.ui import notifications as notify
 from hydraulic.ui.profile_chart_view import keep_profile_chart_visible
 from hydraulic.ui.profile_point_click import click_anchors
 from hydraulic.ui.profile_situation import situation_layers
@@ -59,7 +60,7 @@ def render_profile_preview(
         if all(value is not None and isfinite(value) for value in (point["x"], point["y"]))
     ]
     if not plot_points:
-        st.info("Укажите пикетаж и отметку хотя бы одной точки, чтобы построить профиль.")
+        notify.info("Укажите пикетаж и отметку хотя бы одной точки, чтобы построить профиль.")
         return None
 
     points_by_index = {point["index"]: point for point in plot_points}

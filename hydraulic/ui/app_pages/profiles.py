@@ -15,6 +15,7 @@ from hydraulic.models import SituationSector
 from hydraulic.profile_data import make_morfostvor, validate_profile_data
 from hydraulic.profile_validation import is_index, is_number, validate_profile_sectors
 from hydraulic.roughness import ROUGHNESS_REFERENCE, ROUGHNESS_SCALE
+from hydraulic.ui import notifications as notify
 from hydraulic.ui.page_layout import page_heading
 from hydraulic.ui.profile_json_links import render_profile_json_links
 from hydraulic.ui.profile_location import select_profile_location
@@ -268,7 +269,7 @@ def _line_fields(fields, line, key, *, disabled=False):
 def _valid_line(line):
     if all(is_number(line[field]) for field in ("elevation", "start_x", "end_x")) and line["start_x"] < line["end_x"]:
         return True
-    st.error("Укажите отметку и два пикетажа. Конечный пикетаж должен быть больше начального.")
+    notify.error("Укажите отметку и два пикетажа. Конечный пикетаж должен быть больше начального.")
     return False
 
 
@@ -367,18 +368,18 @@ def _edit_top_limits(preview, points, top_limits, limits_key, view_key, toolbar,
     if elevation is None:
         elevation = round(click["y"], 3)
     if not is_number(elevation):
-        st.warning("Укажите числовую отметку линии.")
+        notify.error("Укажите числовую отметку линии.")
         return None
     if anchor is None:
         placement.update(anchor={"x": x, "y": elevation}, description=description)
         st.rerun()
     first = click.get("start_x", anchor["x"])
     if not is_number(first):
-        st.warning("Укажите начальный пикетаж.")
+        notify.error("Укажите начальный пикетаж.")
         return None
     start, end = sorted((first, x))
     if start == end:
-        st.warning("Выберите другой пикетаж для конца линии.")
+        notify.error("Выберите другой пикетаж для конца линии.")
         return None
     placement.clear()
     placement["description"] = description
@@ -564,7 +565,7 @@ def _point_coordinates(panel, points, selected, key):
         ):
             return None
     if not all(map(is_number, values)):
-        st.warning("Введите два числа. Для дробной части можно использовать запятую или точку.")
+        notify.error("Введите два числа. Для дробной части можно использовать запятую или точку.")
         return None
     x, y = values
     if not single:
@@ -579,7 +580,7 @@ def _edit_points_on_chart(preview, points, sectors, situation, borders, key, vie
     selected = selection["indices"]
     if len(points) < 2 or not all(is_number(p[axis]) for p in points for axis in ("x", "y")):
         preview(key=f"{key}_chart_view")
-        st.info("Заполните пикетажи и отметки как минимум двух точек профиля.")
+        notify.info("Заполните пикетажи и отметки как минимум двух точек профиля.")
         return None
 
     enough = len(points) - len(selected) >= 2
@@ -595,7 +596,7 @@ def _edit_points_on_chart(preview, points, sectors, situation, borders, key, vie
             selection["pending"] = True
             return {"points": updated}
     except ValueError as exc:
-        st.warning(str(exc))
+        notify.warning(str(exc))
     st.caption("Щелчок — добавить или выбрать. Ctrl/⌘ — несколько точек. Shift — диапазон или движение по оси.")
     origin_revision = state.get(f"{view_key}_point_origin_revision", 0)
     with st.container(key="chart_insert_point"):
@@ -640,7 +641,7 @@ def _edit_points_on_chart(preview, points, sectors, situation, borders, key, vie
             selection.update(indices=[index], anchor=index, pending=True)
             return updated
     except ValueError as exc:
-        st.warning(str(exc))
+        notify.warning(str(exc))
     return None
 
 
@@ -827,7 +828,7 @@ def _edit_sector_on_chart(preview, points, sectors, borders, valid_points, key, 
     try:
         validate_profile_sectors(updated, len(points))
     except ValueError as exc:
-        st.error(str(exc))
+        notify.error(str(exc))
         return None
     return {"sectors": updated} if updated != sectors else None
 
@@ -955,7 +956,7 @@ def _edit_profile_on_chart(
     return {"sectors": updated}
 
 
-def _edit_profile(data: dict, key: str, initial_manual_waterline: bool) -> dict:
+def _edit_profile(data: dict, key: str, initial_manual_waterline: bool) -> tuple[dict, str | None]:
     with st.container(gap="xsmall"):
         title_column, date_column, step_column = st.columns([2, 1, 1], gap="small")
         with title_column:
@@ -1019,6 +1020,7 @@ def _edit_profile(data: dict, key: str, initial_manual_waterline: bool) -> dict:
     top_limit_draft = _table_draft(key, "top_limits", data["top_limits"])
     # Скрытые пикеты старых проектов участвуют в переносе нуля и отмене правок.
     limits = st.session_state.get(f"{key}_erosion_points", [{"x": x} for x in data["erosion_limit_coord"]])
+    sector_problem = None
     extended_sectors = None
     with right:
         st.markdown("**Расчётные участки**")
@@ -1038,8 +1040,8 @@ def _edit_profile(data: dict, key: str, initial_manual_waterline: bool) -> dict:
             try:
                 validate_profile_sectors(sectors, len(points))
             except ValueError as exc:
-                st.warning(str(exc))
-
+                sector_problem = str(exc)
+                notify.error(sector_problem)
 
     with st.expander("Границы и ситуация"):
         st.markdown("**Участки ситуации**")
@@ -1146,7 +1148,7 @@ def _edit_profile(data: dict, key: str, initial_manual_waterline: bool) -> dict:
         "top_limits": top_limits,
         "situation": situation,
         "situation_borders": borders,
-    }
+    }, sector_problem
 
 
 def _start_new_profile(source_id=None):
@@ -1221,7 +1223,7 @@ def render_profiles() -> None:
         if action := state.pop("profile_leave_action", None):
             action()
         with st.container(key="profile_empty"):
-            st.info("Создайте створ или импортируйте JSON через боковую панель.")
+            notify.info("Создайте створ или импортируйте JSON через боковую панель.")
         return
     else:
         data = state["project_profiles"][profile_id]
@@ -1237,7 +1239,7 @@ def render_profiles() -> None:
         source = make_morfostvor(data)
         initial_manual_waterline = source.legacy_water_elevation is not None and not source.situation_waterlines
     with st.container(key="profile_editor"):
-        payload = _edit_profile(data, key, initial_manual_waterline)
+        payload, sector_problem = _edit_profile(data, key, initial_manual_waterline)
     baseline = {
         **data,
         "manual_waterline": initial_manual_waterline,
@@ -1245,14 +1247,15 @@ def render_profiles() -> None:
     }
     has_changes = draft or payload != baseline
     status = actions.empty()
-    status.caption("Есть изменения" if has_changes else "Сохранено в проекте")
+    notify.save_status(has_changes, target=status)
     if actions.button("Сохранить створ", icon=":material/save:", type="primary", disabled=not has_changes):
-        status.caption("Сохранение…")
         try:
-            _save_profile(payload, profile_id)
+            with notify.busy("Сохранение…", target=status):
+                _save_profile(payload, profile_id)
         except ValueError as exc:
-            status.caption("Ошибка сохранения")
-            error_slot.error(f"Не удалось сохранить створ: {exc}")
+            notify.status("Не удалось сохранить", target=status)
+            if str(exc) != sector_problem:
+                notify.error(f"Не удалось сохранить створ. {exc}", target=error_slot)
         else:
             st.rerun()
 

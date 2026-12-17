@@ -12,6 +12,7 @@ from hydraulic.precision import COLUMNS, display, fmt
 from hydraulic.deformation_profile import profile_scour
 from hydraulic.profile_data import make_morfostvor
 from hydraulic.project import SETTING_RANGES
+from hydraulic.ui import notifications as notify
 from hydraulic.ui.project_ui import (
     CALC_LABELS,
     SIDEBAR_SETTINGS,
@@ -84,7 +85,7 @@ profiles = st.session_state["project_profiles"]
 source_key = st.session_state["active_profile_id"]
 if source_key is None:
     page_heading("Расчёт")
-    st.info("Создайте створ на странице «Створ» или импортируйте данные через «Проект» → «Настройки проекта».")
+    notify.info("Создайте створ на странице «Створ» или импортируйте данные через «Проект» → «Настройки проекта».")
     st.stop()
 
 source = profiles[source_key]
@@ -214,15 +215,15 @@ if changed:
     try:
         _save_profile(payload, source_key)
     except ValueError as exc:
-        probability_section.error(str(exc))
+        message = str(exc)
         if state.get("calculation_results_by_source", {}).get(source_key):
-            probability_section.warning("Результаты приведены для сохранённых расходов.")
+            message += " Результаты приведены для сохранённых расходов."
+        notify.error(message, target=probability_section)
     else:
         source = profiles[source_key]
         changed = False
         if state.get("automatic_recalculation_enabled"):
             state["calculation_recalc_pending_since"] = time.monotonic()
-            state.pop("calculation_recalc_toast_shown", None)
         if not state.get("profile_leave_action") and not state.get("calculate_profile"):
             st.rerun()
 
@@ -256,11 +257,10 @@ if (
 
 automatic_recalculation_requested = st.session_state.pop("automatic_recalculation_requested", False)
 if not changed and (calculate_clicked or automatic_recalculation_requested):
-    status.caption("Выполняется расчёт…")
     st.session_state.pop("calculation_recalc_pending_since", None)
-    st.session_state.pop("calculation_recalc_toast_shown", None)
     st.session_state.pop("automatic_recalculation_failed_key", None)
-    with st.spinner("Выполняется расчёт текущего профиля…"):
+    state.pop("calculation_failure", None)
+    with notify.busy("Выполняется расчёт…", target=status):
         try:
             calculated = make_morfostvor(source)
             calculated.calculate()
@@ -277,23 +277,26 @@ if not changed and (calculate_clicked or automatic_recalculation_requested):
                 },
             }
             st.session_state["automatic_recalculation_enabled"] = True
-            st.toast("Расчёт профиля обновлён.", icon="✅")
         except Exception as exc:
             st.session_state["automatic_recalculation_failed_key"] = calculation_key
-            st.session_state.pop("calculation_recalc_toast_shown", None)
-            st.error(f"Не удалось выполнить расчёт: {exc}")
+            state["calculation_failure"] = notify.reason(exc)
     current_result = results_by_source.get(source_key, current_result)
 
 calculation_failed = st.session_state.get("automatic_recalculation_failed_key") == calculation_key
 has_current_calculation = not calculation_failed and current_result.get("calculation_key") == calculation_key
+if calculation_failed and not changed:
+    detail = state.get("calculation_failure", "Проверьте исходные данные.")
+    if current_result:
+        detail += " Показаны результаты предыдущего расчёта."
+    notify.error(f"Не удалось выполнить расчёт. {detail}")
 if changed:
-    status.caption("Требуется перерасчёт")
+    notify.status("Требуется перерасчёт", target=status)
 elif calculation_failed or not current_result:
-    status.caption("Расчёт не выполнен")
+    notify.status("Расчёт не выполнен", target=status)
 elif has_current_calculation:
-    status.caption("Расчёт актуален")
+    notify.status("Расчёт актуален", target=status)
 else:
-    status.caption("Требуется перерасчёт")
+    notify.status("Требуется перерасчёт", target=status)
 
 
 @st.fragment(run_every=0.4)
@@ -307,19 +310,13 @@ def monitor_calculation_parameters() -> None:
         st.session_state["observed_calculation_parameters"] = signature
         if st.session_state.get("automatic_recalculation_enabled", False):
             st.session_state["calculation_recalc_pending_since"] = time.monotonic()
-            st.session_state.pop("calculation_recalc_toast_shown", None)
 
     pending_since = st.session_state.get("calculation_recalc_pending_since")
     if pending_since is None or not st.session_state.get("automatic_recalculation_enabled", False):
         return
 
-    if not st.session_state.get("calculation_recalc_toast_shown"):
-        st.toast("Параметры изменены. Профиль пересчитается после завершения ввода…", icon="⏳")
-        st.session_state["calculation_recalc_toast_shown"] = True
-
     if time.monotonic() - pending_since >= 0.8:
         st.session_state.pop("calculation_recalc_pending_since", None)
-        st.session_state.pop("calculation_recalc_toast_shown", None)
         st.session_state["automatic_recalculation_requested"] = True
         st.rerun()
 
@@ -332,11 +329,8 @@ has_calculation = calculated is not None
 has_same_source = has_calculation and current_result.get("source_key") == source_key
 calculated_context = current_result.get("context", {})
 has_selected_calculation = has_calculation and has_same_source
-if has_selected_calculation and not has_current_calculation:
-    st.warning(
-        f"Параметры или исходные данные створа «{profile_name}» изменились. "
-        "Нажмите «Рассчитать», чтобы обновить результаты."
-    )
+if has_selected_calculation and not has_current_calculation and not changed and not calculation_failed:
+    notify.warning(f"Показаны прежние результаты для створа «{profile_name}».")
 
 
 if has_selected_calculation and (overview_tab.open or charts_tab.open):
@@ -392,7 +386,8 @@ if overview_tab.open:
 
             st.caption(f"Расчётных участков: {len(calculated.sectors_result)}")
         else:
-            summary_slot.info("Задайте расходы и параметры расчёта, затем нажмите «Рассчитать».")
+            if not calculation_failed and not changed:
+                notify.info("Задайте расходы и параметры расчёта, затем нажмите «Рассчитать».", target=summary_slot)
             with main_charts[0].container(border=True, key=f"overview_profile_{source_key[:16]}"):
                 st.markdown("#### Поперечный профиль")
                 render_source_preview("overview")
@@ -416,7 +411,8 @@ if charts_tab.open:
                             else:
                                 charts.curve(graph)
             else:
-                st.info("Расчётные графики появятся после расчёта профиля.")
+                if not calculation_failed and not changed:
+                    notify.info("Расчётные графики появятся после расчёта профиля.")
                 with st.container(border=True):
                     st.markdown(f"#### Поперечный профиль выбранного створа: {profile_name}")
                     render_source_preview("charts")
@@ -452,5 +448,5 @@ if tables_tab.open:
             with st.expander("Полная таблица расчёта по уровням", expanded=False):
                 full_table = calculated.hydraulic_table.reset_index()
                 st.dataframe(full_table, column_config=formats(full_table), width="stretch", hide_index=True)
-        else:
-            st.info("Таблицы результатов появятся после расчёта профиля.")
+        elif not calculation_failed and not changed:
+            notify.info("Таблицы результатов появятся после расчёта профиля.")

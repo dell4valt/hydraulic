@@ -5,6 +5,7 @@ from math import isfinite
 import streamlit as st
 
 from hydraulic.profile_data import validate_profile_data
+from hydraulic.ui import notifications as notify
 from hydraulic.ui.project_ui import add_project_profiles, mark_profiles_changed
 
 
@@ -49,7 +50,7 @@ def _confirm_profile_leave(action, payload: dict, profile_id: str | None) -> Non
         try:
             _save_profile(payload, profile_id)
         except ValueError as exc:
-            st.error(f"Не удалось сохранить створ: {exc}")
+            notify.error(f"Не удалось сохранить створ. {exc}")
         else:
             _cancel_profile_navigation()
             action()

@@ -4,6 +4,8 @@ import os
 
 import streamlit as st
 
+from hydraulic.ui import notifications as notify
+
 
 LAYER_OPTIONS = """
 <option value="street">OpenStreetMap</option>
@@ -85,7 +87,7 @@ _MAP_SETTINGS = st.components.v2.component(
   <div class="results" role="status"></div>
 </form>
 """,
-    css="""
+    css=notify.COMPONENT_CSS + """
 form { font: 14px/1.45 var(--st-font, system-ui), sans-serif; color: var(--st-text-color); }
 .bar, .keys { display: flex; flex-wrap: wrap; gap: 12px; }
 .bar { justify-content: flex-end; align-items: center; margin-bottom: 12px; }
@@ -182,12 +184,14 @@ export default function ({parentElement, data}) {
   form.oninput = () => {
     results.textContent = "";
     save.disabled = initial === JSON.stringify(values());
+    delete status.dataset.notice;
     status.textContent = save.disabled ? "" : "Есть изменения";
   };
   form.onsubmit = event => {
     event.preventDefault();
     const next = values(), keys = providerKeys(next, data.providers);
     if (Object.hasOwn(keys, next.layer) && !keys[next.layer]) {
+      status.dataset.notice = "error";
       status.textContent = "Введите ключ выбранной подложки или выберите другую.";
       return;
     }
@@ -196,10 +200,14 @@ export default function ({parentElement, data}) {
       localStorage.setItem(settingsKey, JSON.stringify(next));
       initial = JSON.stringify(next);
       save.disabled = true;
+      delete status.dataset.notice;
       status.textContent = previous.google !== next.google || previous.yandex !== next.yandex
-        ? "Сохранено. Если карта уже открывалась с прежним ключом, обновите страницу."
+        ? "Сохранено в браузере. Если карта уже открывалась с прежним ключом, обновите страницу."
         : "Сохранено в браузере";
-    } catch { status.textContent = "Браузер запретил сохранение. Разрешите локальное хранилище."; }
+    } catch {
+      status.dataset.notice = "error";
+      status.textContent = "Не удалось сохранить настройки в браузере. Разрешите локальное хранилище.";
+    }
   };
   check.onclick = async () => {
     const current = values(), keys = providerKeys(current, data.providers);
@@ -210,14 +218,20 @@ export default function ({parentElement, data}) {
     }
     const names = new Set([name, ...Object.keys(keys).filter(k => keys[k])]);
     check.disabled = true;
-    results.textContent = "Проверяем подключение…";
+    results.dataset.notice = "busy";
+    results.textContent = "Проверяется подключение…";
+    let failed = false;
     const lines = await Promise.all([...names].map(async id => {
       const title = [...layer.options].find(option => option.value === id).textContent;
-      if (Object.hasOwn(keys,id) && !keys[id]) return title + " — ключ не задан";
+      if (Object.hasOwn(keys,id) && !keys[id]) { failed = true; return title + " — ключ не задан"; }
       const ok = await (keys[id] ? probe(id, keys[id], form) : testImage(imagery[id])).catch(() => false);
+      if (!ok) failed = true;
       return title + (ok ? " — снимок загружен" : " — не удалось загрузить карту. Проверьте сеть и настройки доступа.");
     }));
-    if (JSON.stringify(current) === JSON.stringify(values())) results.textContent = lines.join("\n");
+    if (JSON.stringify(current) === JSON.stringify(values())) {
+      results.dataset.notice = failed ? "error" : "success";
+      results.textContent = lines.join("\n");
+    }
     check.disabled = false;
   };
   return () => { form.oninput = form.onsubmit = check.onclick = null; };

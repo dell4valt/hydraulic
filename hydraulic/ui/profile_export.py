@@ -9,6 +9,7 @@ import streamlit as st
 from matplotlib import pyplot as plt
 from pathvalidate import sanitize_filename
 
+from hydraulic.ui import notifications as notify
 from hydraulic import config
 
 
@@ -45,14 +46,14 @@ def render_export(actions, key, signature=None, title=None, spans=None, build=No
     width, height = config.EXPORT_SHEET_FORMATS[base]
     if not spans:
         if not st.session_state["project_profiles"]:
-            st.info("Добавьте створы в проект, чтобы подготовить чертёж.")
+            notify.info("Добавьте створы в проект, чтобы подготовить чертёж.")
         elif key == "longitudinal":
-            st.info("Выберите минимум два створа с разными расстояниями и уровень с отметками.")
+            notify.info("Выберите минимум два створа с разными расстояниями и уровень с отметками.")
         else:
-            st.info("Нажмите «Рассчитать», чтобы экспортировать актуальный поперечный профиль.")
+            notify.info("Нажмите «Рассчитать», чтобы экспортировать актуальный поперечный профиль.")
         return
     if find_spec("gostdxf") is None:
-        st.info("Для экспорта с рамкой ГОСТ нужен Python 3.14 или новее и библиотека gostdxf.")
+        notify.info("Для экспорта с рамкой ГОСТ нужен Python 3.14 или новее и библиотека gostdxf.")
         return
     project = st.session_state["project_name"]
     prefix = f"export_{st.session_state.get('project_generation', 0)}_{key}"
@@ -117,10 +118,10 @@ def render_export(actions, key, signature=None, title=None, spans=None, build=No
                 from hydraulic.profile_export import fit_cross_scale
 
                 try:
-                    with st.spinner("Подбор масштаба для выбранных створов…"):
+                    with notify.busy("Подбирается масштаб…"):
                         value = fit_cross_scale(drawings, horizontal, vertical, base, fit_x)
                 except ValueError as exc:
-                    st.warning(str(exc))
+                    notify.warning(str(exc))
                 else:
                     saved["cross_x" if fit_x else "cross_y"] = value
                     state["profile_project_changed"] = True
@@ -178,7 +179,7 @@ def render_export(actions, key, signature=None, title=None, spans=None, build=No
 
     def show_proposal():
         index, candidate, reason = fit["proposal"]
-        st.warning(reason)
+        notify.warning(reason)
         st.write(f"Для листа № {fields['page'] + index} подходит вертикальный масштаб 1:{candidate}. "
                  "Горизонтальный масштаб и остальные листы сохранятся.")
         if st.button(f"Применить 1:{candidate} только к этому профилю и подготовить файлы",
@@ -232,27 +233,27 @@ def render_export(actions, key, signature=None, title=None, spans=None, build=No
                     plt.close(figure)
 
         try:
-            with progress, st.spinner("Подготовка чертежей…"), closing(sheets()) as as_pages:
+            with progress, notify.busy("Подготавливаются чертежи…"), closing(sheets()) as as_pages:
                 state[result_key] = (request, export_sheets(as_pages, horizontal, vertical, base,
                                                             vertical_overrides=overrides))
         except SheetHeightError as error:
             index = error.index
             if key != "cross" or index is None:
-                st.error(str(error))
+                notify.error(str(error))
                 return
             try:
-                with progress, st.spinner("Подбор вертикального масштаба…"):
+                with progress, notify.busy("Подбирается вертикальный масштаб…"):
                     candidate = fitting_vertical_scale(jobs[index][1], horizontal, overrides.get(index, vertical),
                                                        base, forms[0 if index == 0 else 1])
             except Exception as problem:
-                st.error(f"{error} Не удалось подобрать масштаб. {problem}")
+                notify.error(f"{error} Не удалось подобрать масштаб. {notify.reason(problem)}")
                 return
             if candidate is None:
-                st.error(f"{error} Выберите более высокий лист.")
+                notify.error(f"{error} Выберите более высокий лист.")
                 return
             fit["proposal"] = (index, candidate, str(error))
         except Exception as error:
-            st.error(f"Не удалось подготовить чертежи. {error}")
+            notify.error(f"Не удалось подготовить чертежи. {notify.reason(error)}")
             return
 
     if "proposal" in fit:

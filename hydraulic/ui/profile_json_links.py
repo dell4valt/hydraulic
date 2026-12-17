@@ -7,6 +7,7 @@ import streamlit as st
 from pathvalidate import sanitize_filename
 
 from hydraulic.profile_data import validate_profile_data
+from hydraulic.ui import notifications as notify
 from hydraulic.ui.project_ui import add_project_profiles
 
 
@@ -134,12 +135,12 @@ def render_profile_json_links(profile: dict | None) -> None:
     if not result.request:
         return
     if "error" in result.request:
-        error_box.error(result.request["error"])
+        notify.error(result.request["error"], target=error_box)
         return
     try:
         imported = validate_profile_data(json.loads(result.request["text"]))
     except (ValueError, RecursionError) as exc:
-        error_box.error(f"Не удалось импортировать створ: {exc}")
+        notify.error(f"Не удалось импортировать створ. {notify.reason(exc)}", target=error_box)
         return
     st.session_state["profile_leave_action"] = partial(_import_profile, imported)
 
@@ -147,5 +148,5 @@ def render_profile_json_links(profile: dict | None) -> None:
 def _import_profile(imported):
     add_project_profiles([imported])
     st.session_state.pop("new_profile_draft", None)
-    st.toast("Створ импортирован.")
+    notify.success("Створ импортирован")
     st.rerun()

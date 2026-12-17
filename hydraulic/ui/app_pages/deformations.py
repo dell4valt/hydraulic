@@ -27,6 +27,7 @@ from hydraulic.deformation_profile import (
 from hydraulic.profile_data import make_morfostvor
 from hydraulic.profile_alignment import lower_envelope
 from hydraulic.profile_validation import is_number
+from hydraulic.ui import notifications as notify
 from hydraulic.ui.crest_control import render_crest_control
 from hydraulic.scour import (
     CHANNEL_PROCESSES,
@@ -49,7 +50,7 @@ state = st.session_state
 profile_id = state["active_profile_id"]
 if profile_id is None:
     page_heading("Деформации")
-    st.info("Создайте створ или импортируйте исходные данные на странице «Створ».")
+    notify.info("Создайте створ или импортируйте исходные данные на странице «Створ».")
     st.stop()
 
 source = state["project_profiles"][profile_id]
@@ -63,9 +64,9 @@ valid_indices = [
     if x is not None and y is not None and isfinite(x) and isfinite(y)
 ]
 if not valid_indices:
-    st.info("Укажите пикетаж и отметку точки поперечного профиля.")
+    notify.info("Укажите пикетаж и отметку точки поперечного профиля.")
     st.stop()
-actions.caption("Расчёт обновляется автоматически")
+notify.status("Расчёт обновляется автоматически", target=actions)
 lowest_bed = min(points[i]["y"] for i in valid_indices)
 lowest_indices = [i for i in valid_indices if points[i]["y"] == lowest_bed]
 crest_fields = CREST_FIELDS
@@ -270,7 +271,7 @@ def render_mountain_method(results, scour_case) -> float | None:
         if profile_slope is not None and profile_slope > 0:
             slope = profile_slope
         elif profile_slope is not None:
-            st.warning("Уклон свободной поверхности неположительный. Проверьте направление пикетажа и отметки или введите уклон вручную.")
+            notify.warning("Уклон свободной поверхности неположительный. Проверьте направление пикетажа и отметки или введите уклон вручную.")
     with st.container(border=True, key="mountain_coefficient_inputs"):
         st.markdown("**Определение коэффициента K**")
         automatic, separator, manual = st.columns([1.5, 0.3, 1], gap="medium")
@@ -298,7 +299,7 @@ def render_mountain_method(results, scour_case) -> float | None:
             st.caption("Пустое поле включает подбор по таблице 11.")
 
     if levels is None:
-        st.info("Выполните гидравлический расчёт створа на странице «Расчёт».")
+        notify.info("Выполните гидравлический расчёт створа на странице «Расчёт».")
         return None
     if slope is None:
         return None
@@ -314,7 +315,7 @@ def render_mountain_method(results, scour_case) -> float | None:
 
     scenarios = list(mountain_scenarios(levels))
     if not scenarios:
-        st.info("В суммарной кривой нет расчётных случаев с положительным расходом и определённой отметкой воды.")
+        notify.info("В суммарной кривой нет расчётных случаев с положительным расходом и определённой отметкой воды.")
         return None
 
     if manual_coefficient is None:
@@ -326,7 +327,7 @@ def render_mountain_method(results, scour_case) -> float | None:
                 discharge, elevation, slope, turbidity_g_per_l, armor_m, manual_coefficient,
             )
         except ValueError as exc:
-            st.warning(f"{display_label}. {exc}")
+            notify.warning(f"{display_label}. {exc}")
             continue
         rows[label] = {
             "Расчётный случай": display_label,
@@ -388,7 +389,7 @@ def render_profile_alignment(process) -> list:
         elif process == "limited_meandering":
             st.caption("При ограниченном меандрировании поперечники с руслом и поймой совмещайте по средней линии пояса меандрирования.")
         if not keys:
-            st.info("Добавьте промерные поперечники в проект как отдельные створы.")
+            notify.info("Добавьте промерные поперечники в проект как отдельные створы.")
             return []
         selection_key = f"{key}_alignment_profiles"
 
@@ -484,7 +485,7 @@ def render_profile_alignment(process) -> list:
         try:
             envelope = lower_envelope(aligned)
         except ValueError as exc:
-            st.warning(str(exc))
+            notify.warning(str(exc))
             envelope = []
         seasonal = number_parameter(
             "alignment_seasonal", "Сезонное понижение дна, м", min_value=0.0, format=fmt('depth'),
@@ -628,7 +629,7 @@ def render_reach_minimum(results, surveyed_level, water_level):
     try:
         forecast = reach_minimum_ppr(effective_reach_parameters(parameters, automatic), surveyed_level, water_level)
     except ValueError as exc:
-        st.warning(str(exc))
+        notify.warning(str(exc))
         return None
     if forecast is None:
         st.caption("Укажите минимум дна, глубину участка или урез у минимума, а также оба уровня воды в створе.")
@@ -660,7 +661,7 @@ def render_reach_line(elevation, results):
     try:
         forecast = reach_minimum_line(source, parameters, elevation)
     except ValueError as exc:
-        st.warning(str(exc))
+        notify.warning(str(exc))
         return []
     if forecast.retreats is not None:
         left_retreat, right_retreat = forecast.retreats
@@ -749,7 +750,7 @@ with inputs_column.container(key="deformation_inputs"):
                 try:
                     elevation = calculate_five_percent_elevation(source)
                 except Exception as exc:
-                    cached = (calculation_key, None, str(exc))
+                    cached = (calculation_key, None, notify.reason(exc))
                 else:
                     cached = (calculation_key, elevation, None)
                 state[f"{key}_auto_five_percent"] = cached
@@ -761,7 +762,7 @@ with inputs_column.container(key="deformation_inputs"):
             format=fmt('elevation'),
         )
         if manual_level is None and auto_level_error:
-            st.info(f"Автоматическая отметка 5% недоступна. {auto_level_error}")
+            notify.info(f"Автоматическая отметка 5% недоступна. {auto_level_error}")
         water_level = manual_level if manual_level is not None else calculated_level
         base = render_reach_minimum(results, surveyed_level, water_level) if reach_method else number_parameter(
             "base",
@@ -775,9 +776,9 @@ with inputs_column.container(key="deformation_inputs"):
         adjusted = None
         if not reach_method and surveyed_level is not None and water_level is not None:
             if not all(isfinite(level) for level in (surveyed_level, water_level)):
-                st.warning("Введите конечные значения отметок воды.")
+                notify.error("Введите конечные значения отметок воды.")
             elif not bed <= surveyed_level <= water_level:
-                st.warning("На расчётной вертикали отметка дна должна быть не выше уровня съёмки, а уровень съёмки — не выше уровня 5%-ной обеспеченности.")
+                notify.error("На расчётной вертикали отметка дна должна быть не выше уровня съёмки, а уровень съёмки — не выше уровня 5%-ной обеспеченности.")
             else:
                 results.latex(r"\Delta_{\mathrm{г}} = 0{,}1 \cdot 1{,}3 \cdot (H_{5\%} - H)")
                 results.caption(f"Глубина при съёмке {surveyed_level - bed:{spec('depth')}} м · при уровне 5% {water_level - bed:{spec('depth')}} м")
@@ -826,7 +827,7 @@ with scour_parameters:
             try:
                 scour_line = join_scour_line_to_bed(parse_scour_profile(profile_text), bed_profile)
             except ValueError as exc:
-                st.warning(str(exc))
+                notify.warning(str(exc))
         elif process in VERTICAL_PROCESSES and aligned_forecast:
             scour_line = aligned_forecast
             st.caption("Показана нижняя огибающая с сезонным понижением в пределах общей части съёмок.")
@@ -869,7 +870,7 @@ with scour_parameters:
                     try:
                         retreat = retreat_from_widths(maximum_width, section_width)
                     except ValueError as exc:
-                        st.warning(str(exc))
+                        notify.warning(str(exc))
                     else:
                         retreats = [retreat, retreat]
                         results.metric("Отступление каждой бровки по формуле (26)", f"{retreat:{spec('width')}} м")
@@ -881,7 +882,7 @@ with scour_parameters:
                 on_change=save_parameter, args=("include_dunes", dunes_key),
             )
         if base is not None and (not isfinite(base) or base > lowest_bed):
-            st.warning("Отметка глубинного размыва должна быть конечной и не выше наинизшей отметки существующего дна.")
+            notify.error("Отметка глубинного размыва должна быть конечной и не выше наинизшей отметки существующего дна.")
         elif base is None or any(value is None for value in (*crests.values(), *retreats)):
             scour_line = horizontal_scour_line(bed_profile, adjusted if include_dunes else base)
             depth_instruction = "Рассчитайте отметку размыва" if mountain_method else "Укажите отметку глубинного размыва"
@@ -891,7 +892,7 @@ with scour_parameters:
             )
             st.caption(f"{depth_instruction}, {bank_instruction}.")
         elif include_dunes and adjusted is None:
-            st.info("Укажите уровни воды для расчёта деформации от гряд или отключите её учёт в линии размыва.")
+            notify.info("Укажите уровни воды для расчёта деформации от гряд или отключите её учёт в линии размыва.")
         else:
             try:
                 left = bank_slope(source["points"], crests["Левая"], 1)
@@ -901,7 +902,7 @@ with scour_parameters:
                     elastic_bend=elastic_bend, bed_profile=bed_profile,
                 )
             except ValueError as exc:
-                st.warning(str(exc))
+                notify.warning(str(exc))
 
 with chart:
     st.subheader("Поперечный профиль")

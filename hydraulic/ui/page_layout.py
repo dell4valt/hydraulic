@@ -5,6 +5,8 @@ from contextvars import ContextVar
 
 import streamlit as st
 
+from hydraulic.ui import notifications as notify
+
 
 _toolbar = ContextVar("page_toolbar")
 _WORKSPACE_SPACING = ".stMain .stMainBlockContainer { padding-inline: clamp(1rem, 3vw, 2rem); }"
@@ -181,11 +183,12 @@ def render_layout_style():
         style.textContent = { _WORKSPACE_SPACING!r };
         document.head.append(style);
     }}
+    {notify.LAYOUT_JS}
     {_WIDGET_TRANSLATIONS}
     {_SECTOR_HISTORY_SHORTCUTS}
     </script>
     """, unsafe_allow_javascript=True)
-    st.html("""
+    st.html(notify.STYLE + """
     <style>
     .stMain [data-testid="stMarkdownContainer"] hr {
         margin-block: .5rem;

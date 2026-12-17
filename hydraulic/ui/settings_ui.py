@@ -9,6 +9,7 @@ from hydraulic.longitudinal_graph import longitudinal_level_colors, profile_line
 from hydraulic.project import DEFAULT_SETTINGS, probability_color_key
 
 import hydraulic.config as config
+from hydraulic.ui import notifications as notify
 from hydraulic.ui.project_ui import CALC_LABELS, save_applied_settings
 
 
@@ -128,7 +129,7 @@ def render_settings_form(key_prefix: str = "cfg_", *, category=None, actions=Non
                     key=f"{key_prefix}DECIMALS_{kind}",
                 )
             if decimals["roughness"] < 2:
-                st.warning("При такой точности малые значения n могут отображаться как ноль.")
+                notify.warning("При такой точности малые значения n могут отображаться как ноль.")
         with calculation_tab:
             st.subheader("Метод расчёта")
             flow_column, shezi_column = st.columns(2)
@@ -586,14 +587,14 @@ def render_settings_form(key_prefix: str = "cfg_", *, category=None, actions=Non
 
     if standalone:
         changed = error is not None or any(saved_settings[name] != value for name, value in values.items())
-        actions.caption("Есть изменения" if changed else "Сохранено в проекте")
+        notify.save_status(changed, target=actions)
         apply = actions.button(
             "Сохранить настройки", icon=":material/save:", type="primary", disabled=not changed,
         )
-    if not apply:
-        return False
     if error is not None:
-        st.error(error)
+        notify.error(error)
+        return False
+    if not apply:
         return False
 
     st.session_state[count_key] = len(probability_colors) - len(standard)

@@ -19,6 +19,7 @@ from hydraulic.longitudinal_graph import (
 from hydraulic.profile_data import make_morfostvor
 from hydraulic.profile_validation import is_number
 from hydraulic.report import generate_longitudinal_report
+from hydraulic.ui import notifications as notify
 from hydraulic.ui.profile_export import render_export
 from hydraulic.ui.page_layout import page_heading
 from hydraulic.ui.project_ui import calculation_signature, profile_calculation_signature
@@ -83,7 +84,7 @@ def render_chart(table, levels, axis):
     )
     data = data.dropna(subset=["Отметка, м"])
     if data.empty:
-        st.info("Для выбранных уровней пока нет отметок.")
+        notify.info("Для выбранных уровней пока нет отметок.")
         return
 
     x = alt.X(field=axis, type="quantitative", scale=alt.Scale(zero=False))
@@ -152,7 +153,7 @@ def render_longitudinal_export(actions, table, levels, settings, axis, state, pr
                 figure.clear()
             state["drawing"] = (signature, images, None)
         except Exception as exc:
-            st.warning(f"Не удалось подготовить PNG. {exc}")
+            notify.warning(f"Не удалось подготовить PNG. {notify.reason(exc)}")
             return result
     _, images, document = state["drawing"]
     name = sanitize_filename(project_name) or "project"
@@ -205,7 +206,7 @@ def render_longitudinal(*, export=False, png_slot=None, actions=None, parameters
         actions = page_heading("Продольный профиль")
     profiles = st.session_state["project_profiles"]
     if not profiles:
-        st.info("Добавьте створы на странице «Створ» или импортируйте их через меню «Проект».")
+        notify.info("Добавьте створы на странице «Створ» или импортируйте их через меню «Проект».")
         st.stop()
 
     state = st.session_state.setdefault("longitudinal_state", {"stations": {}, "results": {}})
@@ -230,7 +231,7 @@ def render_longitudinal(*, export=False, png_slot=None, actions=None, parameters
             )
 
     if not selected:
-        st.info("Выберите створы на странице «Продольный профиль».")
+        notify.info("Выберите створы на странице «Продольный профиль».")
         st.stop()
 
     row_ids = tuple(key for key in profiles if key in selected)
@@ -267,10 +268,10 @@ def render_longitudinal(*, export=False, png_slot=None, actions=None, parameters
         if existing.get("calculation_key") == signatures[key]:
             results[key] = (signatures[key], existing["calculated"].levels_result["H"].tolist())
 
+    failures = []
     status = actions.empty()
     if actions.button("Рассчитать уровни", icon=":material/calculate:", type="secondary" if export else "primary"):
-        status.caption("Выполняется расчёт…")
-        with st.spinner("Выполняется расчёт уровней…"):
+        with notify.busy("Выполняется расчёт уровней…", target=status):
             for key in row_ids:
                 source = profiles[key]
                 if key in results and results[key][0] == signatures[key]:
@@ -280,7 +281,10 @@ def render_longitudinal(*, export=False, png_slot=None, actions=None, parameters
                     profile.calculate(levels_only=True)
                     results[key] = (signatures[key], profile.levels_result["H"].tolist())
                 except Exception as exc:
-                    st.error(f"Створ №{numbers[key]} «{source['title']}»: {exc}")
+                    failures.append(f"№{numbers[key]} «{source['title']}» — {notify.reason(exc)}")
+
+    if failures:
+        notify.level_errors(failures)
 
     rows = []
     missing = []
@@ -312,32 +316,34 @@ def render_longitudinal(*, export=False, png_slot=None, actions=None, parameters
         if table[DISTANCE].is_unique:
             axis = DISTANCE
         else:
-            st.warning("Расстояния выбранных створов должны различаться. На графике используются номера створов.")
+            notify.warning("Расстояния выбранных створов должны различаться. На графике используются номера створов.")
     table = table.sort_values(axis)
     displayed_profiles = tuple(row_ids[index] for index in table.index)
 
     if missing:
-        status.caption("Не все уровни рассчитаны" if len(missing) < len(row_ids) else "Уровни не рассчитаны")
+        notify.status("Не все уровни рассчитаны" if len(missing) < len(row_ids) else "Уровни не рассчитаны", target=status)
     else:
-        status.caption("Расчёт уровней актуален")
+        notify.status("Расчёт уровней актуален", target=status)
 
     if export:
         st.caption("Створы, уровни и расстояния задаются на странице «Продольный профиль».")
         if not levels:
-            st.info("Выберите уровни на странице «Продольный профиль».")
+            notify.info("Выберите уровни на странице «Продольный профиль».")
             return
         if missing and any(level in calculated_options for level in levels):
-            st.info(f"Нажмите «Рассчитать уровни» для расчёта для створов № {', '.join(missing)}.")
+            if not failures:
+                notify.info(f"Рассчитайте уровни для створов № {', '.join(missing)}.")
             return
         return render_longitudinal_export(actions, table, levels, settings, axis, state, prefix, png_slot, parameters, progress)
 
     st.subheader("Предварительный просмотр")
-    if missing and any(level in calculated_options for level in levels):
-        st.info(f"Нужен расчёт уровней для створов № {', '.join(missing)}.")
-    if levels:
+    needs_calculation = missing and any(level in calculated_options for level in levels)
+    if needs_calculation and not failures:
+        notify.info(f"Рассчитайте уровни для створов № {', '.join(missing)}.")
+    if not levels:
+        notify.info("Выберите уровни для отображения на графике.")
+    elif not needs_calculation or table[levels].notna().any().any():
         render_chart(table, levels, axis)
-    else:
-        st.info("Выберите уровни для отображения на графике.")
 
     st.subheader("Расстояния и отметки")
     if table[DISTANCE].isna().any():

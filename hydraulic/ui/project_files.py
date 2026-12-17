@@ -7,6 +7,7 @@ import streamlit as st
 from pathvalidate import sanitize_filename
 
 from hydraulic.project import DEFAULT_SETTINGS, Project, dump_project, load_project
+from hydraulic.ui import notifications as notify
 from hydraulic.ui.project_menu import render_file_menu
 from hydraulic.project_settings import use_project_settings
 from hydraulic.ui.project_ui import effective_settings, replace_project
@@ -14,7 +15,6 @@ from hydraulic.ui.project_ui import effective_settings, replace_project
 
 def _create_project() -> None:
     replace_project(Project("Новый проект", deepcopy(DEFAULT_SETTINGS), {}))
-    st.toast("Проект создан.")
     st.switch_page("hydraulic/ui/app_pages/project.py")
 
 
@@ -71,13 +71,14 @@ def process_project_menu(*, guard_edits=False) -> dict | None:
         state["project_dialog"] = True
     elif action == "open" and isinstance(request.get("text"), str):
         try:
-            with use_project_settings(DEFAULT_SETTINGS):
+            with notify.busy("Открывается проект…"), use_project_settings(DEFAULT_SETTINGS):
                 project = load_project(request["text"].encode("utf-8"))
         except (ValueError, UnicodeError) as exc:
-            st.error(str(exc))
+            detail = notify.reason(exc)
+            notify.error(detail if detail.startswith("Не удалось") else f"Не удалось открыть проект. {detail}")
         else:
             replace_project(project)
-            st.toast("Проект открыт.")
+            notify.success("Проект открыт")
     elif action == "save" and isinstance(request.get("id"), str):
         profiles = state["project_profiles"]
         longitudinal = state.get("longitudinal_state", {})
@@ -105,7 +106,7 @@ def process_project_menu(*, guard_edits=False) -> dict | None:
         state.pop("profile_project_changed", None)
         state.pop("project_name_changed", None)
     elif action == "error" and isinstance(request.get("message"), str):
-        st.error(request["message"])
+        notify.error(request["message"])
     return None
 
 
