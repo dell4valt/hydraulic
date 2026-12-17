@@ -36,7 +36,7 @@ def test_cross_section_dxf_has_left_column_with_borders():
     graph = profile.fig_profile
     try:
         model = read_drawing(export_profile(graph.fig, graph.ax, 20, 10, FrameText(shifr="123-ИГМИ"),
-                                            footer=graph.ax_bottom_overlay))
+                                            base="A2, альбомный", footer=graph.ax_bottom_overlay))
         labels = {t.dxf.text: t.dxf.insert for t in model.query("TEXT")}
         x, y, _ = labels["Отм. земли"]
         assert x == pytest.approx(labels["Пикеты"].x)
@@ -54,7 +54,7 @@ def test_longitudinal_distances_in_millimeters():
     stations = [LongitudinalStation(1, 0, {"Низшее дно": 11}), LongitudinalStation(2, 500, {"Низшее дно": 9})]
     figure, = longitudinal_profile_figures(stations, ["Низшее дно"], horizontal_scale=1000)
     drawing = export_profile(figure, figure.axes[0], 1000, 20, FrameText(shifr="123-ИГМИ"))
-    assert (drawing.width, drawing.height, drawing.multiplier) == (1188, 420, 2)
+    assert (drawing.width, drawing.height, drawing.multiplier) == (840, 297, 2)
     model = read_drawing(drawing)
     spans = [Vec2(line[-1][:2]) - Vec2(line[0][:2])
              for line in model.query('LWPOLYLINE[layer=="П-ПРОФИЛЬ"]')]
@@ -89,9 +89,11 @@ def test_export_settings_compatibility():
     from hydraulic.ui.project_ui import profile_calculation_signature
 
     settings = DEFAULT_SETTINGS.copy()
+    assert settings["LONGITUDINAL_SHEET_FORMAT"] == settings["EXPORT_LONGITUDINAL_SHEET_FORMAT"] == "A3, альбомный"
+    assert settings["DECIMALS"]["station"] == settings["DECIMALS"]["elevation"] == 2
     settings.pop("EXPORT_SHEET_FORMAT")
     project = load_project(dump_project(Project("Проект", settings, {})))
-    assert project.settings["EXPORT_SHEET_FORMAT"] == "A2, альбомный"
+    assert project.settings["EXPORT_SHEET_FORMAT"] == "A3, альбомный"
     project.settings["EXPORT_SHEET_FORMAT"] = "A4, книжный"
     assert load_project(dump_project(project)).settings["EXPORT_SHEET_FORMAT"] == "A4, книжный"
     assert profile_calculation_signature({}, project.settings) == profile_calculation_signature({}, DEFAULT_SETTINGS)

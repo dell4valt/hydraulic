@@ -18,7 +18,7 @@ LONGITUDINAL_SHEET_FORMATS = {
     "A3, книжный": (297, 420),
 }
 
-LONGITUDINAL_SHEET_FORMAT = "A4, альбомный"
+LONGITUDINAL_SHEET_FORMAT = "A3, альбомный"
 EXPORT_SHEET_FORMATS = {
     **LONGITUDINAL_SHEET_FORMATS,
     "A2, альбомный": (594, 420),
@@ -28,7 +28,7 @@ EXPORT_SHEET_FORMATS = {
     "A0, альбомный": (1189, 841),
     "A0, книжный": (841, 1189),
 }
-EXPORT_SHEET_FORMAT = "A2, альбомный"
+EXPORT_SHEET_FORMAT = "A3, альбомный"
 EXPORT_LONGITUDINAL_SHEET_FORMAT = EXPORT_SHEET_FORMAT
 EXPORT_FIRST_FORM = 5
 EXPORT_NEXT_FORM = 6
@@ -170,6 +170,6 @@ STRING = {"table": "Таблица — ", "figure": "Рисунок — "}
 
 # Число десятичных знаков только при выводе данных.
 DECIMALS = {
-    "station": 3, "elevation": 2, "roughness": 3, "slope": 3, "gradient": 5, "flow": 2,
+    "station": 2, "elevation": 2, "roughness": 3, "slope": 3, "gradient": 5, "flow": 2,
     "speed": 2, "depth": 3, "width": 2, "area": 2, "coefficient": 3,
 }
