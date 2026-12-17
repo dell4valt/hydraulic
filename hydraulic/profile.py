@@ -8,7 +8,6 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from scipy import interpolate
 
 from hydraulic import config
 from hydraulic.lib import (
@@ -608,6 +607,8 @@ class Morfostvor:
                 raise ValueError(f"Некорректное значение обеспеченности '{prob[0]}': '{prob[1]}', {self.title}")
 
     def get_sectors_result(self):
+        from scipy import interpolate
+
         df = self.hydraulic_table.swaplevel(0, 1, axis=0)
         wl = self.levels_result.iloc[self.design_water_level_index]["H"]
 
@@ -717,8 +718,9 @@ class Morfostvor:
         rows.extend(zero_row(sector.name, self.ele_min) for sector in self.sectors if min(sector.coord[1]) < water_level)
         sections = self._section_builder()
         consumption_summ = 0
+        progress = config.DEBUG and sys.stdout is not None and sys.stdout.isatty()
         while consumption_summ < consumption_check:
-            if config.DEBUG:
+            if progress:
                 print(f"Выполняем расчёты для уровня {water_level:.2f}", end="\r")
             level_rows = list(self._level_rows(water_level, sections))
             consumption_summ = sum(row["Q"] for row in level_rows)
@@ -1029,6 +1031,8 @@ class Morfostvor:
         if np.array_equal(corrected, original) or len(corrected) < 3:
             return x_values.copy(), corrected
 
+        from scipy import interpolate
+
         curve = interpolate.PchipInterpolator(x_values, corrected)
         sample_count = max((len(x_values) - 1) * max(int(sample_factor), 1) + 1, len(x_values))
         sample_x = np.unique(np.concatenate((np.linspace(x_values[0], x_values[-1], sample_count), x_values)))
@@ -1160,6 +1164,8 @@ class Morfostvor:
     def get_prob_table(self, df: pd.DataFrame):
         if not self.probability:
             return pd.DataFrame(columns=["P", "Q", "H", "V", "F"])
+
+        from scipy import interpolate
 
         fq = interpolate.interp1d(df["Q"], df.index)
         fv = interpolate.interp1d(df["Q"], df["V"])

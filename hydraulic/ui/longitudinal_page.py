@@ -18,7 +18,6 @@ from hydraulic.longitudinal_graph import (
 from hydraulic.profile_data import make_morfostvor
 from hydraulic.profile_validation import is_number
 from hydraulic.ui import notifications as notify
-from hydraulic.ui.profile_export import render_export
 from hydraulic.ui.page_layout import page_heading
 from hydraulic.ui.project_ui import calculation_signature, profile_calculation_signature
 
@@ -134,6 +133,8 @@ def render_longitudinal_export(actions, table, levels, settings, axis, state, pr
     if has_elevations and axis == DISTANCE and len(stations) > 1:
         values = table[levels]
         spans = (table[DISTANCE].max() - table[DISTANCE].min(), values.max().max() - values.min().min() or 1)
+    from hydraulic.ui.profile_export import render_export
+
     result = render_export(actions, "longitudinal", signature, "Продольный профиль", spans,
                            build_longitudinal, parameters=parameters, progress=progress)
     if not has_elevations:

@@ -5,7 +5,6 @@ from functools import partial
 import streamlit as st
 from pathvalidate import sanitize_filename
 
-from hydraulic.deformation_profile import profile_scour
 from hydraulic.profile_data import make_morfostvor
 from hydraulic.ui import notifications as notify
 from hydraulic.ui.page_layout import page_heading
@@ -33,6 +32,8 @@ def select_profiles():
 
 
 def cross_figure(key, horizontal, vertical):
+    from hydraulic.deformation_profile import profile_scour
+
     profile = results[key]["calculated"]
     scour = profile_scour(key, profile, deformations.get(key), profiles, inputs)
     graph = profile.build_profile_figure(scour.line, scales=(horizontal, vertical))

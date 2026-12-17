@@ -4,7 +4,6 @@ import io
 from contextlib import closing
 from copy import deepcopy
 from datetime import date
-
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -108,7 +107,9 @@ def make_morfostvor(data: dict) -> Morfostvor:
     from hydraulic.models import ProfileSector, SituationBorder, SituationSector
     from hydraulic.profile import Morfostvor
 
-    source = deepcopy(data)
+    # Координаты и объекты участков создаются заново. Копируем только
+    # изменяемые поля, которые передаются в модель по ссылке.
+    source = data
     x, y = map(list, zip(*source["points"]))
     waterline = source["waterline"]
     morfostvor = Morfostvor(
@@ -116,10 +117,10 @@ def make_morfostvor(data: dict) -> Morfostvor:
         dh=source["dh"], waterline=waterline if isinstance(waterline, str) else float(waterline),
         manual_waterline=source.get("manual_waterline"),
         erosion_limit=source["erosion_limit"] or 0,
-        erosion_limit_coord=source["erosion_limit_coord"], top_limit=source["top_limit"] or 0,
+        erosion_limit_coord=source["erosion_limit_coord"].copy(), top_limit=source["top_limit"] or 0,
         top_limit_description=source["top_limit_description"], ele_min=min(y), ele_max=max(y),
-        top_limits=source["top_limits"],
-        probability=source["probability"], design_water_level_index=source["design_water_level_index"],
+        top_limits=deepcopy(source["top_limits"]),
+        probability=deepcopy(source["probability"]), design_water_level_index=source["design_water_level_index"],
     )
     for number, item in enumerate(source["sectors"], 1):
         start, end = item["start_point"], item["end_point"]

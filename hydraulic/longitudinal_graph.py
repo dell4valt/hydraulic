@@ -12,7 +12,6 @@ from matplotlib.ticker import AutoLocator, FixedLocator
 
 from hydraulic.precision import display, plot_station_label, station_label
 from hydraulic import config
-from hydraulic.graph import style_profile_axes
 
 
 WATER_SLOPE = "Уклон свободной поверхности, ‰"
@@ -169,6 +168,8 @@ def _draw_sheet(stations, levels, styles, metric_axis, y_limits, y_ticks, page, 
 
     axis.set_xlim(limits)
     axis.set_ylim(*y_limits)
+    from hydraulic.graph import style_profile_axes
+
     style_profile_axes(axis, "Продольный профиль")
     axis.yaxis.set_major_locator(FixedLocator(y_ticks))
     bottom_tick = axis.yaxis.get_major_ticks(len(y_ticks))[0]
