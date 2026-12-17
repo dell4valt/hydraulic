@@ -14,6 +14,7 @@ from hydraulic.ui import notifications as notify
 from hydraulic.ui.project_ui import (
     CALC_LABELS,
     SIDEBAR_SETTINGS,
+    calculation_signature,
     profile_calculation_signature,
     sync_sidebar_settings,
 )
@@ -256,7 +257,9 @@ if (
     st.session_state["calculation_recalc_pending_since"] = time.monotonic()
 
 automatic_recalculation_requested = st.session_state.pop("automatic_recalculation_requested", False)
-if not changed and (calculate_clicked or automatic_recalculation_requested):
+if not changed and (calculate_clicked or (
+    automatic_recalculation_requested and current_result.get("calculation_key") != calculation_key
+)):
     st.session_state.pop("calculation_recalc_pending_since", None)
     st.session_state.pop("automatic_recalculation_failed_key", None)
     state.pop("calculation_failure", None)
@@ -337,8 +340,9 @@ if has_selected_calculation and (overview_tab.open or charts_tab.open):
     from hydraulic.ui.calculation_charts import CalculationCharts
 
     charts = state.get("calculation_charts")
-    if charts is None or charts.calculation_key != current_result["calculation_key"]:
-        charts = CalculationCharts(current_result["calculation_key"])
+    chart_key = calculation_signature([current_result["calculation_key"], settings])
+    if charts is None or charts.calculation_key != chart_key:
+        charts = CalculationCharts(chart_key)
         state["calculation_charts"] = charts
 
     scour_line = ()
@@ -358,7 +362,7 @@ if overview_tab.open:
 
             with main_charts[0]:
                 with st.container(border=True, key=f"overview_profile_{source_key[:16]}"):
-                    charts.profile(calculated.fig_profile, scour_line)
+                    charts.profile(calculated, scour_line, model=True)
             with summary_slot.container():
                 with st.container(border=True):
                     summary = "\n".join(
@@ -376,7 +380,7 @@ if overview_tab.open:
                     )
 
             with st.container(border=True):
-                charts.curve(calculated.fig_qwvh)
+                charts.curve(calculated, "fig_qwvh")
 
             def max_value(column: str) -> float:
                 values = pd.to_numeric(levels[column], errors="coerce").dropna()
@@ -402,18 +406,18 @@ if charts_tab.open:
             if has_selected_calculation:
                 chart_rows = [st.columns(2), st.columns(2)]
                 for col, graph, title in [
-                    (chart_rows[0][0], calculated.fig_profile, "Поперечный профиль"),
-                    (chart_rows[0][1], calculated.fig_qh, "Гидравлическая кривая Q(H)"),
-                    (chart_rows[1][0], calculated.fig_qv, "Расход и скорость Q(V)"),
-                    (chart_rows[1][1], calculated.fig_qwvh, "Расход, площадь и скорость от уровня"),
+                    (chart_rows[0][0], "fig_profile", "Поперечный профиль"),
+                    (chart_rows[0][1], "fig_qh", "Гидравлическая кривая Q(H)"),
+                    (chart_rows[1][0], "fig_qv", "Расход и скорость Q(V)"),
+                    (chart_rows[1][1], "fig_qwvh", "Расход, площадь и скорость от уровня"),
                 ]:
                     with col:
                         with st.container(border=True):
                             st.markdown(f"#### {title}")
-                            if graph is calculated.fig_profile:
-                                charts.profile(calculated.fig_profile, scour_line)
+                            if graph == "fig_profile":
+                                charts.profile(calculated, scour_line, model=True)
                             else:
-                                charts.curve(graph)
+                                charts.curve(calculated, graph)
             else:
                 if not calculation_failed and not changed:
                     notify.info("Расчётные графики появятся после расчёта профиля.")
@@ -449,8 +453,9 @@ if tables_tab.open:
             )
             st.dataframe(sector_results, column_config=formats(calculated.sectors_result, sector_results.columns), width="stretch", hide_index=True)
 
-            with st.expander("Полная таблица расчёта по уровням", expanded=False):
+            full = st.expander("Полная таблица расчёта по уровням", expanded=False, on_change="rerun")
+            if full.open:
                 full_table = calculated.hydraulic_table.reset_index()
-                st.dataframe(full_table, column_config=formats(full_table), width="stretch", hide_index=True)
+                full.dataframe(full_table, column_config=formats(full_table), width="stretch", hide_index=True)
         elif not calculation_failed and not changed:
             notify.info("Таблицы результатов появятся после расчёта профиля.")

@@ -202,8 +202,15 @@ with tabs[active]:
 
     notify.status(f"Расчёт актуален для всех выбранных створов ({len(keys)}). Порядок листов соответствует проекту.",
                   target=calculation_status)
-    limits = [results[key]["calculated"].fig_profile.ax.viewLim for key in keys]
-    spans = max(box.width for box in limits), max(box.height for box in limits)
+    # Для предложения масштаба достаточно габаритов без хранения Figure.
+    style_key = calculation_signature(settings)
+    for key in keys:
+        result = results[key]
+        if result.get("span_style") != style_key:
+            box = result["calculated"].build_profile_figure().ax.viewLim
+            result["span"] = box.width, box.height
+            result["span_style"] = style_key
+    spans = tuple(max(results[key]["span"][axis] for key in keys) for axis in (0, 1))
     jobs = [(f"Поперечный профиль · {profiles[key]['title']}", partial(cross_figure, key)) for key in keys]
     title = jobs[0][0] if len(jobs) == 1 else "Поперечные профили"
     show_files(render_export(actions, "cross", signature, title, spans, drawings=jobs, parameters=parameters, progress=progress))

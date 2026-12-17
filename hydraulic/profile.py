@@ -3,7 +3,7 @@ import sys
 import time
 from contextlib import closing
 from dataclasses import dataclass, field
-from functools import partial
+from functools import cached_property, partial
 from pathlib import Path
 
 import numpy as np
@@ -692,6 +692,7 @@ class Morfostvor:
 
     def calculate(self, *, levels_only=False):
         """Рассчитывает гидравлику створа, при необходимости без построения графиков."""
+        self.release_figures()
         # Значение расхода до которого необходимо
         # считать (максимальной введенная обеспеченности + 20%)
         max_flow = self.get_q_max()[1]
@@ -756,18 +757,58 @@ class Morfostvor:
         self.smoothed_curve_tables = self._make_smoothed_curve_tables(df, self.smoothed_hydraulic_tables)
         self.sectors_result = self.get_sectors_result()
 
-        from hydraulic.graph import GraphFH, GraphQF, GraphQH, GraphQHV, GraphQV, GraphQWVH, GraphVH
-
-        self.fig_qh = GraphQH(self)
-        self.fig_qhv = GraphQHV(self)
-        self.fig_qv = GraphQV(self)
-        self.fig_vh = GraphVH(self)
-        self.fig_qf = GraphQF(self)
-        self.fig_fh = GraphFH(self)
-        self.fig_qwvh = GraphQWVH(self)
-
-        self.fig_profile = self.build_profile_figure()
         return df
+
+    def release_figures(self):
+        """Отвязывает построенные графики, сохраняя численные результаты."""
+        for name in ("profile", "qh", "qhv", "qv", "vh", "qf", "fh", "qwvh"):
+            self.__dict__.pop(f"fig_{name}", None)
+
+    @cached_property
+    def fig_profile(self):
+        return self.build_profile_figure()
+
+    @cached_property
+    def fig_qh(self):
+        from hydraulic.graph import GraphQH
+
+        return GraphQH(self)
+
+    @cached_property
+    def fig_qhv(self):
+        from hydraulic.graph import GraphQHV
+
+        return GraphQHV(self)
+
+    @cached_property
+    def fig_qv(self):
+        from hydraulic.graph import GraphQV
+
+        return GraphQV(self)
+
+    @cached_property
+    def fig_vh(self):
+        from hydraulic.graph import GraphVH
+
+        return GraphVH(self)
+
+    @cached_property
+    def fig_qf(self):
+        from hydraulic.graph import GraphQF
+
+        return GraphQF(self)
+
+    @cached_property
+    def fig_fh(self):
+        from hydraulic.graph import GraphFH
+
+        return GraphFH(self)
+
+    @cached_property
+    def fig_qwvh(self):
+        from hydraulic.graph import GraphQWVH
+
+        return GraphQWVH(self)
 
     def build_profile_figure(self, scour_line=(), *, scales=None):
         """Строит поперечник из текущих результатов гидравлического расчёта."""

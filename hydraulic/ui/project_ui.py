@@ -11,7 +11,7 @@ import streamlit as st
 from hydraulic import config
 from hydraulic.profile_data import read_excel_profiles, validate_profile_data
 from hydraulic.project_settings import use_project_settings
-from hydraulic.project import DEFAULT_SETTINGS, LONGITUDINAL_DRAWING_SETTINGS, Project
+from hydraulic.project import DEFAULT_SETTINGS, Project
 from hydraulic.ui import notifications as notify
 
 
@@ -29,7 +29,7 @@ SIDEBAR_SETTINGS = {
     "sidebar_smoothing_strength": "HYDRAULIC_CURVE_SMOOTHING_STRENGTH",
 }
 _CALCULATION_STATE_KEYS = (
-    "calculation_results_by_source", "calculation_charts", "settings_parameters_changed", "longitudinal_state",
+    "prepared_profile_export", "export_word", "calculation_results_by_source", "calculation_charts", "settings_parameters_changed", "longitudinal_state",
     "automatic_recalculation_enabled", "automatic_recalculation_requested", "automatic_recalculation_failed_key",
     "observed_calculation_parameters", "calculation_recalc_pending_since", "calculation_failure",
     "all_profiles_report", "all_profiles_report_name", "all_profiles_calculation_key",
@@ -41,8 +41,9 @@ def calculation_signature(data) -> str:
 
 
 def profile_calculation_signature(data, settings: dict) -> str:
-    profile_settings = {name: value for name, value in settings.items() if name not in (*LONGITUDINAL_DRAWING_SETTINGS, "EXPORT_SHEET_FORMAT", "EXPORT_LONGITUDINAL_SHEET_FORMAT", "EXPORT_FIRST_FORM", "EXPORT_NEXT_FORM")}
-    return calculation_signature([data, profile_settings])
+    # Сглаживание входит в результат вместе с таблицами кривых.
+    names = (*SIDEBAR_SETTINGS.values(), "PRC_CALCS_AFTER_MAX_Q")
+    return calculation_signature([data, {name: settings[name] for name in names}])
 
 
 def sync_sidebar_settings(settings: dict, *, replace: bool = False) -> None:

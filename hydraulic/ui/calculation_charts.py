@@ -27,21 +27,30 @@ def _png(figure) -> bytes:
 @dataclass
 class CalculationCharts:
     calculation_key: str
-    _curves: dict[type, bytes] = field(default_factory=dict, init=False)
+    _curves: dict[type | str, bytes] = field(default_factory=dict, init=False)
     _profile: bytes | None = field(default=None, init=False)
     _line: tuple = field(default=(), init=False)
 
-    def curve(self, graph) -> None:
-        kind = type(graph)
+    def curve(self, graph, name=None) -> None:
+        kind = name or type(graph)
         if kind not in self._curves:
-            self._curves[kind] = _png(graph.fig)
+            if name is None:
+                self._curves[kind] = _png(graph.fig)
+            else:
+                try:
+                    self._curves[kind] = _png(getattr(graph, name).fig)
+                finally:
+                    graph.release_figures()
         st.image(self._curves[kind], width="stretch", output_format="PNG")
 
-    def profile(self, graph, scour_line) -> None:
+    def profile(self, graph, scour_line, *, model=False) -> None:
         # Линия размыва может измениться без нового гидравлического расчёта.
         line = tuple(map(tuple, scour_line))
         if self._profile is None or self._line != line:
-            with graph.with_scour_line(scour_line) as figure:
-                self._profile = _png(figure)
+            if model:
+                self._profile = _png(graph.build_profile_figure(scour_line).fig)
+            else:
+                with graph.with_scour_line(scour_line) as figure:
+                    self._profile = _png(figure)
             self._line = line
         st.image(self._profile, width="stretch", output_format="PNG")
