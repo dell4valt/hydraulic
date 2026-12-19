@@ -159,3 +159,6 @@ Desktop.ini
 # Agents
 .agents/
 .claude/
+
+# Graphify
+/graphify-out/
