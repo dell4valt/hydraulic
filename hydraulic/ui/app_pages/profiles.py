@@ -398,15 +398,13 @@ def _edit_situation_on_chart(
         if row["type"] and type(row["start_point"]) is int and type(row["end_point"]) is int
         and 0 <= row["start_point"] < row["end_point"] < len(points)
     ]
-    if not occupied:
-        options = ["Добавить", "Бровка", "Произвольная линия"]
     mode_key = f"{view_key}_situation_mode"
     with toolbar.container(
         key="chart_situation_toolbar", horizontal=True, vertical_alignment="bottom", width="content",
     ):
         with st.container(width="content", gap=None):
             mode = st.segmented_control(
-                "Ситуация на графике", options,
+                "Ситуация на графике", options, default="Редактировать",
                 key=mode_key, wrap=True, label_visibility="collapsed",
                 format_func=lambda label: f":material/{_SITUATION_MODE_ICONS[label]}: {label}",
             )
@@ -913,7 +911,7 @@ def _edit_profile_on_chart(
         key="chart_sector_toolbar", horizontal=True, vertical_alignment="bottom", width="content",
     ):
         mode = st.segmented_control(
-            "Расчётные участки на графике", options, key=mode_key,
+            "Расчётные участки на графике", options, default="Редактировать", key=mode_key,
             format_func=lambda label: f":material/{_SECTOR_MODE_ICONS[label]}: {label}",
             wrap=True, label_visibility="collapsed",
         )

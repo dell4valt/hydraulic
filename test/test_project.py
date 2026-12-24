@@ -882,8 +882,10 @@ def test_profile_edit_sectors_on_chart():
     app.segmented_control[0].set_value("Ситуация").run()
     assert_zoom_restored()
     assert app.segmented_control[3].label == "Ситуация на графике"
+    assert app.segmented_control[3].value == "Редактировать"
     app.segmented_control[0].set_value("Расчётные участки").run()
     assert_zoom_restored()
+    assert app.segmented_control[3].value == "Редактировать"
     app.segmented_control[3].set_value("Добавить участок").run()
     assert [(option.content, option.content_icon) for option in app.segmented_control[3].proto.options] == [
         ("Добавить участок", ":material/add:"),
