@@ -963,10 +963,12 @@ def _edit_profile(data: dict, key: str, initial_manual_waterline: bool) -> tuple
             survey_date = _edit_survey_date(data["date"], f"{key}_date")
         with step_column:
             saved_step = data["dh"]
-            whole_step = round(saved_step)
-            dh = st.number_input("Расчётный шаг, см", min_value=1, value=whole_step, step=1, key=f"{key}_dh")
-            if saved_step != whole_step:
-                st.caption(f"Исходный шаг — {saved_step:g} см. При сохранении применяется целое значение из поля.")
+            if float(saved_step).is_integer():
+                dh = st.number_input("Расчётный шаг, см", min_value=1, value=int(saved_step), step=1, key=f"{key}_dh")
+            else:
+                dh = st.number_input(
+                    "Расчётный шаг, см", min_value=1.0, value=float(saved_step), step=0.1, format="%g", key=f"{key}_dh"
+                )
 
         coords_column, waterline_column, mode_column = st.columns(
             [2, 1, 1], gap="small", vertical_alignment="bottom",
@@ -1241,7 +1243,6 @@ def render_profiles() -> None:
     baseline = {
         **data,
         "manual_waterline": initial_manual_waterline,
-        "dh": round(data["dh"]),
     }
     has_changes = draft or payload != baseline
     status = actions.empty()

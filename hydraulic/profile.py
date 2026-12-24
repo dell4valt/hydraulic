@@ -3,6 +3,7 @@ import sys
 import time
 from contextlib import closing
 from dataclasses import dataclass, field
+from decimal import Decimal
 from functools import cached_property, partial
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import numpy as np
 import pandas as pd
 
 from hydraulic import config
+from hydraulic.profile_validation import validate_sector_names
 from hydraulic.lib import (
     question_continue_app,
     split_list_by_min_value,
@@ -20,6 +22,9 @@ from hydraulic.models import (
     SituationSector,
     WaterSection,
 )
+
+
+MAX_LEVELS = 10_000
 
 
 @dataclass
@@ -693,6 +698,7 @@ class Morfostvor:
 
     def calculate(self, *, levels_only=False):
         """Рассчитывает гидравлику створа, при необходимости без построения графиков."""
+        validate_sector_names(sector.name for sector in self.sectors)
         self.release_figures()
         # Отложенные графики используют режим именно этого расчёта.
         self.overflow = config.OVERFLOW
@@ -707,10 +713,11 @@ class Morfostvor:
             self.dh = 1
 
         # Переводим сантиметры приращения в метры
-        dh = self.dh / 100
+        dh = Decimal(str(self.dh)) / 100
 
         # Уровень воды, с минимальным отступом
-        water_level = min(self.y) + dh
+        bottom = Decimal(str(min(self.y)))
+        water_level = float(bottom + dh)
 
         # Собираем строки до создания DataFrame, чтобы не копировать таблицу на каждом уровне.
         def zero_row(name, level):
@@ -720,16 +727,25 @@ class Morfostvor:
         rows = [zero_row("Сумма", self.ele_min)]
         rows.extend(zero_row(sector.name, self.ele_min) for sector in self.sectors if min(sector.coord[1]) < water_level)
         sections = self._section_builder()
-        consumption_summ = 0
         progress = config.DEBUG and sys.stdout is not None and sys.stdout.isatty()
-        while consumption_summ < consumption_check:
+        previous_level = float(bottom)
+        for step in range(1, MAX_LEVELS + 1):
+            if not np.isfinite(water_level) or water_level <= previous_level:
+                raise ValueError("Уровень воды не увеличивается. Проверьте отметки и расчётный шаг.")
             if progress:
                 print(f"Выполняем расчёты для уровня {water_level:.2f}", end="\r")
             level_rows = list(self._level_rows(water_level, sections))
             consumption_summ = sum(row["Q"] for row in level_rows)
             rows.extend(level_rows)
-            rows.append(zero_row("Сумма", round(water_level, 2)))
-            water_level += dh
+            rows.append(zero_row("Сумма", water_level))
+            if consumption_summ >= consumption_check:
+                break
+            previous_level = water_level
+            water_level = float(bottom + (step + 1) * dh)
+        else:
+            raise ValueError(
+                f"За {MAX_LEVELS} уровней заданный расход не достигнут. Проверьте расходы, уклоны и расчётный шаг."
+            )
 
         df = pd.DataFrame.from_records(rows)
         del rows
@@ -737,7 +753,8 @@ class Morfostvor:
         df = df.set_index(["УВ", "Участок"])
         # Сначала заполняем суммирующие строки для каждого уровня воды.
         groups = df.groupby(level="УВ", sort=False)
-        totals = groups[["F", "B", "Q", "R", "W", "Shezi"]].sum()
+        totals = groups[["F", "B", "Q", "W", "Shezi"]].sum()
+        totals["R"] = (totals["F"] / totals["W"].replace(0, np.nan)).round(3).fillna(0)
         totals["Hмакс"] = groups["Hмакс"].max()
         totals["Shezi"] /= groups["Shezi"].count() - 1
         summary = df.index.get_level_values("Участок") == "Сумма"
@@ -1112,7 +1129,7 @@ class Morfostvor:
                 a=water.area, p=water.wet_perimeter, r=water.r_hydraulic,
             )
             yield {
-                "Участок": sector.name, "УВ": round(water_level, 2),
+                "Участок": sector.name, "УВ": water_level,
                 "F": water.area, "B": water.width, "W": water.wet_perimeter,
                 "Hср": water.average_depth, "Hмакс": water.max_depth, "R": water.r_hydraulic,
                 "V": calc.v, "Q": calc.q, "Shezi": calc.shezi,

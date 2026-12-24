@@ -383,7 +383,7 @@ def test_profile_json_link_imports_into_empty_project():
     assert app.sidebar.error
     assert not app.session_state["project_profiles"]
     upload(json.dumps({
-        "title": "Из JSON", "dh": 5, "points": [[0, 1], [1, 0]],
+        "title": "Из JSON", "dh": 1.5, "points": [[0, 1], [1, 0]],
         "sectors": [{"name": "Русло", "start_point": 0, "end_point": 1, "roughness": 0.04, "slope": 1}],
         "probability": [[1, 2]], "design_water_level_index": 0,
     }))
@@ -392,6 +392,10 @@ def test_profile_json_link_imports_into_empty_project():
     assert not app.sidebar.error
     links, = app.sidebar.get("bidi_component")
     assert json.loads(links.proto.json)["export"]["filename"] == "Из JSON.json"
+    next(field for field in app.text_input if field.label == "Название створа").set_value("Новое имя").run()
+    click(app, "Сохранить створ")
+    assert app.session_state["project_profiles"][selected]["title"] == "Новое имя"
+    assert app.session_state["project_profiles"][selected]["dh"] == 1.5
 
 
 def test_page_menu_keeps_the_same_buttons_on_all_pages():
@@ -1063,8 +1067,14 @@ def test_profile_preview_shows_edited_sector_boundaries():
     assert background["mark"]["type"] == "area"
     assert background["encoding"]["order"] == {"value": None}
     assert background["encoding"]["y2"] == {"value": 0}
-    assert background["encoding"]["opacity"] == {"value": 0.06}
-    assert "params" not in background
+    assert background["encoding"]["opacity"] == {
+        "value": 0.06,
+        "condition": [
+            {"param": "sector_to_delete", "empty": False, "value": 0.18},
+            {"param": "hovered_sector", "empty": False, "value": 0.11},
+        ],
+    }
+    assert {param["name"] for param in background["params"]} == {"sector_to_delete", "hovered_sector"}
     assert [field["field"] for field in background["encoding"]["tooltip"]] == [
         "sector", "roughness", "slope",
     ]
@@ -1077,7 +1087,11 @@ def test_profile_preview_shows_edited_sector_boundaries():
     assert labels["encoding"]["text"]["field"] == "name"
     assert labels["encoding"]["color"] == colored["encoding"]["color"]
     assert labels["encoding"]["y"] == {"value": 13}
-    assert not any(layer["mark"]["type"] == "rule" for layer in spec["layer"])
+    assert any(
+        layer["mark"]["type"] == "rule"
+        and {"filter": {"param": "hovered_sector", "empty": False}} in layer.get("transform", [])
+        for layer in spec["layer"]
+    )
     app.segmented_control[3].set_value("Добавить участок").run()
     edit_spec = json.loads(app.get("vega_lite_chart")[0].proto.spec)
     assert {"param": "hovered_sector", "empty": False, "value": 0.11} in (
@@ -1381,3 +1395,46 @@ def test_profile_project_replacement_requires_explicit_discard():
     project_action(app, "create")
     click(app, "Заменить без сохранения")
     assert not app.session_state["project_profiles"]
+
+
+def test_browser_download_does_not_confirm_file_write():
+    import shutil
+    import subprocess
+
+    if not shutil.which("node"):
+        pytest.skip("Для проверки браузерного кода нужен Node.js")
+    source = (ROOT / "hydraulic/ui/project_menu.py").read_text()
+    script = source[source.index("const pendingSaves"):source.index("export default function")]
+    subprocess.run(["node", "--input-type=module"], input=script + """
+        import assert from "node:assert/strict";
+        const root = {append() {}};
+        const file = {id: "1", text: "{}", filename: "project.json"};
+        let clicked = false;
+        globalThis.document = {createElement: () => ({click() {clicked = true}, remove() {}})};
+        globalThis.setTimeout = () => {};
+        pendingSaves.set(root, {id: file.id, handle: null});
+        assert.equal(await saveFile(root, file), false);
+        assert.ok(clicked);
+        let closed = false;
+        const handle = {createWritable: async () => ({write() {}, close() {closed = true}})};
+        pendingSaves.set(root, {id: file.id, handle});
+        assert.equal(await saveFile(root, file), true);
+        assert.ok(closed);
+    """, text=True, check=True)
+
+
+def test_old_project_with_duplicate_names_can_be_opened_and_corrected():
+    from hydraulic.profile_data import validate_profile_data
+
+    profile = {
+        "title": "Створ", "dh": 1.5, "points": [[0, 1], [1, 0], [2, 1]],
+        "sectors": [{"name": "Пойма", "start_point": i, "end_point": i + 1,
+                     "roughness": 0.04, "slope": 1} for i in range(2)],
+        "probability": [[1, 2]], "design_water_level_index": 0,
+    }
+    data = dump_project(Project("Проект", DEFAULT_SETTINGS, {"a": profile}))
+    restored = load_project(data).profiles["a"]
+    with pytest.raises(ValueError, match="Пойма.*повторяется"):
+        validate_profile_data(restored)
+    restored["sectors"][1]["name"] = "Русло"
+    assert validate_profile_data(restored)["dh"] == 1.5

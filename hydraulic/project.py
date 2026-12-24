@@ -267,7 +267,7 @@ def load_project(data: bytes) -> Project:
         if not isinstance(key, str) or not key or key in profiles:
             raise ValueError(f"Повторный или некорректный идентификатор створа №{number}.")
         try:
-            profiles[key] = validate_profile_data(item.get("parameters"))
+            profiles[key] = validate_profile_data(item.get("parameters"), allow_duplicate_sectors=True)
         except ValueError as exc:
             raise ValueError(f"Створ №{number}: {exc}") from exc
 

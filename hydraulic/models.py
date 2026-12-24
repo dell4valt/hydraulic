@@ -245,7 +245,6 @@ class WaterSection:
         areas = []
         max_depths = []
         perimeters = []
-        r_hydraulics = []
         combined_ws_x = []
         combined_ws_y = []
 
@@ -256,7 +255,6 @@ class WaterSection:
             areas.append(params["area"])
             max_depths.append(params["max_depth"])
             perimeters.append(params["wet_perimeter"])
-            r_hydraulics.append(params["r_hydraulic"])
             combined_ws_x.extend(ws_x)
             combined_ws_y.extend(ws_y)
 
@@ -266,8 +264,9 @@ class WaterSection:
         total_width = sum(widths)
         self.average_depth = float(round(sum(areas) / total_width, 3)) if total_width > 0 else 0.0
         self.max_depth = float(round(max(max_depths), 3)) if max_depths else 0
-        self.wet_perimeter = float(round(sum(perimeters), 3))
-        self.r_hydraulic = float(round(sum(r_hydraulics), 3))
+        total_perimeter = sum(perimeters)
+        self.wet_perimeter = float(round(total_perimeter, 3))
+        self.r_hydraulic = float(round(sum(areas) / total_perimeter, 3)) if total_perimeter else 0.0
         self.water_section_x = combined_ws_x
         self.water_section_y = combined_ws_y
 

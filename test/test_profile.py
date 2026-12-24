@@ -160,3 +160,56 @@ def test_profile_footer_shows_short_intervals_and_ground_marks():
     distances = [t for t in footer.texts if t not in ground and t.get_visible()]
     assert [t.get_text() for t in distances] == ["0.127", "0.178", "9.695"]
     assert [t.get_position()[0] for t in distances] == pytest.approx([0.0635, 0.216, 5.1525])
+
+
+def flat_profile():
+    return Morfostvor(
+        x=[0, 5, 10], y=[0, 0, 0], dh=1.5, probability=[[1, 0.1]],
+        sectors=[make_sector(1, "Левый", 0, 1, [0, 5], [0, 0]),
+                 make_sector(2, "Правый", 1, 2, [5, 10], [0, 0])],
+    )
+
+
+def test_fractional_levels_and_combined_radius():
+    profile = flat_profile()
+    table = profile.calculate()
+    totals = table.xs("Сумма", level="Участок")
+    assert list(totals.index[:3]) == [0, 0.015, 0.03]
+    assert totals.iloc[0]["R"] == 0
+    assert totals.loc[0.015, "R"] == pytest.approx(0.015)
+    assert table.loc[(0.015, "Левый"), "F"] == pytest.approx(0.075)
+    assert profile.levels_result.iloc[0]["H"] == pytest.approx(np.interp(0.1, totals.Q, totals.index))
+
+
+def test_calculation_stops_at_level_limit(monkeypatch):
+    monkeypatch.setattr("hydraulic.profile.MAX_LEVELS", 1)
+    profile = flat_profile()
+    with pytest.raises(ValueError, match="расход не достигнут"):
+        profile.calculate()
+    profile.probability = [[1, 0.0001]]
+    assert len(profile.calculate(levels_only=True)) == 6
+
+
+def test_calculation_rejects_stalled_level():
+    profile = flat_profile()
+    profile.y = [1e20] * 3
+    with pytest.raises(ValueError, match="не увеличивается"):
+        profile.calculate()
+
+
+def test_duplicate_sector_names_are_rejected():
+    profile = flat_profile()
+    profile.sectors[1].name = "Левый"
+    with pytest.raises(ValueError, match="Левый.*повторяется"):
+        profile.calculate()
+
+
+def test_disconnected_pools_use_combined_radius_for_flow(monkeypatch):
+    monkeypatch.setattr(config, "USE_H_INSTEAD_R", False)
+    monkeypatch.setattr(config, "OVERFLOW", False)
+    monkeypatch.setattr(config, "SHEZI_TYPE", "Маннинга")
+    sector = make_sector(1, "Русло", 0, 4, [0, 1, 2, 3, 4], [2, 0, 2, 0, 2])
+    row, = Morfostvor(sectors=[sector])._level_rows(1.0)
+    radius = round(row["F"] / row["W"], 3)
+    assert row["R"] == radius
+    assert row["Q"] == pytest.approx(row["F"] * radius ** (2 / 3) * np.sqrt(0.003) / 0.035)

@@ -29,7 +29,7 @@ OPTIONAL_FIELDS = {
 REQUIRED_FIELDS = {"title", "points", "sectors", "probability", "design_water_level_index", "dh"}
 
 
-def validate_profile_data(data: object) -> dict:
+def validate_profile_data(data: object, *, allow_duplicate_sectors=False) -> dict:
     """Проверяет и дополняет необязательные исходные параметры створа."""
     if not isinstance(data, dict) or not REQUIRED_FIELDS <= data.keys():
         raise ValueError("Заполните название, точки, участки, обеспеченности, индекс РУВВ и расчётный шаг.")
@@ -76,7 +76,7 @@ def validate_profile_data(data: object) -> dict:
     if x[0] == x[-1] or any(left > right for left, right in zip(x, x[1:])):
         raise ValueError("Пикетаж должен идти по возрастанию, а ширина створа должна быть положительной.")
 
-    validate_profile_sectors(data["sectors"], len(points))
+    validate_profile_sectors(data["sectors"], len(points), allow_duplicates=allow_duplicate_sectors)
 
     probabilities = data["probability"]
     if not isinstance(probabilities, list) or any(

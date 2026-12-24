@@ -11,7 +11,15 @@ def is_index(value, size: int) -> bool:
     return type(value) is int and 0 <= value < size
 
 
-def validate_profile_sectors(sections: object, point_count: int) -> None:
+def validate_sector_names(names):
+    seen = set()
+    for name in names:
+        if name in seen:
+            raise ValueError(f"Название участка «{name}» повторяется. Укажите разные названия участков.")
+        seen.add(name)
+
+
+def validate_profile_sectors(sections: object, point_count: int, *, allow_duplicates=False) -> None:
     """Проверяет покрытие профиля и обязательные параметры расчётных участков."""
     if not isinstance(sections, list) or not sections:
         raise ValueError("Укажите хотя бы один расчётный участок.")
@@ -56,3 +64,5 @@ def validate_profile_sectors(sections: object, point_count: int) -> None:
             raise ValueError(f"Участок №{number}. Уклон должен быть больше нуля.")
         if not isinstance(item["name"], str) or not item["name"].strip() or item["name"] == "Сумма":
             raise ValueError(f"Участок №{number}. Укажите название. Слово «Сумма» зарезервировано для итоговой строки.")
+    if not allow_duplicates:
+        validate_sector_names(item["name"] for item in sections)

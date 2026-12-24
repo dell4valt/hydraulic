@@ -97,6 +97,7 @@ async function saveFile(root, {id, text, filename}) {
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    return false;  // Браузер не сообщает, завершилось ли скачивание.
   }
   return true;
 }

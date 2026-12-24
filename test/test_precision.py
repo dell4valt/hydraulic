@@ -54,7 +54,7 @@ def test_precision_docx(tmp_path):
         footer = model.fig_profile.ax_bottom.texts
         labels = model.fig_profile.ax_bottom_overlay.texts
         distance_y = next(t.get_position()[1] for t in labels if t.get_text().strip() == "Расстояние")
-        assert [t.get_text() for t in footer if t.get_position()[1] == distance_y] == ["5", "10", "5"]
+        assert [t.get_text() for t in footer if t.get_position()[1] == distance_y] == ["5.1", "9.9", "5.0"]
         generate_morfostvor_report(model, str(path), rewrite=True)
         assert model.x[1] == 5.123
     cells = {cell.text for table in Document(path).tables for row in table.rows for cell in row.cells}
